@@ -51,13 +51,14 @@ BOT_TOKEN = (
     or "9129984532:AAGlpNBt9-Ows5S78j-5vJ-W3DnAdqAghe4"
 )
 BOT_USERNAME = os.environ.get("BOT_USERNAME", "").strip().lstrip("@")
-PUBLIC_URL = (
+ENV_PUBLIC_URL = (
     os.environ.get("RENDER_EXTERNAL_URL")
     or os.environ.get("PUBLIC_URL")
     or os.environ.get("WEB_APP_URL")
     or (f"https://{os.environ['RAILWAY_PUBLIC_DOMAIN']}" if os.environ.get("RAILWAY_PUBLIC_DOMAIN") else "")
     or (f"https://{os.environ['FLY_APP_NAME']}.fly.dev" if os.environ.get("FLY_APP_NAME") else "")
 ).strip().rstrip("/")
+RUNTIME_PUBLIC_URL: str = ENV_PUBLIC_URL
 
 ENABLE_BOT_POLLING = os.environ.get("ENABLE_BOT_POLLING", "true").strip().lower() in ("1", "true", "yes", "on")
 USE_WEBHOOK = os.environ.get("USE_WEBHOOK", "false").strip().lower() in ("1", "true", "yes", "on")
@@ -105,6 +106,7 @@ DEFAULT_PERMS: dict[str, Any] = {
     "manageWithdrawals": False,
     "manageEconomy": False,
     "manageShop": False,
+    "manageAds": False,
     "manageSupport": False,
     "manageSecurity": False,
     "viewUserLogs": False,
@@ -1021,11 +1023,35 @@ def init_db() -> None:
                 v TEXT NOT NULL DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS carbonup_ad_slots (
+                id BIGSERIAL PRIMARY KEY,
+                page_key TEXT NOT NULL DEFAULT 'cases',
+                slot_pos TEXT NOT NULL DEFAULT 'TOP',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                has_ad BOOLEAN NOT NULL DEFAULT FALSE,
+                ad_title TEXT NOT NULL DEFAULT '',
+                ad_text TEXT NOT NULL DEFAULT '',
+                ad_cta TEXT NOT NULL DEFAULT 'Перейти',
+                ad_image_url TEXT NOT NULL DEFAULT '',
+                ad_target_url TEXT NOT NULL DEFAULT '',
+                style_json TEXT NOT NULL DEFAULT '{}',
+                created_at BIGINT NOT NULL DEFAULT 0,
+                updated_at BIGINT NOT NULL DEFAULT 0
+            );
+
             CREATE INDEX IF NOT EXISTS idx_cu_inv_user ON carbonup_user_inventory(user_id, status);
             CREATE INDEX IF NOT EXISTS idx_cu_wd_user ON carbonup_withdrawals(user_id, status);
             CREATE INDEX IF NOT EXISTS idx_cu_rounds_user ON carbonup_game_rounds(user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_cu_notices_user ON carbonup_user_notices(user_id, seen_flag);
+            CREATE INDEX IF NOT EXISTS idx_cu_ads_page ON carbonup_ad_slots(page_key, is_active, sort_order);
             """)
+
+            if not RUNTIME_PUBLIC_URL:
+                cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='runtime_public_url'")
+                rpu = cur.fetchone()
+                if rpu and str(rpu.get("v") or "").startswith("https://"):
+                    globals()["RUNTIME_PUBLIC_URL"] = str(rpu["v"]).strip().rstrip("/")
 
             # Seed starter cases ONLY if table is empty (preserves admin deletions/edits)
             cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_cases")
@@ -1187,7 +1213,7 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     has_hub = is_admin or (is_mod and any(
         bool(perms.get(k)) for k in (
             "manageUsers", "manageCases", "manageGames", "manageWithdrawals",
-            "manageEconomy", "manageShop", "manageSupport", "manageSecurity", "viewLipAccounts"
+            "manageEconomy", "manageShop", "manageAds", "manageSupport", "manageSecurity", "viewLipAccounts"
         )
     ))
     cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_user_warnings WHERE user_id=%s", (uid,))
@@ -1448,10 +1474,46 @@ async def tg_api(method: str, payload: Optional[dict[str, Any]] = None) -> dict[
         return {"ok": False, "description": str(e)}
 
 
+def get_public_url() -> str:
+    return (RUNTIME_PUBLIC_URL or ENV_PUBLIC_URL or "").strip().rstrip("/")
+
+
+def capture_public_url(request: web.Request) -> None:
+    global RUNTIME_PUBLIC_URL
+    if ENV_PUBLIC_URL:
+        return
+    host = (request.headers.get("X-Forwarded-Host") or request.host or "").split(",")[0].strip()
+    if not host:
+        return
+    low = host.lower().split(":")[0]
+    if low in ("localhost", "127.0.0.1", "0.0.0.0", ""):
+        return
+    proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "https").split(",")[0].strip().lower()
+    if proto not in ("http", "https"):
+        proto = "https"
+    if proto == "http" and (".onrender.com" in low or ".railway.app" in low or ".fly.dev" in low):
+        proto = "https"
+    candidate = f"{proto}://{host}".rstrip("/")
+    if candidate and candidate != RUNTIME_PUBLIC_URL:
+        RUNTIME_PUBLIC_URL = candidate
+        log.info("Auto-detected public URL: %s", RUNTIME_PUBLIC_URL)
+        if DATABASE_URL and DB_POOL is not None:
+            try:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('runtime_public_url', %s) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v",
+                            (RUNTIME_PUBLIC_URL,),
+                        )
+            except Exception:
+                pass
+
+
 def bot_main_keyboard(linked_uid: Optional[int] = None) -> dict[str, Any]:
     rows: list[list[dict[str, Any]]] = []
-    if PUBLIC_URL:
-        rows.append([{"text": "Открыть CarbonUp Mini App", "web_app": {"url": f"{PUBLIC_URL}/"}}])
+    pub = get_public_url()
+    if pub:
+        rows.append([{"text": "Открыть CarbonUp Mini App", "web_app": {"url": f"{pub}/"}}])
     rows.append([
         {"text": "Магазин ⭐", "callback_data": "menu_shop"},
         {"text": "Пополнение GRAM", "callback_data": "menu_gram"},
@@ -2118,6 +2180,7 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                     "token": tok,
                     "user": serialize_user(cur, u_fresh),
                     "settings": settings,
+                    "ads": get_ad_slots(cur, False),
                     "notices": notices,
                     "unseenNoticeCount": len(notices),
                     "celebrateOrder": cel_obj,
@@ -2167,6 +2230,7 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                     "token": tok,
                     "user": serialize_user(cur, u),
                     "settings": settings,
+                    "ads": get_ad_slots(cur, False),
                     "notices": notices,
                     "unseenNoticeCount": len(notices),
                     "celebrateOrder": None,
@@ -2351,6 +2415,7 @@ async def api_heartbeat(request: web.Request) -> web.Response:
             return _json_ok({
                 "user": serialize_user(cur, u_fresh),
                 "settings": serialize_settings(get_sys_config(cur)),
+                "ads": get_ad_slots(cur, False),
                 "newMilestone": new_milestone,
                 "celebrateOrder": cel_obj,
                 "notices": notices,
@@ -3965,6 +4030,173 @@ async def api_ma_reset_superadmin(request: web.Request) -> web.Response:
             return _json_ok({"ok": True})
 
 
+_DEFAULT_AD_STYLE: dict[str, Any] = {
+    "radiusTL": 18,
+    "radiusTR": 18,
+    "radiusBR": 18,
+    "radiusBL": 18,
+    "widthMode": "full",
+    "heightPx": 0,
+    "paddingPx": 12,
+    "gapPx": 10,
+    "bgColor": "#1A233A",
+    "bgGradEnd": "#0F172A",
+    "gradAngle": 135,
+    "borderColor": "#22D3EE",
+    "borderWidth": 1,
+    "borderStyle": "solid",
+    "textColor": "#F8FAFC",
+    "accentColor": "#22D3EE",
+    "opacityPct": 100,
+    "glassBlur": True,
+    "shadowLevel": "soft",
+    "textAlign": "left",
+    "imgFit": "cover",
+    "imgLayout": "left",
+    "surroundLayout": "auto",
+    "neighborScalePct": 100,
+    "pushGridCols": 0,
+}
+
+_VALID_AD_PAGES = ("cases", "case_detail", "games", "game_play", "settings", "admin")
+_VALID_AD_POS = ("TOP", "AFTER_HEADER", "BETWEEN", "LEFT_SPLIT", "RIGHT_SPLIT", "BOTTOM")
+
+
+def _clean_ad_style(raw: Any) -> dict[str, Any]:
+    d = dict(_DEFAULT_AD_STYLE)
+    if not isinstance(raw, dict):
+        return d
+    for rk in ("radiusTL", "radiusTR", "radiusBR", "radiusBL"):
+        if rk in raw:
+            d[rk] = max(0, min(64, int(raw.get(rk) or 0)))
+    wm = str(raw.get("widthMode") or d["widthMode"]).lower()
+    d["widthMode"] = wm if wm in ("full", "wide", "half", "third") else "full"
+    d["heightPx"] = max(0, min(420, int(raw.get("heightPx") or 0)))
+    d["paddingPx"] = max(4, min(36, int(raw.get("paddingPx") or 12)))
+    d["gapPx"] = max(0, min(32, int(raw.get("gapPx") if raw.get("gapPx") is not None else 10)))
+    d["gradAngle"] = max(0, min(360, int(raw.get("gradAngle") or 135)))
+    d["borderWidth"] = max(0, min(6, int(raw.get("borderWidth") if raw.get("borderWidth") is not None else 1)))
+    bs = str(raw.get("borderStyle") or "solid").lower()
+    d["borderStyle"] = bs if bs in ("solid", "dashed", "dotted") else "solid"
+    d["opacityPct"] = max(20, min(100, int(raw.get("opacityPct") or 100)))
+    d["glassBlur"] = bool(raw.get("glassBlur", True))
+    sh = str(raw.get("shadowLevel") or "soft").lower()
+    d["shadowLevel"] = sh if sh in ("none", "soft", "glow") else "soft"
+    ta = str(raw.get("textAlign") or "left").lower()
+    d["textAlign"] = ta if ta in ("left", "center", "right") else "left"
+    fit = str(raw.get("imgFit") or "cover").lower()
+    d["imgFit"] = fit if fit in ("cover", "contain") else "cover"
+    il = str(raw.get("imgLayout") or "left").lower()
+    d["imgLayout"] = il if il in ("left", "top", "bg") else "left"
+    sl = str(raw.get("surroundLayout") or "auto").lower()
+    d["surroundLayout"] = sl if sl in ("auto", "row_side", "compact", "stack") else "auto"
+    d["neighborScalePct"] = max(70, min(115, int(raw.get("neighborScalePct") or 100)))
+    d["pushGridCols"] = max(0, min(2, int(raw.get("pushGridCols") or 0)))
+    for ck in ("bgColor", "bgGradEnd", "borderColor", "textColor", "accentColor"):
+        if ck in raw:
+            val = str(raw.get(ck) or "").strip()
+            if val == "" and ck == "bgGradEnd":
+                d[ck] = ""
+            else:
+                hx = clean_hex(val)
+                if hx:
+                    d[ck] = hx
+    return d
+
+
+def _serialize_ad_slot(r: dict[str, Any]) -> dict[str, Any]:
+    st_raw = safe_json_loads(r.get("style_json"), {})
+    return {
+        "id": int(r["id"]),
+        "pageKey": str(r.get("page_key") or "cases"),
+        "slotPos": str(r.get("slot_pos") or "TOP"),
+        "sortOrder": int(r.get("sort_order") or 0),
+        "isActive": bool(r.get("is_active", True)),
+        "hasAd": bool(r.get("has_ad", False)),
+        "adTitle": str(r.get("ad_title") or ""),
+        "adText": str(r.get("ad_text") or ""),
+        "adCta": str(r.get("ad_cta") or "Перейти"),
+        "adImageUrl": str(r.get("ad_image_url") or ""),
+        "adTargetUrl": str(r.get("ad_target_url") or ""),
+        "style": _clean_ad_style(st_raw),
+        "createdAt": int(r.get("created_at") or 0),
+        "updatedAt": int(r.get("updated_at") or 0),
+    }
+
+
+def get_ad_slots(cur, include_inactive: bool = False) -> list[dict[str, Any]]:
+    if include_inactive:
+        cur.execute("SELECT * FROM carbonup_ad_slots ORDER BY page_key ASC, slot_pos ASC, sort_order ASC, id ASC")
+    else:
+        cur.execute("SELECT * FROM carbonup_ad_slots WHERE is_active=TRUE ORDER BY sort_order ASC, id ASC")
+    return [_serialize_ad_slot(r) for r in cur.fetchall()]
+
+
+async def api_ads_list(request: web.Request) -> web.Response:
+    inc_all = str(request.query.get("all") or "") in ("1", "true")
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            u = _require_auth(request, cur)
+            is_priv = str(u.get("rank_badge") or "").upper() == "ADMIN" or bool(parse_user_perms(u).get("manageAds"))
+            return _json_ok({"ads": get_ad_slots(cur, include_inactive=(inc_all and is_priv))})
+
+
+async def api_ma_ad_save(request: web.Request) -> web.Response:
+    b = safe_json_loads(await request.text(), {})
+    aid = int(b.get("id") or 0)
+    page_key = str(b.get("pageKey") or "cases").strip()
+    if page_key not in _VALID_AD_PAGES:
+        page_key = "cases"
+    slot_pos = str(b.get("slotPos") or "TOP").strip().upper()
+    if slot_pos not in _VALID_AD_POS:
+        slot_pos = "TOP"
+    sort_order = int(b.get("sortOrder") or 0)
+    is_active = bool(b.get("isActive", True))
+    has_ad = bool(b.get("hasAd", False))
+    ad_title = str(b.get("adTitle") or "").strip()[:120]
+    ad_text = str(b.get("adText") or "").strip()[:500]
+    ad_cta = str(b.get("adCta") or "Перейти").strip()[:40]
+    ad_img = str(b.get("adImageUrl") or "").strip()
+    ad_url = str(b.get("adTargetUrl") or "").strip()[:400]
+    style = _clean_ad_style(b.get("style"))
+    ts = now_ms()
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            u = _require_auth(request, cur)
+            _require_admin_perm(u, "manageAds")
+            if aid > 0:
+                cur.execute(
+                    """UPDATE carbonup_ad_slots
+                    SET page_key=%s, slot_pos=%s, sort_order=%s, is_active=%s, has_ad=%s,
+                        ad_title=%s, ad_text=%s, ad_cta=%s, ad_image_url=%s, ad_target_url=%s,
+                        style_json=%s, updated_at=%s
+                    WHERE id=%s RETURNING *""",
+                    (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_img, ad_url, json.dumps(style), ts, aid),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return _json_err("Рекламный блок не найден", 404)
+            else:
+                cur.execute(
+                    """INSERT INTO carbonup_ad_slots
+                    (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_image_url, ad_target_url, style_json, created_at, updated_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                    (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_img, ad_url, json.dumps(style), ts, ts),
+                )
+                row = cur.fetchone()
+            return _json_ok({"ad": _serialize_ad_slot(row), "ads": get_ad_slots(cur, True)})
+
+
+async def api_ma_ad_delete(request: web.Request) -> web.Response:
+    aid = int(request.match_info.get("ad_id", 0))
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            u = _require_auth(request, cur)
+            _require_admin_perm(u, "manageAds")
+            cur.execute("DELETE FROM carbonup_ad_slots WHERE id=%s", (aid,))
+            return _json_ok({"ok": True, "ads": get_ad_slots(cur, True)})
+
+
 # ==============================================================================
 # 9. /admin WEB CONSOLE APIs & HTML
 # ==============================================================================
@@ -4452,6 +4684,34 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(26,35,58,.72),rg
 .sec-box-inp{width:44px;height:48px;text-align:center;border-radius:14px;border:1.5px solid var(--border);background:var(--obsidian);font-size:19px;font-weight:900;color:var(--cyan);font-family:monospace;text-transform:uppercase;outline:none}
 .digit-boxes{display:flex;gap:6px;justify-content:center;width:100%}
 .digit-box{flex:1;max-width:44px;height:46px;border-radius:14px;border:1.5px solid var(--border);background:var(--navy);display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:900;color:var(--cyan);font-family:monospace}
+
+/* Adaptive Visual Ad Slots & Layout Edit Mode */
+.layout-edit-fab{position:fixed;right:14px;bottom:calc(82px + var(--safe-b));z-index:46;display:inline-flex;align-items:center;gap:6px;
+  padding:8px 13px;border-radius:999px;font-size:12px;font-weight:800;border:1px solid rgba(34,211,238,.55);
+  background:rgba(13,18,31,.92);color:var(--cyan);box-shadow:0 8px 24px rgba(0,0,0,.48);
+  transition:transform .2s,background .2s,bottom .25s}
+.layout-edit-fab:active{transform:scale(.94)}
+.layout-edit-fab.editing{background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;border-color:#fff}
+.layout-edit-fab.no-nav{bottom:calc(16px + var(--safe-b))}
+.ad-edit-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:16px;
+  background:linear-gradient(135deg,rgba(34,211,238,.18),rgba(129,140,248,.16));border:1.5px dashed var(--cyan)}
+.ad-zone-wrap{display:flex;flex-wrap:wrap;align-items:stretch;width:100%;max-width:100%}
+.ad-split-wrap{display:flex;flex-wrap:wrap;align-items:stretch;width:100%;max-width:100%}
+.ad-split-main{flex:1 1 200px;min-width:0;display:flex;flex-direction:column}
+.ad-slot-card{position:relative;overflow:hidden;max-width:100%;display:flex;flex-direction:column;justify-content:center;
+  transition:transform .18s,box-shadow .2s,opacity .2s;cursor:pointer}
+.ad-slot-card:active{transform:scale(.985)}
+.ad-slot-card.is-inactive{opacity:.52!important;filter:grayscale(.45)}
+.ad-drop-zone{width:100%;min-height:48px;padding:10px 12px;border-radius:16px;border:1.5px dashed rgba(34,211,238,.6);
+  background:rgba(34,211,238,.07);color:var(--cyan);display:flex;align-items:center;justify-content:center;gap:7px;
+  font-size:12px;font-weight:700;text-align:center;transition:background .18s,transform .15s}
+.ad-drop-zone:active{transform:scale(.98);background:rgba(34,211,238,.16)}
+.ad-edit-bar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;margin-top:8px;padding-top:7px;
+  border-top:1px dashed rgba(255,255,255,.22);position:relative;z-index:3}
+.ad-pill-tag{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:800;
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2)}
+.ad-studio-preview{padding:10px;border-radius:18px;background:repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0 10px,transparent 10px 20px);
+  border:1px solid var(--border)}
 </style>
 </head>
 <body class="glass-on">
@@ -4506,6 +4766,9 @@ const S = {
   _activeDragCount: 0,
   _hideSupportNick: false,
   _animateTab: false,
+  ads: [],
+  layoutEditMode: false,
+  _pendingSupportPrefill: null,
   activePollTimer: null,
 };
 
@@ -4924,6 +5187,364 @@ function renderBlockedGate(kind){
 }
 
 // ============================================================================
+// VISUAL AD & LAYOUT SLOTS ENGINE (Edit Mode on Every Screen + Ad Studio)
+// ============================================================================
+const AD_PAGES = [
+  { key:'cases', title:'Кейсы (главная)' },
+  { key:'case_detail', title:'Открытие кейса' },
+  { key:'games', title:'Мини-игры (список)' },
+  { key:'game_play', title:'Экран игры' },
+  { key:'settings', title:'Настройки / Профиль' },
+  { key:'admin', title:'Админ-панель' },
+];
+const AD_POSITIONS = [
+  { key:'TOP', title:'Самый верх экрана' },
+  { key:'AFTER_HEADER', title:'Под шапкой' },
+  { key:'LEFT_SPLIT', title:'Слева от блоков' },
+  { key:'RIGHT_SPLIT', title:'Справа от блоков' },
+  { key:'BETWEEN', title:'Между блоками' },
+  { key:'BOTTOM', title:'Низ страницы' },
+];
+const DEFAULT_AD_STYLE = {
+  radiusTL:18, radiusTR:18, radiusBR:18, radiusBL:18,
+  widthMode:'full', heightPx:0, paddingPx:12, gapPx:10,
+  bgColor:'#1A233A', bgGradEnd:'#0F172A', gradAngle:135,
+  borderColor:'#22D3EE', borderWidth:1, borderStyle:'solid',
+  textColor:'#F8FAFC', accentColor:'#22D3EE', opacityPct:100,
+  glassBlur:true, shadowLevel:'soft', textAlign:'left',
+  imgFit:'cover', imgLayout:'left', surroundLayout:'auto',
+  neighborScalePct:100, pushGridCols:0,
+};
+
+function canEditAds(){
+  return !!(S.user && (S.user.isAdmin || (S.user.permissions && S.user.permissions.manageAds)));
+}
+function getCurrentPageKey(){
+  if (S.tab === 'cases') return S.activeCaseId ? 'case_detail' : 'cases';
+  if (S.tab === 'games') return S.activeGameKey ? 'game_play' : 'games';
+  if (S.tab === 'admin') return 'admin';
+  return 'settings';
+}
+function adPageTitle(k){ return (AD_PAGES.find(x=>x.key===k)||{}).title || k; }
+function adPosTitle(k){ return (AD_POSITIONS.find(x=>x.key===k)||{}).title || k; }
+async function loadAdsData(includeAll=false){
+  try{
+    const r = await api('/api/ads' + (includeAll ? '?all=1' : ''));
+    S.ads = r.ads || [];
+  }catch(_){}
+}
+async function toggleLayoutEditMode(){
+  if (!canEditAds()) return;
+  S.layoutEditMode = !S.layoutEditMode;
+  await loadAdsData(S.layoutEditMode);
+  render();
+  toast(S.layoutEditMode ? 'Режим редактирования рекламы включён' : 'Режим редактирования выключен');
+}
+function getPageSurroundMeta(pageKey){
+  const active = (S.ads||[]).filter(a=>a.pageKey===pageKey && a.isActive);
+  let gap = 12, cols = 2, compact = false, scale = 1, hasSplit = false;
+  let customCols = 0;
+  for (const a of active){
+    const s = Object.assign({}, DEFAULT_AD_STYLE, a.style || {});
+    if (a.slotPos === 'LEFT_SPLIT' || a.slotPos === 'RIGHT_SPLIT') hasSplit = true;
+    if (s.surroundLayout === 'compact') compact = true;
+    if (s.surroundLayout === 'row_side') hasSplit = true;
+    if (Number(s.pushGridCols) > 0) customCols = Number(s.pushGridCols);
+    if (Number(s.neighborScalePct) && Number(s.neighborScalePct) !== 100) scale = Number(s.neighborScalePct)/100;
+    if (s.gapPx != null) gap = Math.max(4, Number(s.gapPx));
+  }
+  if (customCols > 0) cols = customCols;
+  else if (hasSplit) cols = 1;
+  return { gap, cols, compact, scale, hasSplit };
+}
+function adWidthStyle(wm){
+  if (wm === 'wide') return 'width:min(100%,75%);flex:1 1 66%';
+  if (wm === 'half') return 'width:calc(50% - 5px);flex:1 1 calc(48% - 6px);min-width:146px';
+  if (wm === 'third') return 'width:calc(35% - 5px);flex:0 1 142px;min-width:128px';
+  return 'width:100%;flex:1 1 100%';
+}
+function buildAdInlineCss(ad){
+  const s = Object.assign({}, DEFAULT_AD_STYLE, ad.style || {});
+  const br = `${s.radiusTL}px ${s.radiusTR}px ${s.radiusBR}px ${s.radiusBL}px`;
+  const bg = s.bgGradEnd
+    ? `linear-gradient(${s.gradAngle||135}deg,${esc(s.bgColor)},${esc(s.bgGradEnd)})`
+    : esc(s.bgColor);
+  const sh = s.shadowLevel === 'glow'
+    ? `0 0 24px ${esc(s.accentColor||'#22D3EE')}55`
+    : (s.shadowLevel === 'soft' ? '0 10px 28px rgba(0,0,0,.38)' : 'none');
+  const bStyle = ad.hasAd ? (s.borderStyle || 'solid') : 'dashed';
+  const bWidth = ad.hasAd ? Number(s.borderWidth ?? 1) : Math.max(1.5, Number(s.borderWidth ?? 1));
+  const blur = s.glassBlur ? 'backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);' : '';
+  const h = Number(s.heightPx) > 0 ? `min-height:${Number(s.heightPx)}px;` : '';
+  const op = Math.max(0.2, Math.min(1, Number(s.opacityPct ?? 100)/100));
+  return `${adWidthStyle(s.widthMode)};border-radius:${br};background:${bg};border:${bWidth}px ${bStyle} ${esc(s.borderColor||'#22D3EE')};color:${esc(s.textColor||'#F8FAFC')};padding:${s.paddingPx||12}px;box-shadow:${sh};opacity:${op};text-align:${esc(s.textAlign||'left')};${blur}${h}`;
+}
+function renderAdCardHtml(ad, isPreview=false){
+  const s = Object.assign({}, DEFAULT_AD_STYLE, ad.style || {});
+  const css = buildAdInlineCss(ad);
+  const imgSrc = ad.adImageUrl ? blobUrl(ad.adImageUrl) : '';
+  const isBgImg = imgSrc && s.imgLayout === 'bg';
+  const isTopImg = imgSrc && s.imgLayout === 'top';
+  const isLeftImg = imgSrc && s.imgLayout === 'left';
+  const alignCls = s.textAlign === 'center' ? 'align-items:center' : (s.textAlign === 'right' ? 'align-items:flex-end' : 'align-items:flex-start');
+  const clickAttr = isPreview ? '' : `onclick="handleAdSlotClick(${ad.id})"`;
+  const inactiveCls = (!ad.isActive && !isPreview) ? 'is-inactive' : '';
+
+  let inner = '';
+  if (!ad.hasAd){
+    inner = `<div class="col" style="position:relative;z-index:2;gap:5px;${alignCls}">
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <span class="ad-pill-tag" style="border-color:${esc(s.accentColor)}88;color:${esc(s.accentColor)}">${ic('sparkles',11,s.accentColor)}<span>Реклама</span></span>
+        ${!ad.isActive?`<span class="badge b-admin">СКРЫТА</span>`:''}
+      </div>
+      <div style="font-weight:800;font-size:14.5px">Тут может быть ваша реклама</div>
+      <div style="font-size:12px;opacity:.78">Нажмите, чтобы написать в поддержку о сотрудничестве</div>
+    </div>`;
+  } else {
+    inner = `${isBgImg ? `<img src="${imgSrc}" alt="ad" style="position:absolute;inset:0;width:100%;height:100%;object-fit:${esc(s.imgFit)};z-index:0"/><div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,10,17,.42),rgba(7,10,17,.82));z-index:1"></div>` : ''}
+      ${isTopImg ? `<img src="${imgSrc}" alt="ad" style="position:relative;z-index:2;width:100%;height:110px;border-radius:12px;object-fit:${esc(s.imgFit)};margin-bottom:8px"/>` : ''}
+      <div class="row" style="position:relative;z-index:2;gap:10px;align-items:center;${s.textAlign==='right'?'flex-direction:row-reverse':''}">
+        ${isLeftImg ? `<img src="${imgSrc}" alt="ad" style="width:54px;height:54px;border-radius:12px;object-fit:${esc(s.imgFit)};flex-shrink:0"/>` : ''}
+        <div class="col" style="flex:1;min-width:0;gap:3px;${alignCls}">
+          <div class="row" style="gap:5px;flex-wrap:wrap">
+            <span class="ad-pill-tag" style="color:${esc(s.accentColor)};border-color:${esc(s.accentColor)}66">Партнёр</span>
+            ${!ad.isActive?`<span class="badge b-admin">СКРЫТА</span>`:''}
+          </div>
+          <div style="font-weight:800;font-size:14.5px">${esc(ad.adTitle || 'Рекламное предложение')}</div>
+          ${ad.adText ? `<div style="font-size:12px;opacity:.85">${esc(ad.adText)}</div>` : ''}
+        </div>
+        ${ad.adCta ? `<span class="btn btn-sm" style="background:${esc(s.accentColor)};color:#04101B;flex-shrink:0">${esc(ad.adCta)}</span>` : ''}
+      </div>`;
+  }
+  const editBar = (S.layoutEditMode && !isPreview) ? `<div class="ad-edit-bar" onclick="event.stopPropagation()">
+    <button class="btn btn-cyan btn-sm" onclick="openAdEditorModal(${ad.id})">${ic('edit',12,'#04101B')}<span>Настроить</span></button>
+    <button class="btn btn-ghost btn-sm" onclick="quickToggleAdActive(${ad.id})">${ad.isActive?'Скрыть':'Показать'}</button>
+    <button class="btn btn-danger btn-sm" onclick="deleteAdSlot(${ad.id})">${ic('trash',12)}</button>
+  </div>` : '';
+  return `<div class="ad-slot-card ${inactiveCls}" style="${css}" ${clickAttr}>${inner}${editBar}</div>`;
+}
+function renderAdZone(pageKey, pos, inlineWrap=true){
+  const list = (S.ads||[]).filter(a=>a.pageKey===pageKey && a.slotPos===pos && (S.layoutEditMode || a.isActive));
+  if (!list.length && !S.layoutEditMode) return '';
+  const gap = list.length ? Math.max(6, Number((list[0].style||{}).gapPx ?? 10)) : 8;
+  const cards = list.map(a=>renderAdCardHtml(a, false)).join('');
+  const drop = S.layoutEditMode
+    ? `<button class="ad-drop-zone" onclick="openNewAdAt('${esc(pageKey)}','${esc(pos)}')">${ic('plus',14,'#22D3EE')}<span>Выделить место: ${esc(adPosTitle(pos))}</span></button>`
+    : '';
+  if (!inlineWrap) return cards + drop;
+  return `<div class="ad-zone-wrap" style="gap:${gap}px">${cards}${drop}</div>`;
+}
+function renderAdAwareBody(pageKey, mainHtml){
+  const left = renderAdZone(pageKey, 'LEFT_SPLIT', false);
+  const right = renderAdZone(pageKey, 'RIGHT_SPLIT', false);
+  if (!left && !right) return mainHtml;
+  const meta = getPageSurroundMeta(pageKey);
+  const scaleCss = meta.scale !== 1 ? `font-size:${Math.round(meta.scale*100)}%;` : '';
+  return `<div class="ad-split-wrap" style="gap:${meta.gap}px">
+    ${left ? `<div class="col" style="gap:${meta.gap}px;flex:0 1 168px;min-width:142px;max-width:100%">${left}</div>` : ''}
+    <div class="ad-split-main" style="gap:${meta.gap}px;${scaleCss}">${mainHtml}</div>
+    ${right ? `<div class="col" style="gap:${meta.gap}px;flex:0 1 168px;min-width:142px;max-width:100%">${right}</div>` : ''}
+  </div>`;
+}
+function renderEditModeHeaderBanner(pageKey){
+  if (!S.layoutEditMode || !canEditAds()) return '';
+  const cnt = (S.ads||[]).filter(a=>a.pageKey===pageKey).length;
+  return `<div class="ad-edit-banner">
+    <div class="col" style="gap:2px">
+      <b style="font-size:13px;color:var(--cyan)">Режим редактирования: ${esc(adPageTitle(pageKey))}</b>
+      <span class="muted">Областей на странице: ${cnt}. Нажмите на любую зону ниже.</span>
+    </div>
+    <button class="btn btn-cyan btn-sm" onclick="openNewAdAt('${esc(pageKey)}','TOP')">+ Область</button>
+  </div>`;
+}
+function syncLayoutEditFab(){
+  let el = document.getElementById('layoutEditFab');
+  if (!S.user || !canEditAds()){ if (el) el.remove(); return; }
+  if (!el){ el = document.createElement('button'); el.id = 'layoutEditFab'; document.body.appendChild(el); }
+  const noNav = !_getNavTabs().length;
+  el.className = `layout-edit-fab ${S.layoutEditMode?'editing':''} ${noNav?'no-nav':''}`;
+  el.onclick = toggleLayoutEditMode;
+  el.innerHTML = S.layoutEditMode
+    ? `${ic('check',14,'#04101B')}<span>Готово</span>`
+    : `${ic('edit',14,'#22D3EE')}<span>Ред. рекламу</span>`;
+}
+function handleAdSlotClick(adId){
+  const ad = (S.ads||[]).find(x=>x.id===adId);
+  if (!ad) return;
+  if (S.layoutEditMode && canEditAds()) return openAdEditorModal(ad.id);
+  if (!ad.hasAd){
+    openModal(`<div class="modal-dialog"><div class="modal-hdr"><b>Рекламное место</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+      <div class="modal-body col" style="gap:10px;text-align:center">
+        ${ic('sparkles',34,'#22D3EE')}
+        <div class="h2">Тут может быть ваша реклама</div>
+        <div class="muted">Зона: ${esc(adPageTitle(ad.pageKey))} • ${esc(adPosTitle(ad.slotPos))}. Напишите в поддержку, чтобы обсудить размещение и сотрудничество.</div>
+        <button class="btn btn-cyan" onclick="closeModal(true);openSupportWindow('AD_COOP', ${ad.id})">Написать в поддержку</button>
+      </div></div>`);
+    return;
+  }
+  const url = String(ad.adTargetUrl || '').trim();
+  if (!url) return;
+  if (tgApp && url.includes('t.me/') && tgApp.openTelegramLink) tgApp.openTelegramLink(url);
+  else if (tgApp && tgApp.openLink) tgApp.openLink(url);
+  else window.open(url, '_blank');
+}
+async function quickToggleAdActive(adId){
+  const ad = (S.ads||[]).find(x=>x.id===adId);
+  if (!ad) return;
+  const copy = JSON.parse(JSON.stringify(ad));
+  copy.isActive = !copy.isActive;
+  const r = await api('/api/mini-admin/ads/save', { method:'POST', body:JSON.stringify(copy) });
+  S.ads = r.ads || S.ads;
+  render();
+}
+async function deleteAdSlot(adId){
+  if (!confirm('Удалить эту рекламную область?')) return;
+  const r = await api('/api/mini-admin/ads/' + adId, { method:'DELETE' });
+  S.ads = r.ads || [];
+  render();
+  toast('Область удалена');
+}
+function openNewAdAt(pageKey, slotPos){
+  openAdEditorModal({
+    id: 0, pageKey, slotPos, sortOrder: 10, isActive: true, hasAd: false,
+    adTitle: '', adText: '', adCta: 'Перейти', adImageUrl: '', adTargetUrl: '',
+    style: Object.assign({}, DEFAULT_AD_STYLE),
+  });
+}
+function openAdEditorModal(idOrObj){
+  const src = typeof idOrObj === 'number'
+    ? (S.ads||[]).find(x=>x.id===idOrObj)
+    : idOrObj;
+  if (!src) return;
+  window._editAd = JSON.parse(JSON.stringify(src));
+  window._editAd.style = Object.assign({}, DEFAULT_AD_STYLE, window._editAd.style || {});
+
+  const refreshPrev = ()=>{
+    const pr = document.getElementById('adStudioPreview');
+    if (pr) pr.innerHTML = renderAdCardHtml(window._editAd, true);
+  };
+  window._adUpd = (k, v, redrawAll=false)=>{
+    window._editAd[k] = v;
+    if (redrawAll) drawModal(); else refreshPrev();
+  };
+  window._adStyleUpd = (k, v, redrawAll=false)=>{
+    window._editAd.style[k] = v;
+    if (redrawAll) drawModal(); else refreshPrev();
+  };
+  window._adRadiusAll = (v)=>{
+    const r = Number(v)||0;
+    ['radiusTL','radiusTR','radiusBR','radiusBL'].forEach(k=>{
+      window._editAd.style[k] = r;
+      const inp = document.getElementById('ad_'+k); if (inp) inp.value = r;
+    });
+    refreshPrev();
+  };
+  window._adRadiusPreset = (tl,tr,br,bl)=>{
+    const s = window._editAd.style;
+    s.radiusTL=tl; s.radiusTR=tr; s.radiusBR=br; s.radiusBL=bl;
+    drawModal();
+  };
+  window._saveEditAd = async ()=>{
+    try{
+      const r = await api('/api/mini-admin/ads/save', { method:'POST', body:JSON.stringify(window._editAd) });
+      S.ads = r.ads || S.ads;
+      closeModal();
+      render();
+      toast('Рекламный блок сохранён!');
+    }catch(e){ toast(e.message,'err'); }
+  };
+
+  const drawModal = ()=>{
+    const ea = window._editAd, s = ea.style;
+    openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
+      <div class="modal-hdr"><b>${ea.id?'Настройка рекламы #'+ea.id:'Новая рекламная область'}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+      <div class="modal-body col" style="gap:10px">
+        <div class="muted">Предпросмотр:</div>
+        <div id="adStudioPreview" class="ad-studio-preview">${renderAdCardHtml(ea, true)}</div>
+
+        <div class="gcard col" style="gap:8px">
+          <b>1. Расположение и режим</b>
+          <div class="row">
+            <select class="sel" onchange="window._adUpd('pageKey',this.value)">${AD_PAGES.map(p=>`<option value="${p.key}" ${ea.pageKey===p.key?'selected':''}>${esc(p.title)}</option>`).join('')}</select>
+            <select class="sel" onchange="window._adUpd('slotPos',this.value)">${AD_POSITIONS.map(p=>`<option value="${p.key}" ${ea.slotPos===p.key?'selected':''}>${esc(p.title)}</option>`).join('')}</select>
+          </div>
+          <label class="between"><span>Реклама найдена (иначе: «Тут может быть ваша реклама»)</span>${renderToggleHtml(`onchange="window._adUpd('hasAd',this.checked,true)"`, ea.hasAd)}</label>
+          <label class="between"><span>Показывать блок на странице</span>${renderToggleHtml(`onchange="window._adUpd('isActive',this.checked,true)"`, ea.isActive)}</label>
+        </div>
+
+        ${ea.hasAd ? `<div class="gcard col" style="gap:8px">
+          <b>2. Контент рекламы</b>
+          <input class="inp" placeholder="Заголовок рекламы" value="${esc(ea.adTitle)}" oninput="window._adUpd('adTitle',this.value)"/>
+          <textarea class="txtarea" rows="2" placeholder="Описание / текст" oninput="window._adUpd('adText',this.value)">${esc(ea.adText)}</textarea>
+          <div class="row"><input class="inp" placeholder="Текст кнопки" value="${esc(ea.adCta)}" oninput="window._adUpd('adCta',this.value)"/><input class="inp" placeholder="Ссылка https://... или t.me/..." value="${esc(ea.adTargetUrl)}" oninput="window._adUpd('adTargetUrl',this.value)"/></div>
+          <div class="row"><input class="inp" placeholder="URL картинки или загрузите" value="${esc(ea.adImageUrl)}" oninput="window._adUpd('adImageUrl',this.value)"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="adStudioImgInp" class="ios-file-inp" type="file" accept="image/*"/></label></div>
+          <div class="row">
+            <select class="sel" onchange="window._adStyleUpd('imgLayout',this.value)"><option value="left" ${s.imgLayout==='left'?'selected':''}>Фото слева</option><option value="top" ${s.imgLayout==='top'?'selected':''}>Баннер сверху</option><option value="bg" ${s.imgLayout==='bg'?'selected':''}>Фон на весь блок</option></select>
+            <select class="sel" onchange="window._adStyleUpd('imgFit',this.value)"><option value="cover" ${s.imgFit==='cover'?'selected':''}>Cover (заполнить)</option><option value="contain" ${s.imgFit==='contain'?'selected':''}>Contain (целиком)</option></select>
+          </div>
+        </div>` : ''}
+
+        <div class="gcard col" style="gap:8px">
+          <b>3. Закругления и размеры</b>
+          <div class="wrap">
+            <button class="chip" onclick="window._adRadiusPreset(0,0,0,0)">Острые 0</button>
+            <button class="chip" onclick="window._adRadiusPreset(14,14,14,14)">Мягкие 14</button>
+            <button class="chip" onclick="window._adRadiusPreset(28,28,28,28)">Капсула 28</button>
+            <button class="chip" onclick="window._adRadiusPreset(28,6,28,6)">Лепесток</button>
+          </div>
+          <label class="between muted"><span>Все углы сразу</span><input type="range" min="0" max="48" value="${s.radiusTL}" oninput="window._adRadiusAll(this.value)"/></label>
+          <div class="row"><label style="flex:1" class="muted">Верх-Лево<input id="ad_radiusTL" type="range" min="0" max="48" value="${s.radiusTL}" oninput="window._adStyleUpd('radiusTL',Number(this.value))"/></label>
+            <label style="flex:1" class="muted">Верх-Право<input id="ad_radiusTR" type="range" min="0" max="48" value="${s.radiusTR}" oninput="window._adStyleUpd('radiusTR',Number(this.value))"/></label></div>
+          <div class="row"><label style="flex:1" class="muted">Низ-Лево<input id="ad_radiusBL" type="range" min="0" max="48" value="${s.radiusBL}" oninput="window._adStyleUpd('radiusBL',Number(this.value))"/></label>
+            <label style="flex:1" class="muted">Низ-Право<input id="ad_radiusBR" type="range" min="0" max="48" value="${s.radiusBR}" oninput="window._adStyleUpd('radiusBR',Number(this.value))"/></label></div>
+          <div class="row">
+            <select class="sel" onchange="window._adStyleUpd('widthMode',this.value)"><option value="full" ${s.widthMode==='full'?'selected':''}>Ширина 100%</option><option value="wide" ${s.widthMode==='wide'?'selected':''}>Ширина 75%</option><option value="half" ${s.widthMode==='half'?'selected':''}>Ширина 50%</option><option value="third" ${s.widthMode==='third'?'selected':''}>Ширина 35%</option></select>
+            <select class="sel" onchange="window._adStyleUpd('textAlign',this.value)"><option value="left" ${s.textAlign==='left'?'selected':''}>Текст слева</option><option value="center" ${s.textAlign==='center'?'selected':''}>По центру</option><option value="right" ${s.textAlign==='right'?'selected':''}>Справа</option></select>
+          </div>
+          <label class="between muted"><span>Мин. высота (${s.heightPx?s.heightPx+'px':'Авто'})</span><input type="range" min="0" max="260" step="10" value="${s.heightPx}" oninput="window._adStyleUpd('heightPx',Number(this.value))"/></label>
+          <label class="between muted"><span>Внутр. отступ (${s.paddingPx}px)</span><input type="range" min="6" max="28" value="${s.paddingPx}" oninput="window._adStyleUpd('paddingPx',Number(this.value))"/></label>
+        </div>
+
+        <div class="gcard col" style="gap:8px">
+          <b>4. Цвета, рамка и стекло</b>
+          <div class="row">
+            <label style="flex:1" class="muted">Фон 1<input type="color" class="inp" style="height:40px;padding:4px" value="${esc(s.bgColor||'#1A233A')}" oninput="window._adStyleUpd('bgColor',this.value)"/></label>
+            <label style="flex:1" class="muted">Градиент 2<input type="color" class="inp" style="height:40px;padding:4px" value="${esc(s.bgGradEnd||s.bgColor||'#0F172A')}" oninput="window._adStyleUpd('bgGradEnd',this.value)"/></label>
+            <label style="flex:1" class="muted">Акцент<input type="color" class="inp" style="height:40px;padding:4px" value="${esc(s.accentColor||'#22D3EE')}" oninput="window._adStyleUpd('accentColor',this.value)"/></label>
+          </div>
+          <div class="row">
+            <label style="flex:1" class="muted">Текст<input type="color" class="inp" style="height:40px;padding:4px" value="${esc(s.textColor||'#F8FAFC')}" oninput="window._adStyleUpd('textColor',this.value)"/></label>
+            <label style="flex:1" class="muted">Рамка<input type="color" class="inp" style="height:40px;padding:4px" value="${esc(s.borderColor||'#22D3EE')}" oninput="window._adStyleUpd('borderColor',this.value)"/></label>
+            <select class="sel" style="flex:1" onchange="window._adStyleUpd('borderStyle',this.value)"><option value="solid" ${s.borderStyle==='solid'?'selected':''}>Сплошная</option><option value="dashed" ${s.borderStyle==='dashed'?'selected':''}>Пунктир</option><option value="dotted" ${s.borderStyle==='dotted'?'selected':''}>Точки</option></select>
+          </div>
+          <div class="row">
+            <label style="flex:1" class="muted">Рамка px<input type="range" min="0" max="5" value="${s.borderWidth}" oninput="window._adStyleUpd('borderWidth',Number(this.value))"/></label>
+            <label style="flex:1" class="muted">Прозрачность<input type="range" min="25" max="100" value="${s.opacityPct}" oninput="window._adStyleUpd('opacityPct',Number(this.value))"/></label>
+          </div>
+          <div class="row">
+            <label style="flex:1" class="between"><span>Жидкое стекло</span>${renderToggleHtml(`onchange="window._adStyleUpd('glassBlur',this.checked)"`, s.glassBlur)}</label>
+            <select class="sel" style="max-width:140px" onchange="window._adStyleUpd('shadowLevel',this.value)"><option value="none" ${s.shadowLevel==='none'?'selected':''}>Без тени</option><option value="soft" ${s.shadowLevel==='soft'?'selected':''}>Мягкая тень</option><option value="glow" ${s.shadowLevel==='glow'?'selected':''}>Неон свечение</option></select>
+          </div>
+        </div>
+
+        <div class="gcard col" style="gap:8px">
+          <b>5. Вид элементов вокруг рекламы</b>
+          <div class="row">
+            <select class="sel" onchange="window._adStyleUpd('surroundLayout',this.value)"><option value="auto" ${s.surroundLayout==='auto'?'selected':''}>Авто-адаптация</option><option value="row_side" ${s.surroundLayout==='row_side'?'selected':''}>Сжимать соседей рядом</option><option value="compact" ${s.surroundLayout==='compact'?'selected':''}>Компактные карточки</option><option value="stack" ${s.surroundLayout==='stack'?'selected':''}>В одну колонку</option></select>
+            <select class="sel" onchange="window._adStyleUpd('pushGridCols',Number(this.value))"><option value="0" ${!s.pushGridCols?'selected':''}>Сетка: Авто</option><option value="1" ${s.pushGridCols===1?'selected':''}>1 колонка рядом</option><option value="2" ${s.pushGridCols===2?'selected':''}>2 колонки рядом</option></select>
+          </div>
+          <label class="between muted"><span>Масштаб соседних блоков (${s.neighborScalePct}%)</span><input type="range" min="75" max="105" value="${s.neighborScalePct}" oninput="window._adStyleUpd('neighborScalePct',Number(this.value))"/></label>
+          <label class="between muted"><span>Отступ до соседей (${s.gapPx}px)</span><input type="range" min="4" max="28" value="${s.gapPx}" oninput="window._adStyleUpd('gapPx',Number(this.value))"/></label>
+        </div>
+
+        <button class="btn btn-emerald" onclick="window._saveEditAd()">Сохранить рекламную область</button>
+      </div></div>`);
+    bindIosFileInput('adStudioImgInp', async (files)=>{ window._editAd.adImageUrl = await fileToBase64(files[0]); drawModal(); });
+  };
+  drawModal();
+}
+
+// ============================================================================
 // TAB 1: CASES, SYNCHRONIZED REELS (1..6), INVENTORY & MANUAL WITHDRAWALS
 // ============================================================================
 async function loadCasesData(){
@@ -4937,7 +5558,24 @@ function renderCasesScreen(stage){
   if (S.activeCaseId){ return renderCaseDetailView(stage); }
   const heldCount = (S.inventory||[]).filter(x=>x.status==='HELD').length;
   const hdrBg = S.user.activeBgUrl ? bgCropStyle(S.user.activeBgUrl, 'CASES_HEADER', S.user.bgCrops) : '';
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:12px">
+  const sm = getPageSurroundMeta('cases');
+  const gridHtml = `<div class="cases-grid" style="grid-template-columns:repeat(${sm.cols},minmax(0,1fr));gap:${sm.gap}px">
+    ${(S.cases||[]).map(c=>`
+      <div class="case-card pressable" style="border-color:${esc(c.accentColor||'#22D3EE')}44;padding:${sm.compact?'8px':'11px'}" onclick="openCaseDetail(${c.id})">
+        ${c.badgeText?`<span class="badge b-gold" style="position:absolute;top:10px;right:10px;z-index:2">${esc(c.badgeText)}</span>`:''}
+        <img class="case-art" style="${sm.compact?'height:84px':''}" src="${blobUrl(c.imageUrl)}" alt="${esc(c.title)}"/>
+        <div style="font-weight:800;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</div>
+        <div class="muted" style="font-size:11px;min-height:28px">${esc(c.subtitle||'')}</div>
+        <div class="between" style="margin-top:auto">
+          <span class="row" style="gap:4px;font-weight:900;color:var(--gold2)">${ic('star',14,'#FFD54F')}${fmtStars(c.priceStars)}</span>
+          <span class="muted" style="font-size:11px">${(c.prizes||[]).length} дропов</span>
+        </div>
+      </div>
+    `).join('')}
+  </div>`;
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+    ${renderEditModeHeaderBanner('cases')}
+    ${renderAdZone('cases','TOP')}
     <div class="gcard between" style="${hdrBg};overflow:hidden">
       ${hdrBg?`<div style="position:absolute;inset:0;background:rgba(7,10,17,.58)"></div>`:''}
       <div class="row" style="position:relative;z-index:1;gap:10px">
@@ -4948,21 +5586,10 @@ function renderCasesScreen(stage){
         ${ic('wallet',14,'#04101B')}<span>Инвентарь (${heldCount})</span>
       </button>
     </div>
-
-    <div class="cases-grid">
-      ${(S.cases||[]).map(c=>`
-        <div class="case-card pressable" style="border-color:${esc(c.accentColor||'#22D3EE')}44" onclick="openCaseDetail(${c.id})">
-          ${c.badgeText?`<span class="badge b-gold" style="position:absolute;top:10px;right:10px;z-index:2">${esc(c.badgeText)}</span>`:''}
-          <img class="case-art" src="${blobUrl(c.imageUrl)}" alt="${esc(c.title)}"/>
-          <div style="font-weight:800;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</div>
-          <div class="muted" style="font-size:11px;min-height:28px">${esc(c.subtitle||'')}</div>
-          <div class="between" style="margin-top:auto">
-            <span class="row" style="gap:4px;font-weight:900;color:var(--gold2)">${ic('star',14,'#FFD54F')}${fmtStars(c.priceStars)}</span>
-            <span class="muted" style="font-size:11px">${(c.prizes||[]).length} дропов</span>
-          </div>
-        </div>
-      `).join('')}
-    </div>
+    ${renderAdZone('cases','AFTER_HEADER')}
+    ${renderAdAwareBody('cases', gridHtml)}
+    ${renderAdZone('cases','BETWEEN')}
+    ${renderAdZone('cases','BOTTOM')}
   </div>`;
 }
 
@@ -4978,13 +5605,8 @@ function renderCaseDetailView(stage){
   const c = (S.cases||[]).find(x=>x.id===S.activeCaseId);
   if (!c){ S.activeCaseId = 0; return renderCasesScreen(stage); }
   const totalCost = roundStars(c.priceStars * S.caseQty);
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:12px">
-    <div class="between">
-      <button class="btn btn-ghost btn-sm" onclick="S.activeCaseId=0;S.caseSpinResult=null;render()">${ic('arrowL',15)}<span>Все кейсы</span></button>
-      <button class="btn btn-cyan btn-sm" onclick="openInventoryModal()">${ic('wallet',14,'#04101B')}<span>Инвентарь</span></button>
-    </div>
-
-    <div class="gcard col" style="gap:10px;border-color:${esc(c.accentColor||'#22D3EE')}55">
+  const sm = getPageSurroundMeta('case_detail');
+  const mainBlock = `<div class="gcard col" style="gap:10px;border-color:${esc(c.accentColor||'#22D3EE')}55">
       <div class="row" style="gap:12px">
         <img src="${blobUrl(c.imageUrl)}" style="width:74px;height:74px;border-radius:16px;object-fit:cover" alt="case"/>
         <div class="col" style="gap:3px;flex:1">
@@ -5005,13 +5627,23 @@ function renderCaseDetailView(stage){
         ${ic('gift',17,'#110D00')}
         <span>${S.caseOpening?'Крутим рулетку...':`Открыть ${S.caseQty}x за ${fmtStars(totalCost)} зв.`}</span>
       </button>
+    </div>`;
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+    ${renderEditModeHeaderBanner('case_detail')}
+    ${renderAdZone('case_detail','TOP')}
+    <div class="between">
+      <button class="btn btn-ghost btn-sm" onclick="S.activeCaseId=0;S.caseSpinResult=null;render()">${ic('arrowL',15)}<span>Все кейсы</span></button>
+      <button class="btn btn-cyan btn-sm" onclick="openInventoryModal()">${ic('wallet',14,'#04101B')}<span>Инвентарь</span></button>
     </div>
+    ${renderAdZone('case_detail','AFTER_HEADER')}
+    ${renderAdAwareBody('case_detail', mainBlock)}
+    ${renderAdZone('case_detail','BETWEEN')}
 
     <div id="reelsHost" class="col" style="gap:8px">${renderReelsPlaceholder()}</div>
 
     <div class="gcard col" style="gap:8px">
       <b>Содержимое кейса (${(c.prizes||[]).length})</b>
-      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+      <div style="display:grid;grid-template-columns:repeat(${sm.cols},minmax(0,1fr));gap:8px">
         ${(c.prizes||[]).map(p=>`
           <div class="gcard rar-${esc(p.rarity)}" style="padding:9px;display:flex;align-items:center;gap:8px">
             <img src="${blobUrl(p.imageUrl)}" style="width:42px;height:42px;border-radius:10px;object-fit:cover;flex-shrink:0" alt="p"/>
@@ -5023,6 +5655,7 @@ function renderCaseDetailView(stage){
         `).join('')}
       </div>
     </div>
+    ${renderAdZone('case_detail','BOTTOM')}
   </div>`;
   if (S.caseSpinResult && S.caseSpinResult.caseId === c.id){
     animateCaseReels(S.caseSpinResult);
@@ -5228,24 +5861,32 @@ async function loadGamesData(){
 }
 function renderGamesScreen(stage){
   if (S.activeGameKey) return renderActiveGameView(stage);
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:12px">
-    <div class="row" style="gap:8px">${ic('gamepad',22,'#22D3EE')}<div><div class="h2">Мини-игры</div><div class="muted">Честная серверная генерация и мгновенные выплаты</div></div></div>
-    <div class="col" style="gap:10px">
-      ${(S.games||[]).map(g=>{
-        const restricted = g.statusTag === 'RESTRICTED';
-        return `<div class="gcard pressable between" style="opacity:${restricted?'.55':'1'};border-color:${esc(g.accentColor||'#22D3EE')}44" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
-          <div class="row" style="gap:12px;flex:1;min-width:0">
-            <img src="${blobUrl(g.imageUrl)}" style="width:58px;height:58px;border-radius:14px;object-fit:cover;flex-shrink:0" alt="${esc(g.title)}"/>
-            <div class="col" style="gap:2px;min-width:0">
-              <div class="row" style="gap:6px"><b>${esc(g.title)}</b>${restricted?`<span class="badge b-admin">ОГРАНИЧЕНА</span>`:''}</div>
-              <div class="muted">${esc(g.subtitle)}</div>
-              <div class="muted" style="font-size:11px">Ставка: ${fmtStars(g.minBet)} – ${fmtStars(g.maxBet)} зв.</div>
-            </div>
+  const sm = getPageSurroundMeta('games');
+  const activeAds = (S.ads||[]).filter(a=>a.pageKey==='games' && a.isActive);
+  const gCols = activeAds.some(a=>Number((a.style||{}).pushGridCols)===2) ? 2 : 1;
+  const gamesListHtml = `<div style="${gCols===2?`display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${sm.gap}px`:`display:flex;flex-direction:column;gap:${sm.gap}px`}">
+    ${(S.games||[]).map(g=>{
+      const restricted = g.statusTag === 'RESTRICTED';
+      return `<div class="gcard pressable between" style="padding:${sm.compact?'9px 11px':'14px'};opacity:${restricted?'.55':'1'};border-color:${esc(g.accentColor||'#22D3EE')}44" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
+        <div class="row" style="gap:${sm.compact?8:12}px;flex:1;min-width:0">
+          <img src="${blobUrl(g.imageUrl)}" style="width:${sm.compact?44:58}px;height:${sm.compact?44:58}px;border-radius:14px;object-fit:cover;flex-shrink:0" alt="${esc(g.title)}"/>
+          <div class="col" style="gap:2px;min-width:0">
+            <div class="row" style="gap:6px"><b>${esc(g.title)}</b>${restricted?`<span class="badge b-admin">ОГРАНИЧЕНА</span>`:''}</div>
+            <div class="muted">${esc(g.subtitle)}</div>
+            <div class="muted" style="font-size:11px">Ставка: ${fmtStars(g.minBet)} – ${fmtStars(g.maxBet)} зв.</div>
           </div>
-          ${restricted?ic('lock',18,'#EF4444'):ic('arrowR',18,'#22D3EE')}
-        </div>`;
-      }).join('')}
-    </div>
+        </div>
+        ${restricted?ic('lock',18,'#EF4444'):ic('arrowR',18,'#22D3EE')}
+      </div>`;
+    }).join('')}
+  </div>`;
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+    ${renderEditModeHeaderBanner('games')}
+    ${renderAdZone('games','TOP')}
+    <div class="row" style="gap:8px">${ic('gamepad',22,'#22D3EE')}<div><div class="h2">Мини-игры</div><div class="muted">Честная серверная генерация и мгновенные выплаты</div></div></div>
+    ${renderAdZone('games','AFTER_HEADER')}
+    ${renderAdAwareBody('games', gamesListHtml)}
+    ${renderAdZone('games','BETWEEN')}
     <div class="gcard col" style="gap:6px">
       <b>Последние раунды</b>
       ${!(S.gameHistory||[]).length?`<div class="muted">Вы ещё не играли</div>`:S.gameHistory.slice(0,10).map(h=>`
@@ -5255,6 +5896,7 @@ function renderGamesScreen(stage){
         </div>
       `).join('')}
     </div>
+    ${renderAdZone('games','BOTTOM')}
   </div>`;
 }
 function openGameView(key){ S.activeGameKey = key; render(); }
@@ -5325,13 +5967,19 @@ function renderActiveGameView(stage){
       <button class="btn btn-gold" style="width:100%" onclick="playWheel()">Крутить колесо</button>
     </div>`;
   }
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:12px">
+  const sm = getPageSurroundMeta('game_play');
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+    ${renderEditModeHeaderBanner('game_play')}
+    ${renderAdZone('game_play','TOP')}
     <div class="between">
       <button class="btn btn-ghost btn-sm" onclick="S.activeGameKey='';render()">${ic('arrowL',15)}<span>К играм</span></button>
       <b>${esc(g.title)}</b>
       <span class="muted">${fmtStars(g.minBet)}–${fmtStars(g.maxBet)}</span>
     </div>
-    ${bodyHtml}
+    ${renderAdZone('game_play','AFTER_HEADER')}
+    ${renderAdAwareBody('game_play', bodyHtml)}
+    ${renderAdZone('game_play','BETWEEN')}
+    ${renderAdZone('game_play','BOTTOM')}
   </div>`;
 }
 
@@ -5476,8 +6124,48 @@ function renderSettingsScreen(stage){
   const premTxt = u.isPremium ? (u.isPremiumLifetime ? 'VIP Навсегда' : `Premium до ${new Date(u.premiumUntilMs).toLocaleDateString('ru-RU')}`) : 'Базовый тариф';
   const ownedCount = (S.shopBgs||[]).filter(b=>b.owned).length;
 
-  stage.innerHTML = `<div class="screen-scroll screen-anim col" style="gap:12px">
-    <div class="gcard col" style="${cardBg};overflow:hidden;gap:10px">
+  const sm = getPageSurroundMeta('settings');
+  const setBodyHtml = `<div class="col" style="gap:${sm.gap}px">
+    <div class="seg-box" id="setSeg">
+      <div class="seg-thumb" style="width:calc(33.33% - 3px);transform:translateX(${S.settingsTab==='appearance'?100:(S.settingsTab==='shop'?200:0)}%)"></div>
+      <button class="seg-btn ${S.settingsTab==='bgs'?'active':''}" onclick="S.settingsTab='bgs';render()">Фоны (${ownedCount})</button>
+      <button class="seg-btn ${S.settingsTab==='appearance'?'active':''}" onclick="S.settingsTab='appearance';render()">Оформление</button>
+      <button class="seg-btn ${S.settingsTab==='shop'?'active':''}" onclick="S.settingsTab='shop';render()">Магазин</button>
+    </div>
+
+    ${S.settingsTab==='bgs' ? renderSettingsBgsTab() : (S.settingsTab==='appearance' ? renderSettingsAppearanceTab() : renderSettingsShopTab())}
+
+    ${renderAdZone('settings','BETWEEN')}
+
+    <div class="gcard col" style="gap:8px;${sm.compact?'padding:10px':''}">
+      <b>Приватность и уведомления</b>
+      <label class="between"><span>Показывать статус онлайн</span>${renderToggleHtml(`onchange="saveProfilePatch({privacyOnline:this.checked})"`, u.privacyOnline)}</label>
+      <label class="between"><span>Уведомления о выводах в Telegram</span>${renderToggleHtml(`onchange="saveProfilePatch({notifyWithdrawalsTg:this.checked})"`, u.notifyWithdrawalsTg)}</label>
+      <label class="between"><span>Уведомления поддержки в Telegram</span>${renderToggleHtml(`onchange="saveProfilePatch({notifySupportTg:this.checked})"`, u.notifySupportTg)}</label>
+      ${(u.isAdmin||u.isModerator)?`<label class="between"><span>Скрывать роль в чатах/баннере</span>${renderToggleHtml(`onchange="saveProfilePatch({hideRolePrefix:this.checked})"`, u.hideRolePrefix)}</label>`:''}
+    </div>
+
+    <div class="gcard col" style="gap:8px;${sm.compact?'padding:10px':''}">
+      <b>Реферальная программа (+15% с пополнений)</b>
+      <div class="digit-boxes">${String(u.referralCode||'0000000').split('').map(ch=>`<div class="digit-box">${esc(ch)}</div>`).join('')}</div>
+      <div class="between muted"><span>Приглашено: ${(S.referrals&&S.referrals.invitedCount)||0}</span><span>Заработано: ${fmtStars(u.referralEarnedStars)} зв.</span></div>
+      ${!u.referredById?`<div class="row"><input id="refApplyInp" class="inp" placeholder="Ввести чужой реф. код"/><button class="btn btn-cyan btn-sm" onclick="applyReferralCode()">OK</button></div>`:''}
+    </div>
+
+    <div class="gcard col" style="gap:8px;${sm.compact?'padding:10px':''}">
+      <div class="between"><span>Код безопасности</span><code style="color:var(--cyan);font-size:15px;font-weight:900">${esc(u.securityCode)}</code></div>
+      <div class="between">
+        <span>Telegram привязка</span>
+        ${u.tgUserId ? `<button class="btn btn-danger btn-sm" onclick="unlinkTg()">Отвязать (${u.tgUserId})</button>` : `<button class="btn btn-cyan btn-sm" onclick="startTgTwoCodeAuth('LINK')">Привязать Telegram</button>`}
+      </div>
+      <button class="btn btn-ghost" onclick="doLogout()">Выйти из аккаунта</button>
+    </div>
+  </div>`;
+
+  stage.innerHTML = `<div class="screen-scroll screen-anim col" style="gap:${sm.gap}px">
+    ${renderEditModeHeaderBanner('settings')}
+    ${renderAdZone('settings','TOP')}
+    <div class="gcard col" style="${cardBg};overflow:hidden;gap:10px;${sm.compact?'padding:11px':''}">
       ${cardBg?`<div style="position:absolute;inset:0;background:rgba(7,10,17,.6)"></div>`:''}
       <div class="between" style="position:relative;z-index:1">
         <div class="row" style="gap:12px;min-width:0">
@@ -5501,39 +6189,9 @@ function renderSettingsScreen(stage){
         <button class="btn btn-ghost btn-sm" onclick="openSupportWindow()">${ic('headphones',13)}</button>
       </div>
     </div>
-
-    <div class="seg-box" id="setSeg">
-      <div class="seg-thumb" style="width:calc(33.33% - 3px);transform:translateX(${S.settingsTab==='appearance'?100:(S.settingsTab==='shop'?200:0)}%)"></div>
-      <button class="seg-btn ${S.settingsTab==='bgs'?'active':''}" onclick="S.settingsTab='bgs';render()">Фоны (${ownedCount})</button>
-      <button class="seg-btn ${S.settingsTab==='appearance'?'active':''}" onclick="S.settingsTab='appearance';render()">Оформление</button>
-      <button class="seg-btn ${S.settingsTab==='shop'?'active':''}" onclick="S.settingsTab='shop';render()">Магазин</button>
-    </div>
-
-    ${S.settingsTab==='bgs' ? renderSettingsBgsTab() : (S.settingsTab==='appearance' ? renderSettingsAppearanceTab() : renderSettingsShopTab())}
-
-    <div class="gcard col" style="gap:8px">
-      <b>Приватность и уведомления</b>
-      <label class="between"><span>Показывать статус онлайн</span>${renderToggleHtml(`onchange="saveProfilePatch({privacyOnline:this.checked})"`, u.privacyOnline)}</label>
-      <label class="between"><span>Уведомления о выводах в Telegram</span>${renderToggleHtml(`onchange="saveProfilePatch({notifyWithdrawalsTg:this.checked})"`, u.notifyWithdrawalsTg)}</label>
-      <label class="between"><span>Уведомления поддержки в Telegram</span>${renderToggleHtml(`onchange="saveProfilePatch({notifySupportTg:this.checked})"`, u.notifySupportTg)}</label>
-      ${(u.isAdmin||u.isModerator)?`<label class="between"><span>Скрывать роль в чатах/баннере</span>${renderToggleHtml(`onchange="saveProfilePatch({hideRolePrefix:this.checked})"`, u.hideRolePrefix)}</label>`:''}
-    </div>
-
-    <div class="gcard col" style="gap:8px">
-      <b>Реферальная программа (+15% с пополнений)</b>
-      <div class="digit-boxes">${String(u.referralCode||'0000000').split('').map(ch=>`<div class="digit-box">${esc(ch)}</div>`).join('')}</div>
-      <div class="between muted"><span>Приглашено: ${(S.referrals&&S.referrals.invitedCount)||0}</span><span>Заработано: ${fmtStars(u.referralEarnedStars)} зв.</span></div>
-      ${!u.referredById?`<div class="row"><input id="refApplyInp" class="inp" placeholder="Ввести чужой реф. код"/><button class="btn btn-cyan btn-sm" onclick="applyReferralCode()">OK</button></div>`:''}
-    </div>
-
-    <div class="gcard col" style="gap:8px">
-      <div class="between"><span>Код безопасности</span><code style="color:var(--cyan);font-size:15px;font-weight:900">${esc(u.securityCode)}</code></div>
-      <div class="between">
-        <span>Telegram привязка</span>
-        ${u.tgUserId ? `<button class="btn btn-danger btn-sm" onclick="unlinkTg()">Отвязать (${u.tgUserId})</button>` : `<button class="btn btn-cyan btn-sm" onclick="startTgTwoCodeAuth('LINK')">Привязать Telegram</button>`}
-      </div>
-      <button class="btn btn-ghost" onclick="doLogout()">Выйти из аккаунта</button>
-    </div>
+    ${renderAdZone('settings','AFTER_HEADER')}
+    ${renderAdAwareBody('settings', setBodyHtml)}
+    ${renderAdZone('settings','BOTTOM')}
   </div>`;
 }
 
@@ -5767,16 +6425,27 @@ function ticketStatusMeta(st){
   if (k === 'TECH_SECTION') return { label:'Тех. раздел', bg:'linear-gradient(160deg,#1E1038,#4C1D95 55%,#6D28D9)', c1:'#8B5CF6', c2:'#C084FC', badge:'#8B5CF6' };
   return { label:'Ожидает', bg:'linear-gradient(160deg,#1E293B,#334155 55%,#475569)', c1:'#475569', c2:'#64748B', badge:'#64748B' };
 }
-async function openSupportWindow(defaultKind='SUPPORT'){
+async function openSupportWindow(defaultKind='SUPPORT', adId=0){
   const r = await api('/api/support/my');
   S.supportTickets = r.tickets || [];
+  const ad = adId ? (S.ads||[]).find(x=>x.id===adId) : null;
+  let defSubj = '';
+  let defMsg = '';
+  if (defaultKind === 'BAN_APPEAL'){
+    defSubj = 'Апелляция на блокировку';
+  } else if (defaultKind === 'AD_COOP'){
+    defSubj = ad ? `Сотрудничество по рекламе (Блок #${ad.id})` : 'Сотрудничество по рекламе';
+    defMsg = ad
+      ? `Здравствуйте! Хочу разместить рекламу в области "${adPageTitle(ad.pageKey)} — ${adPosTitle(ad.slotPos)}" (ID #${ad.id}). Расскажите об условиях сотрудничества.`
+      : 'Здравствуйте! Интересует размещение рекламы и сотрудничество.';
+  }
   openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b>Поддержка и обращения</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:10px">
       <div class="gcard col" style="gap:8px">
-        <input id="supSubj" class="inp" placeholder="Тема обращения" value="${defaultKind==='BAN_APPEAL'?'Апелляция на блокировку':''}"/>
-        <textarea id="supMsg" class="txtarea" rows="3" placeholder="Опишите ваш вопрос..."></textarea>
-        <button class="btn btn-cyan" onclick="submitSupportTicket('${defaultKind}')">Отправить</button>
+        <input id="supSubj" class="inp" placeholder="Тема обращения" value="${esc(defSubj)}"/>
+        <textarea id="supMsg" class="txtarea" rows="3" placeholder="Опишите ваш вопрос...">${esc(defMsg)}</textarea>
+        <button class="btn btn-cyan" onclick="submitSupportTicket('${esc(defaultKind)}')">Отправить</button>
       </div>
       ${S.supportTickets.map(t=>{
         const m = ticketStatusMeta(t.status);
@@ -5818,8 +6487,12 @@ function renderAdminHubScreen(stage){
   if (S.adminSection !== 'menu') return renderAdminSubscreen(stage);
   const u = S.user, p = u.permissions || {};
   const can = k => u.isAdmin || !!p[k];
+  const sm = getPageSurroundMeta('admin');
+  const activeAds = (S.ads||[]).filter(a=>a.pageKey==='admin' && a.isActive);
+  const aCols = activeAds.some(a=>Number((a.style||{}).pushGridCols)===2) ? 2 : 1;
   const items = [
-    { id:'users', ok:can('manageUsers'), ic:'users', t:'Пользователи', d:'Поиск, аудит (8 вкладок), баланс, Premium, баны', col:'#22D3EE' },
+    { id:'ads', ok:can('manageAds'), ic:'sparkles', t:'Реклама и Макеты', d:'Области на любой странице, авто-адаптация и режим редактирования', col:'#22D3EE' },
+    { id:'users', ok:can('manageUsers'), ic:'users', t:'Пользователи', d:'Поиск, аудит (8 вкладок), баланс, Premium, баны', col:'#38BDF8' },
     { id:'cases', ok:can('manageCases'), ic:'gift', t:'Кейсы и Призы', d:'Создание, редактирование дропов, веса и картинки', col:'#FFC107' },
     { id:'games', ok:can('manageGames'), ic:'gamepad', t:'Игры', d:'Доступность (Вкл / Ограничена / Скрыта), лимиты, edge', col:'#00E676' },
     { id:'withdrawals', ok:can('manageWithdrawals'), ic:'wallet', t:'Заявки на вывод', d:'Ручное одобрение / отклонение NFT и звёзд', col:'#F472B6' },
@@ -5830,21 +6503,30 @@ function renderAdminHubScreen(stage){
     { id:'lip', ok:can('viewLipAccounts'), ic:'wifi', t:'lip-аккаунты', d:'Общие Wi-Fi сети и мультиаккаунты', col:'#FB923C' },
     { id:'special', ok:u.isAdmin, ic:'wrench', t:'Спец. действия', d:'Тех. работы, сезоны, стекло, Stars/TON, Super-Admin', col:'#EF4444' },
   ].filter(x=>x.ok);
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:10px">
-    <div class="h2">Админ-панель CarbonUp</div>
-    ${items.map(it=>`<div class="gcard pressable between" onclick="openAdminSec('${it.id}')">
-      <div class="row" style="gap:12px">
-        <div class="icon-circle" style="color:${it.col};border-color:${it.col}55">${ic(it.ic,19,it.col)}</div>
-        <div><b>${it.t}</b><div class="muted">${it.d}</div></div>
+  const menuHtml = `<div style="${aCols===2?`display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${sm.gap}px`:`display:flex;flex-direction:column;gap:${sm.gap}px`}">
+    ${items.map(it=>`<div class="gcard pressable between" style="${sm.compact?'padding:10px':''}" onclick="openAdminSec('${it.id}')">
+      <div class="row" style="gap:10px;min-width:0">
+        <div class="icon-circle" style="color:${it.col};border-color:${it.col}55;flex-shrink:0">${ic(it.ic,19,it.col)}</div>
+        <div style="min-width:0"><b>${it.t}</b><div class="muted">${it.d}</div></div>
       </div>
       ${ic('arrowR',16)}
     </div>`).join('')}
+  </div>`;
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+    ${renderEditModeHeaderBanner('admin')}
+    ${renderAdZone('admin','TOP')}
+    <div class="h2">Админ-панель CarbonUp</div>
+    ${renderAdZone('admin','AFTER_HEADER')}
+    ${renderAdAwareBody('admin', menuHtml)}
+    ${renderAdZone('admin','BETWEEN')}
+    ${renderAdZone('admin','BOTTOM')}
   </div>`;
 }
 
 async function openAdminSec(sec){
   S.adminSection = sec;
   S.adminSelectedUser = null;
+  if (sec==='ads'){ await loadAdsData(true); }
   if (sec==='users'){ const r=await api('/api/mini-admin/users'); S.adminUsers=r.users||[]; }
   if (sec==='withdrawals'){ const r=await api('/api/mini-admin/withdrawals?status=PENDING'); S.adminWithdrawals=r.withdrawals||[]; }
   if (sec==='support'){ const r=await api('/api/mini-admin/support'); S.adminSupport=r.tickets||[]; }
@@ -5852,6 +6534,7 @@ async function openAdminSec(sec){
 }
 
 function renderAdminSubscreen(stage){
+  if (S.adminSection === 'ads') return renderAdminAdsSub(stage);
   if (S.adminSection === 'users') return renderAdminUsersSub(stage);
   if (S.adminSection === 'cases') return renderAdminCasesSub(stage);
   if (S.adminSection === 'games') return renderAdminGamesSub(stage);
@@ -6111,6 +6794,56 @@ async function loadLipClusters(){
   box.innerHTML = (r.clusters||[]).map(cl=>`<div class="gcard col"><b>Wi-Fi: ${esc(cl.ssid)}</b>${cl.accounts.map(a=>`<div class="muted">@${esc(a.login)} • ${esc(a.deviceModel)}</div>`).join('')}</div>`).join('') || '<div class="muted">Совпадений Wi-Fi пока нет</div>';
 }
 
+function renderAdminAdsSub(stage){
+  const ads = S.ads || [];
+  stage.innerHTML = adminSubShell('Реклама и Макеты', `
+    <div class="gcard col" style="gap:10px;border-color:rgba(34,211,238,.45)">
+      <b>Визуальный редактор на страницах</b>
+      <div class="muted">Перейдите на любой экран в режиме редактирования, чтобы выделить область прямо в нужном месте и сразу увидеть, как подстроятся соседние блоки.</div>
+      <div class="wrap">${AD_PAGES.map(pg=>`<button class="chip" onclick="jumpToAdEditPage('${esc(pg.key)}')">${ic('edit',12,'#22D3EE')}<span>${esc(pg.title)}</span></button>`).join('')}</div>
+      <button class="btn btn-cyan" onclick="openNewAdAt('cases','TOP')">+ Создать рекламную область вручную</button>
+    </div>
+    <div class="gcard col" style="gap:8px">
+      <div class="between"><b>Все рекламные блоки (${ads.length})</b><button class="btn btn-ghost btn-sm" onclick="loadAdsData(true).then(render)">Обновить</button></div>
+      ${!ads.length ? `<div class="muted">Области ещё не созданы. Нажмите кнопку «Ред. рекламу» на любом экране или создайте блок выше.</div>` : ads.map(a=>`
+        <div class="gcard col" style="gap:6px;opacity:${a.isActive?1:.62}">
+          <div class="between">
+            <div>
+              <b>#${a.id} • ${a.hasAd ? esc(a.adTitle||'Реклама') : 'Тут может быть ваша реклама'}</b>
+              <div class="muted">${esc(adPageTitle(a.pageKey))} • ${esc(adPosTitle(a.slotPos))}</div>
+            </div>
+            <span class="badge ${a.isActive?'b-gold':'b-admin'}">${a.isActive?'ВКЛ':'СКРЫТА'}</span>
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button class="btn btn-cyan btn-sm" onclick="openAdEditorModal(${a.id})">Настроить вид</button>
+            <button class="btn btn-ghost btn-sm" onclick="jumpToAdEditPage('${esc(a.pageKey)}')">На экран</button>
+            <button class="btn btn-ghost btn-sm" onclick="quickToggleAdActive(${a.id})">${a.isActive?'Скрыть':'Показать'}</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteAdSlot(${a.id})">Удалить</button>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `);
+}
+async function jumpToAdEditPage(pageKey){
+  S.layoutEditMode = true;
+  await loadAdsData(true);
+  if (pageKey === 'cases'){ S.tab = 'cases'; S.activeCaseId = 0; }
+  else if (pageKey === 'case_detail'){
+    S.tab = 'cases';
+    if (!S.activeCaseId && (S.cases||[]).length) S.activeCaseId = S.cases[0].id;
+  }
+  else if (pageKey === 'games'){ S.tab = 'games'; S.activeGameKey = ''; }
+  else if (pageKey === 'game_play'){
+    S.tab = 'games';
+    if (!S.activeGameKey && (S.games||[]).length) S.activeGameKey = S.games[0].gameKey;
+  }
+  else if (pageKey === 'settings'){ S.tab = 'settings'; }
+  else if (pageKey === 'admin'){ S.tab = 'admin'; S.adminSection = 'menu'; }
+  render();
+  toast('Режим редактирования: ' + adPageTitle(pageKey));
+}
+
 function renderAdminSpecialSub(stage){
   const st = S.settings || {};
   stage.innerHTML = adminSubShell('Спец. действия', `
@@ -6177,11 +6910,20 @@ function render(){
   applyThemeAndGlass();
   syncTgBackButton();
   const root = document.getElementById('appRoot');
-  if (!S.user) return renderAuthGate();
-  if (S.user.isBanned && !S.user.isAdmin) return renderBlockedGate('ban');
+  if (!S.user){
+    const fab = document.getElementById('layoutEditFab'); if (fab) fab.remove();
+    return renderAuthGate();
+  }
+  if (S.user.isBanned && !S.user.isAdmin){
+    const fab = document.getElementById('layoutEditFab'); if (fab) fab.remove();
+    return renderBlockedGate('ban');
+  }
   const st = S.settings || {};
   const privBypass = S.user.isAdmin || (S.user.isModerator && st.maintenanceAllowModerators) || (st.maintenanceAllowFastConnect && S.user.permissions?.fastConnect);
-  if (st.maintenanceEnabled && !privBypass) return renderBlockedGate('maint');
+  if (st.maintenanceEnabled && !privBypass){
+    const fab = document.getElementById('layoutEditFab'); if (fab) fab.remove();
+    return renderBlockedGate('maint');
+  }
   if (!document.getElementById('tabStage') || !document.getElementById('topBannerHost') || !document.getElementById('bottomBarHost')){
     root.innerHTML = `<div id="topBannerHost"></div><div id="tabStage" style="flex:1;display:flex;flex-direction:column;overflow:hidden"></div><div id="bottomBarHost"></div>`;
   }
@@ -6193,6 +6935,7 @@ function render(){
   else if (S.tab==='admin') renderAdminHubScreen(stage);
   else renderSettingsScreen(stage);
   syncBottomBar();
+  syncLayoutEditFab();
 }
 
 async function onUserReady(){
@@ -6207,6 +6950,7 @@ async function onUserReady(){
       const r = await api('/api/heartbeat', { method:'POST', body:JSON.stringify({ deltaSec:12, device:{ model:navigator.platform, os:'Mini App' } }) });
       S.user = r.user; S.settings = r.settings || S.settings;
       S.unseenNoticeCount = r.unseenNoticeCount || 0;
+      if (r.ads && !S.layoutEditMode) S.ads = r.ads;
       syncTopGreetingBanner();
     }catch(_){}
   }, 12000);
@@ -6217,6 +6961,7 @@ async function bootstrapApp(){
     const initData = tgApp ? tgApp.initData : '';
     const r = await api('/api/bootstrap', { method:'POST', body:JSON.stringify({ initData, device:{ model:navigator.platform, os:'Telegram Mini App' } }) });
     S.settings = r.settings || {};
+    S.ads = r.ads || [];
     applyThemeAndGlass();
     startSeasonalRenderer();
     if (!r.authenticated){ S.user = null; render(); return; }
@@ -6266,8 +7011,9 @@ async def handle_avatar_media(request: web.Request) -> web.Response:
     return web.Response(body=MINI_PNG_ICON, content_type="image/png")
 
 
-async def handle_tonconnect_manifest(_request: web.Request) -> web.Response:
-    base = PUBLIC_URL or "https://carbonup.app"
+async def handle_tonconnect_manifest(request: web.Request) -> web.Response:
+    capture_public_url(request)
+    base = get_public_url() or f"{request.scheme}://{request.host}"
     return web.json_response({"url": base, "name": "CarbonUp", "iconUrl": f"{base}/icon.png"})
 
 
@@ -6287,6 +7033,7 @@ async def handle_tg_webhook(request: web.Request) -> web.Response:
 
 @web.middleware
 async def error_middleware(request: web.Request, handler: Callable) -> web.StreamResponse:
+    capture_public_url(request)
     try:
         return await handler(request)
     except web.HTTPException:
@@ -6302,8 +7049,9 @@ async def on_startup(_app: web.Application) -> None:
     global HTTP_SESSION, BOT_POLL_TASK, LOGIN_ALERTS_TASK
     HTTP_SESSION = aiohttp.ClientSession()
     init_db()
-    if USE_WEBHOOK and PUBLIC_URL and BOT_TOKEN:
-        await tg_api("setWebhook", {"url": f"{PUBLIC_URL}/webhook", "secret_token": WEBHOOK_SECRET})
+    pub = get_public_url()
+    if USE_WEBHOOK and pub and BOT_TOKEN:
+        await tg_api("setWebhook", {"url": f"{pub}/webhook", "secret_token": WEBHOOK_SECRET})
     elif ENABLE_BOT_POLLING and BOT_TOKEN:
         BOT_POLL_TASK = asyncio.create_task(bot_poll_loop())
     LOGIN_ALERTS_TASK = asyncio.create_task(login_alerts_loop())
@@ -6400,6 +7148,9 @@ def create_app() -> web.Application:
     app.router.add_get("/api/mini-admin/lip-accounts", api_ma_lip_accounts)
     app.router.add_post("/api/mini-admin/settings", api_ma_settings_update)
     app.router.add_post("/api/mini-admin/reset-superadmin", api_ma_reset_superadmin)
+    app.router.add_get("/api/ads", api_ads_list)
+    app.router.add_post("/api/mini-admin/ads/save", api_ma_ad_save)
+    app.router.add_delete("/api/mini-admin/ads/{ad_id}", api_ma_ad_delete)
 
     app.router.add_post("/api/web-admin/login", api_web_adm_login)
     app.router.add_get("/api/web-admin/dashboard", api_web_adm_dashboard)
