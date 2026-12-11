@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import concurrent.futures
 import hashlib
 import hmac
 import html as html_lib
@@ -22,6 +23,7 @@ import re
 import secrets
 import signal
 import struct
+import threading
 import time
 import urllib.parse
 import zlib
@@ -45,7 +47,10 @@ log = logging.getLogger("carbonup")
 # 1. CONFIGURATION & CONSTANTS
 # ==============================================================================
 PORT = int(os.environ.get("PORT", "10000"))
-DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+DATABASE_URL = (
+    os.environ.get("DATABASE_URL", "").strip()
+    or "postgres://avnadmin:AVNS_ui8VBMYvcbFDjIrZ8ja@lmbank-carbon0sik.g.aivencloud.com:11779/defaultdb?sslmode=require"
+)
 BOT_TOKEN = (
     os.environ.get("BOT_TOKEN", "").strip()
     or "9129984532:AAGlpNBt9-Ows5S78j-5vJ-W3DnAdqAghe4"
@@ -67,8 +72,8 @@ WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip() or hashlib.sha256(
 ADMIN_SESSION_TTL_SEC = 7 * 24 * 3600
 MINIAPP_SESSION_TTL_SEC = 14 * 24 * 3600
 INIT_DATA_MAX_AGE_SEC = 24 * 3600
-DB_POOL_MIN = int(os.environ.get("DB_POOL_MIN", "1"))
-DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "5"))
+DB_POOL_MIN = int(os.environ.get("DB_POOL_MIN", "3"))
+DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "14"))
 
 DEFAULT_30D_RUB = 199.0
 DEFAULT_10D_RUB = 89.0
@@ -89,6 +94,7 @@ PREM_LIFETIME_MS = 9_999_999_999_999
 ALL_WEB_PERMS = ["view_dashboard", "view_users", "view_withdrawals", "send_dm", "broadcast"]
 
 DB_POOL: Optional[ConnectionPool] = None
+DB_EXECUTOR: Optional[concurrent.futures.ThreadPoolExecutor] = None
 HTTP_SESSION: Optional[aiohttp.ClientSession] = None
 BOT_POLL_TASK: Optional[asyncio.Task] = None
 LOGIN_ALERTS_TASK: Optional[asyncio.Task] = None
@@ -97,6 +103,9 @@ RATES_SYNC_TASK: Optional[asyncio.Task] = None
 BOT_ME_USERNAME: str = BOT_USERNAME
 GIFT_BYTES_CACHE: dict[str, tuple[bytes, str, str]] = {}
 SVG_ART_CACHE: dict[str, tuple[bytes, str]] = {}
+AVATAR_CACHE: dict[int, tuple[bytes, str, str, float]] = {}
+CACHE_LOCK = threading.RLock()
+MEM_CACHE: dict[str, tuple[float, Any]] = {}
 
 DEFAULT_PERMS: dict[str, Any] = {
     "manageUsers": False,
@@ -472,7 +481,7 @@ async def prewarm_gift_art() -> None:
         targets.append((k, u))
     for k, u in CHANGES_GIFT_URLS.items():
         targets.append((k, u))
-    sem = asyncio.Semaphore(6)
+    sem = asyncio.Semaphore(10)
 
     async def _fetch_one(slug: str, url: str) -> None:
         async with sem:
@@ -567,8 +576,8 @@ def rub_from_stars(stars_val: float, stars_per_rub: float = DEFAULT_STARS_PER_RU
 
 def hash_password(password: str, salt_hex: Optional[str] = None) -> str:
     salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000)
-    return f"pbkdf2$120000${salt.hex()}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 60_000)
+    return f"pbkdf2$60000${salt.hex()}${dk.hex()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -695,21 +704,88 @@ def normalize_ton_addr(addr: str) -> str:
 
 
 # ==============================================================================
-# 4. DATABASE INITIALIZATION & MIGRATIONS (ISOLATED carbonup_* SCHEMA)
+# 4. DATABASE INITIALIZATION, POOLING, THREAD EXECUTOR & CACHE
 # ==============================================================================
+PROFILE_COLS = (
+    "rec_uid, entry_tag, title_first, title_last, profile_bio, rank_badge, hide_role_prefix, "
+    "perms_json, vip_flag, premium_until_ms, stars_balance, last_bonus_day, guard_code, "
+    "referral_code, referred_by_uid, referred_at, referral_4d_prem_paid, referral_earned_stars, "
+    "streak_days, last_streak_date, today_active_sec, today_active_date, streak_milestones_json, "
+    "last_streak_bonus_date, has_avatar_flag, warnings_count, avatar_accent, nick_color_1, "
+    "nick_color_2, active_bg_id, bg_crops_json, tg_user_id, ban_flag, ban_reason, ban_until_ms, "
+    "device_model, device_os, device_shell, last_wifi_ssid, wifi_history_json, privacy_online, "
+    "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, joined_stamp"
+)
+PROFILE_COLS_AUTH = f"{PROFILE_COLS}, cipher_key"
+PROFILE_COLS_P = ", ".join(f"p.{c.strip()}" for c in PROFILE_COLS.split(","))
+
+
+def get_db_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global DB_EXECUTOR
+    if DB_EXECUTOR is None:
+        DB_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=24, thread_name_prefix="cu-db")
+    return DB_EXECUTOR
+
+
+async def run_db(fn: Callable[..., Any], *args: Any) -> Any:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(get_db_executor(), lambda: fn(*args))
+
+
+def cache_get(key: str) -> Any:
+    now = time.monotonic()
+    with CACHE_LOCK:
+        item = MEM_CACHE.get(key)
+        if not item:
+            return None
+        exp, val = item
+        if exp > 0 and now > exp:
+            MEM_CACHE.pop(key, None)
+            return None
+        return val
+
+
+def cache_set(key: str, val: Any, ttl: float) -> Any:
+    exp = (time.monotonic() + ttl) if ttl > 0 else 0.0
+    with CACHE_LOCK:
+        MEM_CACHE[key] = (exp, val)
+    return val
+
+
+def cache_del(*keys: str) -> None:
+    with CACHE_LOCK:
+        for k in keys:
+            MEM_CACHE.pop(k, None)
+
+
 def get_pool() -> ConnectionPool:
     global DB_POOL
     if DB_POOL is None:
         if not DATABASE_URL:
             raise RuntimeError("DATABASE_URL is not configured")
         conninfo = DATABASE_URL
-        if "sslmode=" not in conninfo:
-            sep = "&" if "?" in conninfo else "?"
-            conninfo = f"{conninfo}{sep}sslmode=require"
+
+        def _ensure_param(ci: str, key: str, val: str) -> str:
+            if f"{key}=" in ci:
+                return ci
+            sep = "&" if "?" in ci else "?"
+            return f"{ci}{sep}{key}={val}"
+
+        conninfo = _ensure_param(conninfo, "sslmode", "require")
+        conninfo = _ensure_param(conninfo, "connect_timeout", "8")
+        conninfo = _ensure_param(conninfo, "keepalives", "1")
+        conninfo = _ensure_param(conninfo, "keepalives_idle", "20")
+        conninfo = _ensure_param(conninfo, "keepalives_interval", "8")
+        conninfo = _ensure_param(conninfo, "keepalives_count", "3")
         DB_POOL = ConnectionPool(
             conninfo=conninfo,
             min_size=DB_POOL_MIN,
             max_size=DB_POOL_MAX,
+            timeout=12.0,
+            max_idle=120.0,
+            max_lifetime=900.0,
+            reconnect_timeout=10.0,
+            open=True,
             kwargs={"row_factory": dict_row, "autocommit": False},
         )
     return DB_POOL
@@ -1136,10 +1212,25 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS prem_stars_30d DOUBLE PRECISION NOT NULL DEFAULT 240.0;
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_b64 TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_name TEXT NOT NULL DEFAULT '';
+            ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS has_media_flag BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS has_avatar_flag BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS warnings_count INTEGER NOT NULL DEFAULT 0;
 
             UPDATE carbonup_system_config
             SET gram_rub_rate = 0.45
             WHERE cfg_uid = 1 AND gram_rub_rate >= 300 AND rates_updated_at = 0;
+
+            UPDATE carbonup_profiles
+            SET has_avatar_flag = TRUE
+            WHERE has_avatar_flag = FALSE AND avatar_b64 <> '';
+
+            UPDATE carbonup_profiles p
+            SET warnings_count = COALESCE((SELECT COUNT(*) FROM carbonup_user_warnings w WHERE w.user_id = p.rec_uid), 0)
+            WHERE warnings_count = 0 AND EXISTS (SELECT 1 FROM carbonup_user_warnings w WHERE w.user_id = p.rec_uid);
+
+            UPDATE carbonup_support_tickets
+            SET has_media_flag = TRUE
+            WHERE has_media_flag = FALSE AND media_b64 <> '';
 
             CREATE INDEX IF NOT EXISTS idx_cu_inv_user ON carbonup_user_inventory(user_id, status);
             CREATE INDEX IF NOT EXISTS idx_cu_wd_user ON carbonup_withdrawals(user_id, status);
@@ -1213,29 +1304,85 @@ def init_db() -> None:
 # 5. CORE QUERIES, SERIALIZERS, ECONOMY ENGINE & FULFILLMENT
 # ==============================================================================
 def get_sys_config(cur) -> dict[str, Any]:
+    cached = cache_get("sys_config")
+    if isinstance(cached, dict):
+        return dict(cached)
     cur.execute("SELECT * FROM carbonup_system_config WHERE cfg_uid=1")
     row = cur.fetchone()
     if not row:
         cur.execute("INSERT INTO carbonup_system_config (cfg_uid) VALUES (1) ON CONFLICT (cfg_uid) DO NOTHING")
         cur.execute("SELECT * FROM carbonup_system_config WHERE cfg_uid=1")
         row = cur.fetchone() or {}
-    return row
+    if row:
+        cache_set("sys_config", dict(row), 15.0)
+    return dict(row)
 
 
 def is_admin_claimable(cur) -> bool:
-    cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_profiles WHERE rank_badge='ADMIN'")
-    return int((cur.fetchone() or {}).get("cnt") or 0) == 0
+    cached = cache_get("admin_claimable")
+    if cached is not None:
+        return cached == "1"
+    cur.execute("SELECT 1 FROM carbonup_profiles WHERE rank_badge='ADMIN' LIMIT 1")
+    claimable = cur.fetchone() is None
+    cache_set("admin_claimable", "1" if claimable else "0", 12.0 if claimable else 60.0)
+    return claimable
+
+
+def get_shop_bgs_cached(cur) -> tuple[list[dict[str, Any]], dict[int, str]]:
+    cached = cache_get("shop_bgs")
+    if cached is not None:
+        return cached
+    cur.execute("SELECT * FROM carbonup_shop_backgrounds ORDER BY id DESC")
+    rows = cur.fetchall()
+    url_map = {int(r["id"]): str(r.get("image_url") or "") for r in rows}
+    return cache_set("shop_bgs", (rows, url_map), 60.0)
+
+
+def get_cases_cached(cur) -> tuple[list[dict[str, Any]], dict[int, list[dict[str, Any]]], dict[int, dict[str, Any]], dict[int, list[dict[str, Any]]]]:
+    cached = cache_get("cases_bundle")
+    if cached is not None:
+        return cached
+    cur.execute("SELECT * FROM carbonup_cases ORDER BY sort_order ASC, id ASC")
+    cases_rows = cur.fetchall()
+    cur.execute("SELECT * FROM carbonup_case_prizes ORDER BY stars_value ASC, id ASC")
+    all_prizes = cur.fetchall()
+    ser_by_case: dict[int, list[dict[str, Any]]] = {}
+    raw_by_case: dict[int, list[dict[str, Any]]] = {}
+    for p in all_prizes:
+        cid = int(p["case_id"])
+        raw_by_case.setdefault(cid, []).append(p)
+        ser_by_case.setdefault(cid, []).append({
+            "id": int(p["id"]), "caseId": cid, "prizeType": p["prize_type"],
+            "giftSlug": p.get("gift_slug") or "", "title": p["title"], "rarity": p.get("rarity") or "COMMON",
+            "starsValue": round(float(p.get("stars_value") or 0.0), 2), "premDays": int(p.get("prem_days") or 0),
+            "weight": int(p.get("weight") or 100), "imageUrl": p.get("image_url") or "/api/gift-art/stars_pack",
+        })
+    cases_map = {int(c["id"]): c for c in cases_rows}
+    return cache_set("cases_bundle", (cases_rows, ser_by_case, cases_map, raw_by_case), 30.0)
+
+
+def get_games_cached(cur) -> list[dict[str, Any]]:
+    cached = cache_get("games_list")
+    if cached is not None:
+        return cached
+    cur.execute("SELECT * FROM carbonup_games ORDER BY sort_order ASC")
+    rows = cur.fetchall()
+    return cache_set("games_list", rows, 30.0)
 
 
 async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
     if HTTP_SESSION is None or not DATABASE_URL:
         return {"ok": False}
-    try:
+
+    def _check_auto() -> bool:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 sc = get_sys_config(cur)
-                if not force and not sc.get("gram_auto_rate_flag", True):
-                    return {"ok": False, "skipped": True}
+                return bool(force or sc.get("gram_auto_rate_flag", True))
+
+    try:
+        if not await run_db(_check_auto):
+            return {"ok": False, "skipped": True}
     except Exception:
         return {"ok": False}
 
@@ -1291,19 +1438,24 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
             pass
 
     if gram_rub or ton_rub:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                sets = ["rates_updated_at=%s", "rates_source=%s"]
-                vals: list[Any] = [now_ms(), source or "Live"]
-                if gram_rub:
-                    sets.append("gram_rub_rate=%s")
-                    vals.append(round(gram_rub, 6))
-                if ton_rub:
-                    sets.append("ton_rub_rate=%s")
-                    vals.append(round(ton_rub, 4))
-                cur.execute(f"UPDATE carbonup_system_config SET {', '.join(sets)} WHERE cfg_uid=1", tuple(vals))
-                sc_new = get_sys_config(cur)
-                return {"ok": True, "settings": serialize_settings(sc_new)}
+        def _save_rates() -> dict[str, Any]:
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    sets = ["rates_updated_at=%s", "rates_source=%s"]
+                    vals: list[Any] = [now_ms(), source or "Live"]
+                    if gram_rub:
+                        sets.append("gram_rub_rate=%s")
+                        vals.append(round(gram_rub, 6))
+                    if ton_rub:
+                        sets.append("ton_rub_rate=%s")
+                        vals.append(round(ton_rub, 4))
+                    cur.execute(f"UPDATE carbonup_system_config SET {', '.join(sets)} WHERE cfg_uid=1", tuple(vals))
+                    cache_del("sys_config")
+                    sc_new = get_sys_config(cur)
+                    return {"ok": True, "settings": serialize_settings(sc_new)}
+
+        return await run_db(_save_rates)
+    return {"ok": False}
     return {"ok": False}
 
 
@@ -1415,15 +1567,13 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
             "manageEconomy", "manageShop", "manageAds", "manageSupport", "manageSecurity", "viewLipAccounts"
         )
     ))
-    cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_user_warnings WHERE user_id=%s", (uid,))
-    warns = int((cur.fetchone() or {}).get("cnt") or 0)
+    warns = int(row.get("warnings_count") or 0)
     bg_id = row.get("active_bg_id")
     bg_url = ""
     if bg_id:
-        cur.execute("SELECT image_url FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-        bgr = cur.fetchone()
-        if bgr:
-            bg_url = bgr["image_url"]
+        _, url_map = get_shop_bgs_cached(cur)
+        bg_url = url_map.get(int(bg_id), "")
+    has_av = bool(row.get("has_avatar_flag") or row.get("avatar_b64"))
     stars_bal = round(float(row.get("stars_balance") or 0.0), 2)
     return {
         "id": uid,
@@ -1451,8 +1601,8 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "lastStreakDate": row.get("last_streak_date") or "",
         "todayActiveSec": int(row.get("today_active_sec") or 0),
         "streakMilestones": safe_json_loads(row.get("streak_milestones_json"), []),
-        "avatarUrl": f"/api/media/avatar/{uid}" if row.get("avatar_b64") else "",
-        "hasAvatar": bool(row.get("avatar_b64")),
+        "avatarUrl": f"/api/media/avatar/{uid}" if has_av else "",
+        "hasAvatar": has_av,
         "avatarAccent": row.get("avatar_accent") or "cyan",
         "nickColor1": row.get("nick_color_1") or "",
         "nickColor2": row.get("nick_color_2") or "",
@@ -1479,18 +1629,8 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     uid = int(u_row["rec_uid"])
     is_adm = str(u_row.get("rank_badge") or "").upper() == "ADMIN"
 
-    # Cases + Prizes
-    cur.execute("SELECT * FROM carbonup_cases ORDER BY sort_order ASC, id ASC")
-    cases_rows = cur.fetchall()
-    cur.execute("SELECT * FROM carbonup_case_prizes ORDER BY stars_value ASC, id ASC")
-    by_case: dict[int, list[dict[str, Any]]] = {}
-    for p in cur.fetchall():
-        by_case.setdefault(int(p["case_id"]), []).append({
-            "id": int(p["id"]), "caseId": int(p["case_id"]), "prizeType": p["prize_type"],
-            "giftSlug": p.get("gift_slug") or "", "title": p["title"], "rarity": p.get("rarity") or "COMMON",
-            "starsValue": round(float(p.get("stars_value") or 0.0), 2), "premDays": int(p.get("prem_days") or 0),
-            "weight": int(p.get("weight") or 100), "imageUrl": p.get("image_url") or "/api/gift-art/stars_pack",
-        })
+    # Cases + Prizes (cached)
+    cases_rows, ser_by_case, _, _ = get_cases_cached(cur)
     cases_out = []
     for c in cases_rows:
         if not c["is_active"] and not is_adm:
@@ -1501,11 +1641,10 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
             "priceStars": round(float(c["price_stars"]), 2), "accentColor": c["accent_color"],
             "imageUrl": c["image_url"] or "/api/gift-art/case_neon_start", "isActive": bool(c["is_active"]),
             "sortOrder": int(c["sort_order"] or 0), "openedCount": int(c["opened_count"] or 0),
-            "prizes": by_case.get(cid, []),
+            "prizes": ser_by_case.get(cid, []),
         })
 
-    # Games + Recent History
-    cur.execute("SELECT * FROM carbonup_games ORDER BY sort_order ASC")
+    # Games (cached) + Recent History
     games_out = [
         {
             "gameKey": g["game_key"], "title": g["title"], "subtitle": g["subtitle"], "statusTag": g["status_tag"],
@@ -1513,7 +1652,7 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
             "accentColor": g["accent_color"], "imageUrl": g["image_url"] or f"/api/gift-art/game_{g['game_key']}",
             "sortOrder": int(g["sort_order"] or 0),
         }
-        for g in cur.fetchall()
+        for g in get_games_cached(cur)
         if g["status_tag"] != "HIDDEN" or is_adm
     ]
     cur.execute(
@@ -1530,7 +1669,7 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     ]
 
     # Inventory + Withdrawals
-    cur.execute("SELECT * FROM carbonup_user_inventory WHERE user_id=%s ORDER BY CASE WHEN status='HELD' THEN 0 ELSE 1 END, created_at DESC LIMIT 80", (uid,))
+    cur.execute("SELECT id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, withdrawal_id, created_at FROM carbonup_user_inventory WHERE user_id=%s ORDER BY CASE WHEN status='HELD' THEN 0 ELSE 1 END, created_at DESC LIMIT 80", (uid,))
     inv_out = [
         {
             "id": int(r["id"]), "prizeType": r["prize_type"], "giftSlug": r["gift_slug"], "title": r["title"],
@@ -1540,7 +1679,7 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
         }
         for r in cur.fetchall()
     ]
-    cur.execute("SELECT * FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (uid,))
+    cur.execute("SELECT id, kind, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, status, admin_note, created_at, processed_at FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (uid,))
     wd_out = [
         {
             "id": int(r["id"]), "kind": r["kind"], "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]),
@@ -1550,10 +1689,10 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
         for r in cur.fetchall()
     ]
 
-    # Shop backgrounds
+    # Shop backgrounds (cached list)
     cur.execute("SELECT bg_id FROM carbonup_user_backgrounds WHERE user_id=%s", (uid,))
     owned = {int(r["bg_id"]) for r in cur.fetchall()}
-    cur.execute("SELECT * FROM carbonup_shop_backgrounds ORDER BY id DESC")
+    bg_rows, _ = get_shop_bgs_cached(cur)
     active_bg = u_row.get("active_bg_id")
     bgs_out = [
         {
@@ -1561,13 +1700,13 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
             "priceRub": float(r["price_rub"]), "imageUrl": r["image_url"],
             "previewAccent": r["preview_accent"], "owned": int(r["id"]) in owned, "active": int(r["id"]) == active_bg,
         }
-        for r in cur.fetchall()
+        for r in bg_rows
     ]
 
     # Referrals
     cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_profiles WHERE referred_by_uid=%s", (uid,))
     invited = int((cur.fetchone() or {}).get("cnt") or 0)
-    cur.execute("SELECT * FROM carbonup_referral_ledger WHERE referrer_uid=%s ORDER BY created_at DESC LIMIT 30", (uid,))
+    cur.execute("SELECT id, event_type, stars_earned, note, created_at FROM carbonup_referral_ledger WHERE referrer_uid=%s ORDER BY created_at DESC LIMIT 30", (uid,))
     ref_ledger = [{"id": r["id"], "eventType": r["event_type"], "starsEarned": float(r["stars_earned"]), "note": r["note"], "createdAt": r["created_at"]} for r in cur.fetchall()]
     ref_out = {
         "referralCode": u_row.get("referral_code") or "0000000",
@@ -1578,23 +1717,23 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     }
 
     # Stars orders + Celebrate + Notices
-    cur.execute("SELECT * FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (uid,))
+    cur.execute("SELECT id, pay_code, item_kind, plan_days, stars_amount, credited_stars, status, celebrated, created_at, paid_at FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (uid,))
+    stars_rows = cur.fetchall()
     stars_ords = [
         {
             "id": o["id"], "payCode": o["pay_code"], "itemKind": o["item_kind"],
             "starsAmount": o["stars_amount"], "creditedStars": float(o["credited_stars"] or 0),
             "status": o["status"], "createdAt": o["created_at"], "paidAt": o["paid_at"],
         }
-        for o in cur.fetchall()
+        for o in stars_rows
     ]
-    cur.execute("SELECT * FROM carbonup_user_notices WHERE user_id=%s AND seen_flag=FALSE ORDER BY created_at DESC", (uid,))
-    notices = [{"id": n["id"], "title": n["title"], "body": n["body"], "kind": n["kind"], "createdAt": n["created_at"]} for n in cur.fetchall()]
-    cur.execute("SELECT * FROM carbonup_stars_orders WHERE user_id=%s AND status='PAID' AND celebrated=FALSE ORDER BY paid_at DESC LIMIT 1", (uid,))
-    cel = cur.fetchone()
+    cel = next((o for o in stars_rows if o["status"] == "PAID" and not o.get("celebrated")), None)
     cel_obj = {
         "id": cel["id"], "payCode": cel["pay_code"], "itemKind": cel["item_kind"],
         "planDays": cel["plan_days"], "starsAmount": cel["stars_amount"], "creditedStars": float(cel["credited_stars"] or 0),
     } if cel else None
+    cur.execute("SELECT id, title, body, kind, created_at FROM carbonup_user_notices WHERE user_id=%s AND seen_flag=FALSE ORDER BY created_at DESC", (uid,))
+    notices = [{"id": n["id"], "title": n["title"], "body": n["body"], "kind": n["kind"], "createdAt": n["created_at"]} for n in cur.fetchall()]
 
     return {
         "user": serialize_user(cur, u_row),
@@ -1615,30 +1754,38 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def apply_economy_inflow(cur, stars_amount: float) -> None:
-    amt = max(0.0, float(stars_amount or 0.0))
-    if amt <= 0:
+def _bump_cached_economy(inflow: float, outflow: float) -> None:
+    with CACHE_LOCK:
+        item = MEM_CACHE.get("sys_config")
+        if item and isinstance(item[1], dict):
+            sc = item[1]
+            sc["economy_total_in_stars"] = float(sc.get("economy_total_in_stars") or 0.0) + inflow
+            sc["economy_total_out_stars"] = float(sc.get("economy_total_out_stars") or 0.0) + outflow
+            sc["economy_reserve_stars"] = max(0.0, float(sc.get("economy_reserve_stars") or 0.0) + inflow - outflow)
+
+
+def apply_economy_net(cur, inflow: float, outflow: float) -> None:
+    inf = max(0.0, float(inflow or 0.0))
+    outf = max(0.0, float(outflow or 0.0))
+    if inf <= 0 and outf <= 0:
         return
     cur.execute(
         """UPDATE carbonup_system_config
         SET economy_total_in_stars = economy_total_in_stars + %s,
-            economy_reserve_stars = economy_reserve_stars + %s
+            economy_total_out_stars = economy_total_out_stars + %s,
+            economy_reserve_stars = GREATEST(0, economy_reserve_stars + %s - %s)
         WHERE cfg_uid = 1""",
-        (amt, amt),
+        (inf, outf, inf, outf),
     )
+    _bump_cached_economy(inf, outf)
+
+
+def apply_economy_inflow(cur, stars_amount: float) -> None:
+    apply_economy_net(cur, stars_amount, 0.0)
 
 
 def apply_economy_outflow(cur, stars_amount: float) -> None:
-    amt = max(0.0, float(stars_amount or 0.0))
-    if amt <= 0:
-        return
-    cur.execute(
-        """UPDATE carbonup_system_config
-        SET economy_total_out_stars = economy_total_out_stars + %s,
-            economy_reserve_stars = GREATEST(0, economy_reserve_stars - %s)
-        WHERE cfg_uid = 1""",
-        (amt, amt),
-    )
+    apply_economy_net(cur, 0.0, stars_amount)
 
 
 def select_case_prize_with_economy(prizes: list[dict[str, Any]], case_price: float, sys_cfg: dict[str, Any]) -> dict[str, Any]:
@@ -1767,11 +1914,13 @@ def get_session_user(request: web.Request, cur) -> Optional[dict[str, Any]]:
         tok = request.cookies.get("carbonup_ma_token", "").strip()
     if not tok:
         return None
-    cur.execute("SELECT user_id, expires_at FROM carbonup_user_sessions WHERE token_id=%s", (tok,))
-    srow = cur.fetchone()
-    if not srow or int(srow["expires_at"]) <= now_ms():
-        return None
-    cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (srow["user_id"],))
+    cur.execute(
+        f"""SELECT {PROFILE_COLS_P}
+        FROM carbonup_user_sessions s
+        JOIN carbonup_profiles p ON p.rec_uid = s.user_id
+        WHERE s.token_id=%s AND s.expires_at > %s""",
+        (tok, now_ms()),
+    )
     return cur.fetchone()
 
 
@@ -1819,6 +1968,18 @@ def get_public_url() -> str:
     return (RUNTIME_PUBLIC_URL or ENV_PUBLIC_URL or "").strip().rstrip("/")
 
 
+def _sync_save_public_url(url: str) -> None:
+    try:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('runtime_public_url', %s) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v",
+                    (url,),
+                )
+    except Exception:
+        pass
+
+
 def capture_public_url(request: web.Request) -> None:
     global RUNTIME_PUBLIC_URL
     if ENV_PUBLIC_URL:
@@ -1840,12 +2001,7 @@ def capture_public_url(request: web.Request) -> None:
         log.info("Auto-detected public URL: %s", RUNTIME_PUBLIC_URL)
         if DATABASE_URL and DB_POOL is not None:
             try:
-                with db_conn() as conn:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('runtime_public_url', %s) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v",
-                            (RUNTIME_PUBLIC_URL,),
-                        )
+                get_db_executor().submit(_sync_save_public_url, RUNTIME_PUBLIC_URL)
             except Exception:
                 pass
 
@@ -1868,9 +2024,7 @@ def bot_main_keyboard(linked_uid: Optional[int] = None) -> dict[str, Any]:
     return {"inline_keyboard": rows}
 
 
-def log_bot_msg(tg_uid: int, direction: str, text: str, msg_type: str = "text") -> None:
-    if not DATABASE_URL:
-        return
+def _sync_log_bot_msg(tg_uid: int, direction: str, text: str, msg_type: str) -> None:
     try:
         with db_conn() as conn:
             with conn.cursor() as cur:
@@ -1878,6 +2032,15 @@ def log_bot_msg(tg_uid: int, direction: str, text: str, msg_type: str = "text") 
                     "INSERT INTO carbonup_bot_messages (tg_user_id, direction, text, msg_type, created_at) VALUES (%s,%s,%s,%s,%s)",
                     (int(tg_uid), direction, str(text)[:4000], msg_type, now_ms()),
                 )
+    except Exception:
+        pass
+
+
+def log_bot_msg(tg_uid: int, direction: str, text: str, msg_type: str = "text") -> None:
+    if not DATABASE_URL:
+        return
+    try:
+        get_db_executor().submit(_sync_log_bot_msg, tg_uid, direction, text, msg_type)
     except Exception:
         pass
 
@@ -1920,7 +2083,7 @@ async def tg_send_stars_invoice(chat_id: int, title: str, description: str, payl
     })
 
 
-def upsert_bot_user(tg_user: dict[str, Any]) -> Optional[int]:
+async def upsert_bot_user(tg_user: dict[str, Any]) -> Optional[int]:
     if not DATABASE_URL or not tg_user.get("id"):
         return None
     tg_id = int(tg_user["id"])
@@ -1928,23 +2091,27 @@ def upsert_bot_user(tg_user: dict[str, Any]) -> Optional[int]:
     fn = str(tg_user.get("first_name") or "").strip()
     ln = str(tg_user.get("last_name") or "").strip()
     ts = now_ms()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
-            p = cur.fetchone()
-            linked_uid = int(p["rec_uid"]) if p else None
-            cur.execute(
-                """INSERT INTO carbonup_bot_users (tg_user_id, username, first_name, last_name, linked_uid, first_seen_at, last_seen_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s)
-                ON CONFLICT (tg_user_id) DO UPDATE SET
-                    username=EXCLUDED.username,
-                    first_name=EXCLUDED.first_name,
-                    last_name=EXCLUDED.last_name,
-                    linked_uid=COALESCE(EXCLUDED.linked_uid, carbonup_bot_users.linked_uid),
-                    last_seen_at=EXCLUDED.last_seen_at""",
-                (tg_id, uname, fn, ln, linked_uid, ts, ts),
-            )
-            return linked_uid
+
+    def _work() -> Optional[int]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
+                p = cur.fetchone()
+                linked_uid = int(p["rec_uid"]) if p else None
+                cur.execute(
+                    """INSERT INTO carbonup_bot_users (tg_user_id, username, first_name, last_name, linked_uid, first_seen_at, last_seen_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT (tg_user_id) DO UPDATE SET
+                        username=EXCLUDED.username,
+                        first_name=EXCLUDED.first_name,
+                        last_name=EXCLUDED.last_name,
+                        linked_uid=COALESCE(EXCLUDED.linked_uid, carbonup_bot_users.linked_uid),
+                        last_seen_at=EXCLUDED.last_seen_at""",
+                    (tg_id, uname, fn, ln, linked_uid, ts, ts),
+                )
+                return linked_uid
+
+    return await run_db(_work)
 
 
 async def handle_tg_update(upd: dict[str, Any]) -> None:
@@ -1957,12 +2124,15 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         err_msg = "Заказ не найден или уже оплачен"
         if pl.startswith("carbonup_stars_") and DATABASE_URL:
             pcode = pl[len("carbonup_stars_"):]
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT id, status FROM carbonup_stars_orders WHERE pay_code=%s", (pcode,))
-                    ord_r = cur.fetchone()
-                    if ord_r and ord_r["status"] == "PENDING":
-                        ok = True
+
+            def _check_pcq() -> bool:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT id, status FROM carbonup_stars_orders WHERE pay_code=%s", (pcode,))
+                        ord_r = cur.fetchone()
+                        return bool(ord_r and ord_r["status"] == "PENDING")
+
+            ok = await run_db(_check_pcq)
         await tg_api("answerPreCheckoutQuery", {"pre_checkout_query_id": pid, "ok": ok, **({} if ok else {"error_message": err_msg})})
         return
 
@@ -1974,7 +2144,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         tg_id = int(from_u.get("id") or 0)
         chat_id = int((cb.get("message") or {}).get("chat", {}).get("id") or tg_id)
         data = str(cb.get("data") or "")
-        linked_uid = upsert_bot_user(from_u)
+        linked_uid = await upsert_bot_user(from_u)
         await tg_api("answerCallbackQuery", {"callback_query_id": cb_id})
 
         if data == "menu_shop":
@@ -1984,53 +2154,70 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         elif data == "menu_inv":
             await cmd_inventory(chat_id, tg_id)
         elif data == "menu_logincode":
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "INSERT INTO carbonup_bot_notify_state (k, v) VALUES (%s, %s) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v",
-                        (f"await_login_code_{tg_id}", str(now_ms())),
-                    )
+            def _mark_await_code() -> None:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "INSERT INTO carbonup_bot_notify_state (k, v) VALUES (%s, %s) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v",
+                            (f"await_login_code_{tg_id}", str(now_ms())),
+                        )
+            await run_db(_mark_await_code)
             await tg_send_message(chat_id, "Отправьте в этот чат код входа из окна авторизации (4–8 символов):")
         elif data == "menu_unlink":
             if linked_uid:
-                with db_conn() as conn:
-                    with conn.cursor() as cur:
-                        cur.execute("UPDATE carbonup_profiles SET tg_user_id=NULL WHERE rec_uid=%s", (linked_uid,))
-                        cur.execute("UPDATE carbonup_bot_users SET linked_uid=NULL WHERE tg_user_id=%s", (tg_id,))
+                def _do_unlink() -> None:
+                    with db_conn() as conn:
+                        with conn.cursor() as cur:
+                            cur.execute("UPDATE carbonup_profiles SET tg_user_id=NULL WHERE rec_uid=%s", (linked_uid,))
+                            cur.execute("UPDATE carbonup_bot_users SET linked_uid=NULL WHERE tg_user_id=%s", (tg_id,))
+                await run_db(_do_unlink)
                 await tg_send_message(chat_id, "Аккаунт отвязан от вашего Telegram.", bot_main_keyboard(None))
             else:
                 await tg_send_message(chat_id, "К вашему Telegram пока не привязан аккаунт.", bot_main_keyboard(None))
         elif data.startswith("tgauth_ok_"):
             req_code = data[len("tgauth_ok_"):]
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT * FROM carbonup_tg_auth_requests WHERE req_code=%s", (req_code,))
-                    ar = cur.fetchone()
-                    if not ar or ar["status"] != "PENDING" or int(ar["expires_at"]) < now_ms():
-                        await tg_send_message(chat_id, "Запрос авторизации истёк или уже обработан.")
-                        return
-                    if ar["action_kind"] == "LINK":
-                        uid = int(ar["user_id"])
-                        cur.execute("UPDATE carbonup_profiles SET tg_user_id=%s WHERE rec_uid=%s", (tg_id, uid))
-                        cur.execute("UPDATE carbonup_tg_auth_requests SET status='CONFIRMED', tg_user_id=%s WHERE req_code=%s", (tg_id, req_code))
-                        await tg_send_message(chat_id, "Аккаунт успешно привязан к вашему Telegram!", bot_main_keyboard(uid))
-                    else:
+
+            def _confirm_tgauth() -> tuple[str, Optional[int]]:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT * FROM carbonup_tg_auth_requests WHERE req_code=%s", (req_code,))
+                        ar = cur.fetchone()
+                        if not ar or ar["status"] != "PENDING" or int(ar["expires_at"]) < now_ms():
+                            return "EXPIRED", None
+                        if ar["action_kind"] == "LINK":
+                            uid = int(ar["user_id"])
+                            cur.execute("UPDATE carbonup_profiles SET tg_user_id=%s WHERE rec_uid=%s", (tg_id, uid))
+                            cur.execute("UPDATE carbonup_tg_auth_requests SET status='CONFIRMED', tg_user_id=%s WHERE req_code=%s", (tg_id, req_code))
+                            return "LINKED", uid
                         uid = int(ar["user_id"] or 0)
                         if not uid:
                             cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
                             pr = cur.fetchone()
                             if not pr:
-                                await tg_send_message(chat_id, "Аккаунт с этим Telegram не найден. Откройте Mini App для быстрой регистрации.")
-                                return
+                                return "NO_ACCOUNT", None
                             uid = int(pr["rec_uid"])
                         tok = issue_session(cur, uid)
                         cur.execute("UPDATE carbonup_tg_auth_requests SET status='CONFIRMED', user_id=%s, tg_user_id=%s, session_token=%s WHERE req_code=%s", (uid, tg_id, tok, req_code))
-                        await tg_send_message(chat_id, "Вход подтверждён! Возвращайтесь в приложение.", bot_main_keyboard(uid))
+                        return "LOGGED_IN", uid
+
+            st_res, st_uid = await run_db(_confirm_tgauth)
+            if st_res == "EXPIRED":
+                await tg_send_message(chat_id, "Запрос авторизации истёк или уже обработан.")
+            elif st_res == "LINKED":
+                await tg_send_message(chat_id, "Аккаунт успешно привязан к вашему Telegram!", bot_main_keyboard(st_uid))
+            elif st_res == "NO_ACCOUNT":
+                await tg_send_message(chat_id, "Аккаунт с этим Telegram не найден. Откройте Mini App для быстрой регистрации.")
+            else:
+                await tg_send_message(chat_id, "Вход подтверждён! Возвращайтесь в приложение.", bot_main_keyboard(st_uid))
         elif data.startswith("tgauth_no_"):
             req_code = data[len("tgauth_no_"):]
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("UPDATE carbonup_tg_auth_requests SET status='REJECTED' WHERE req_code=%s", (req_code,))
+
+            def _reject_tgauth() -> None:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("UPDATE carbonup_tg_auth_requests SET status='REJECTED' WHERE req_code=%s", (req_code,))
+
+            await run_db(_reject_tgauth)
             await tg_send_message(chat_id, "Запрос входа отклонён.")
         elif data.startswith("buy_stars_"):
             parts = data.split("_")
@@ -2038,28 +2225,35 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
             if not linked_uid:
                 await tg_send_message(chat_id, "Сначала откройте Mini App или привяжите аккаунт, чтобы покупка зачислилась на ваш баланс.", bot_main_keyboard(None))
                 return
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    sc = get_sys_config(cur)
-                    if sc.get("pay_stars_disabled_tg"):
-                        await tg_send_message(chat_id, "Оплата Telegram Stars временно отключена администратором.")
-                        return
-                    spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
-                    packs = {
-                        "xtr50": ("STARS", 0, 50, stars_from_xtr(50, spx), f"{stars_from_xtr(50, spx)} ⭐ CarbonUp"),
-                        "xtr150": ("STARS", 0, 150, stars_from_xtr(150, spx), f"{stars_from_xtr(150, spx)} ⭐ CarbonUp"),
-                        "xtr500": ("STARS", 0, 500, stars_from_xtr(500, spx), f"{stars_from_xtr(500, spx)} ⭐ CarbonUp"),
-                        "prem10": ("PREMIUM", 10, int(sc.get("stars_10d_price") or DEFAULT_10D_STARS), 0, "CarbonUp Premium 10 дн."),
-                        "prem30": ("PREMIUM", 30, int(sc.get("stars_30d_price") or DEFAULT_30D_STARS), 0, "CarbonUp Premium 30 дн."),
-                    }
-                    kind, pdays, xtr_amt, cred, title = packs.get(pack, packs["xtr50"])
-                    pcode = gen_pay_code()
-                    cur.execute(
-                        """INSERT INTO carbonup_stars_orders
-                        (user_id, pay_code, item_kind, plan_days, stars_amount, credited_stars, status, created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,'PENDING',%s)""",
-                        (linked_uid, pcode, kind, pdays, xtr_amt, float(cred), now_ms()),
-                    )
+
+            def _create_stars_pack() -> tuple[bool, str, str, int]:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        sc = get_sys_config(cur)
+                        if sc.get("pay_stars_disabled_tg"):
+                            return False, "", "", 0
+                        spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
+                        packs = {
+                            "xtr50": ("STARS", 0, 50, stars_from_xtr(50, spx), f"{stars_from_xtr(50, spx)} ⭐ CarbonUp"),
+                            "xtr150": ("STARS", 0, 150, stars_from_xtr(150, spx), f"{stars_from_xtr(150, spx)} ⭐ CarbonUp"),
+                            "xtr500": ("STARS", 0, 500, stars_from_xtr(500, spx), f"{stars_from_xtr(500, spx)} ⭐ CarbonUp"),
+                            "prem10": ("PREMIUM", 10, int(sc.get("stars_10d_price") or DEFAULT_10D_STARS), 0, "CarbonUp Premium 10 дн."),
+                            "prem30": ("PREMIUM", 30, int(sc.get("stars_30d_price") or DEFAULT_30D_STARS), 0, "CarbonUp Premium 30 дн."),
+                        }
+                        kind, pdays, xtr_amt, cred, title = packs.get(pack, packs["xtr50"])
+                        pcode = gen_pay_code()
+                        cur.execute(
+                            """INSERT INTO carbonup_stars_orders
+                            (user_id, pay_code, item_kind, plan_days, stars_amount, credited_stars, status, created_at)
+                            VALUES (%s,%s,%s,%s,%s,%s,'PENDING',%s)""",
+                            (linked_uid, pcode, kind, pdays, xtr_amt, float(cred), now_ms()),
+                        )
+                        return True, pcode, title, xtr_amt
+
+            ok_pack, pcode, title, xtr_amt = await run_db(_create_stars_pack)
+            if not ok_pack:
+                await tg_send_message(chat_id, "Оплата Telegram Stars временно отключена администратором.")
+                return
             await tg_send_stars_invoice(chat_id, title, f"Оплата заказа {pcode}", f"carbonup_stars_{pcode}", xtr_amt)
         elif data.startswith("gram_check_"):
             cid = int(data[len("gram_check_"):] or 0)
@@ -2074,7 +2268,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
     chat_id = int((msg.get("chat") or {}).get("id") or 0)
     from_u = msg.get("from") or {}
     tg_id = int(from_u.get("id") or 0)
-    linked_uid = upsert_bot_user(from_u)
+    linked_uid = await upsert_bot_user(from_u)
 
     if "successful_payment" in msg:
         sp = msg["successful_payment"]
@@ -2082,25 +2276,29 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         charge_id = str(sp.get("telegram_payment_charge_id") or "")
         if pl.startswith("carbonup_stars_") and DATABASE_URL:
             pcode = pl[len("carbonup_stars_"):]
-            note_txt = ""
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT * FROM carbonup_stars_orders WHERE pay_code=%s FOR UPDATE", (pcode,))
-                    ord_r = cur.fetchone()
-                    if ord_r and ord_r["status"] == "PENDING":
-                        cur.execute(
-                            "UPDATE carbonup_stars_orders SET status='PAID', tg_charge_id=%s, tg_payer_id=%s, paid_at=%s WHERE id=%s",
-                            (charge_id, tg_id, now_ms(), ord_r["id"]),
-                        )
-                        note_txt = fulfill_order_item(
-                            cur,
-                            int(ord_r["user_id"]),
-                            ord_r["item_kind"],
-                            int(ord_r["plan_days"] or 0),
-                            int(ord_r["bg_id"] or 0),
-                            float(ord_r["credited_stars"] or 0.0),
-                            "Telegram Stars",
-                        )
+
+            def _fulfill_stars() -> str:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT * FROM carbonup_stars_orders WHERE pay_code=%s FOR UPDATE", (pcode,))
+                        ord_r = cur.fetchone()
+                        if ord_r and ord_r["status"] == "PENDING":
+                            cur.execute(
+                                "UPDATE carbonup_stars_orders SET status='PAID', tg_charge_id=%s, tg_payer_id=%s, paid_at=%s WHERE id=%s",
+                                (charge_id, tg_id, now_ms(), ord_r["id"]),
+                            )
+                            return fulfill_order_item(
+                                cur,
+                                int(ord_r["user_id"]),
+                                ord_r["item_kind"],
+                                int(ord_r["plan_days"] or 0),
+                                int(ord_r["bg_id"] or 0),
+                                float(ord_r["credited_stars"] or 0.0),
+                                "Telegram Stars",
+                            )
+                        return ""
+
+            note_txt = await run_db(_fulfill_stars)
             if note_txt:
                 await tg_send_message(chat_id, f"Оплата {pcode} успешна! {note_txt}", bot_main_keyboard(linked_uid))
         return
@@ -2114,29 +2312,37 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         param = parts[1].strip() if len(parts) > 1 else ""
         if param.startswith("tgauth_") or param.startswith("tglink_"):
             req_code = param.split("_", 1)[1]
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT * FROM carbonup_tg_auth_requests WHERE req_code=%s", (req_code,))
-                    ar = cur.fetchone()
-                    if not ar or ar["status"] != "PENDING" or int(ar["expires_at"]) < now_ms():
-                        await tg_send_message(chat_id, "Срок действия запроса истёк. Запросите новый код в приложении.", bot_main_keyboard(linked_uid))
-                        return
-                    action_label = "привязать этот Telegram к аккаунту" if ar["action_kind"] == "LINK" else "войти в свой аккаунт CarbonUp"
-                    kb = {"inline_keyboard": [[
-                        {"text": "Подтвердить", "callback_data": f"tgauth_ok_{req_code}"},
-                        {"text": "Отклонить", "callback_data": f"tgauth_no_{req_code}"},
-                    ]]}
-                    await tg_send_message(chat_id, f"Подтвердите запрос: <b>{action_label}</b>\nКод: <code>{html_lib.escape(ar['confirm_code'])}</code>", kb)
+
+            def _get_auth_req() -> Optional[dict[str, Any]]:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT action_kind, confirm_code, status, expires_at FROM carbonup_tg_auth_requests WHERE req_code=%s", (req_code,))
+                        return cur.fetchone()
+
+            ar = await run_db(_get_auth_req)
+            if not ar or ar["status"] != "PENDING" or int(ar["expires_at"]) < now_ms():
+                await tg_send_message(chat_id, "Срок действия запроса истёк. Запросите новый код в приложении.", bot_main_keyboard(linked_uid))
+                return
+            action_label = "привязать этот Telegram к аккаунту" if ar["action_kind"] == "LINK" else "войти в свой аккаунт CarbonUp"
+            kb = {"inline_keyboard": [[
+                {"text": "Подтвердить", "callback_data": f"tgauth_ok_{req_code}"},
+                {"text": "Отклонить", "callback_data": f"tgauth_no_{req_code}"},
+            ]]}
+            await tg_send_message(chat_id, f"Подтвердите запрос: <b>{action_label}</b>\nКод: <code>{html_lib.escape(ar['confirm_code'])}</code>", kb)
             return
         if param.startswith("pay_"):
             pcode = param[len("pay_"):]
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT * FROM carbonup_stars_orders WHERE pay_code=%s", (pcode,))
-                    ord_r = cur.fetchone()
-                    if ord_r and ord_r["status"] == "PENDING":
-                        await tg_send_stars_invoice(chat_id, f"Заказ {pcode}", "Пополнение / покупка в CarbonUp", f"carbonup_stars_{pcode}", int(ord_r["stars_amount"]))
-                        return
+
+            def _get_pay_ord() -> Optional[dict[str, Any]]:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT status, stars_amount FROM carbonup_stars_orders WHERE pay_code=%s", (pcode,))
+                        return cur.fetchone()
+
+            ord_r = await run_db(_get_pay_ord)
+            if ord_r and ord_r["status"] == "PENDING":
+                await tg_send_stars_invoice(chat_id, f"Заказ {pcode}", "Пополнение / покупка в CarbonUp", f"carbonup_stars_{pcode}", int(ord_r["stars_amount"]))
+                return
         kb = bot_main_keyboard(linked_uid)
         await tg_send_message(
             chat_id,
@@ -2166,10 +2372,12 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         return
     if text.startswith("/unlink"):
         if linked_uid:
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("UPDATE carbonup_profiles SET tg_user_id=NULL WHERE rec_uid=%s", (linked_uid,))
-                    cur.execute("UPDATE carbonup_bot_users SET linked_uid=NULL WHERE tg_user_id=%s", (tg_id,))
+            def _do_cmd_unlink() -> None:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("UPDATE carbonup_profiles SET tg_user_id=NULL WHERE rec_uid=%s", (linked_uid,))
+                        cur.execute("UPDATE carbonup_bot_users SET linked_uid=NULL WHERE tg_user_id=%s", (tg_id,))
+            await run_db(_do_cmd_unlink)
             await tg_send_message(chat_id, "Аккаунт отвязан от Telegram.", bot_main_keyboard(None))
         else:
             await tg_send_message(chat_id, "Привязанный аккаунт не найден.", bot_main_keyboard(None))
@@ -2179,19 +2387,20 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
     if text and len(text) <= 12 and DATABASE_URL:
         clean_code = re.sub(r"[^A-Za-z0-9]", "", text).upper()
         if len(clean_code) >= 4:
-            with db_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT * FROM carbonup_tg_auth_requests WHERE UPPER(confirm_code)=%s AND status='PENDING' AND expires_at>%s ORDER BY created_at DESC LIMIT 1",
-                        (clean_code, now_ms()),
-                    )
-                    ar = cur.fetchone()
-                    if ar:
+            def _check_code_login() -> tuple[str, Optional[int], str]:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT req_code FROM carbonup_tg_auth_requests WHERE UPPER(confirm_code)=%s AND status='PENDING' AND expires_at>%s ORDER BY created_at DESC LIMIT 1",
+                            (clean_code, now_ms()),
+                        )
+                        ar = cur.fetchone()
+                        if not ar:
+                            return "NONE", None, ""
                         cur.execute("SELECT rec_uid, entry_tag FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
                         pr = cur.fetchone()
                         if not pr:
-                            await tg_send_message(chat_id, "К этому Telegram ещё не привязан аккаунт. Войдите в Mini App и привяжите Telegram в Настройках.")
-                            return
+                            return "NO_ACCOUNT", None, ""
                         uid = int(pr["rec_uid"])
                         tok = issue_session(cur, uid)
                         cur.execute(
@@ -2199,15 +2408,25 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
                             (uid, tg_id, tok, ar["req_code"]),
                         )
                         cur.execute("DELETE FROM carbonup_bot_notify_state WHERE k=%s", (f"await_login_code_{tg_id}",))
-                        await tg_send_message(chat_id, f"Вход по коду <b>{clean_code}</b> выполнен для аккаунта <b>@{html_lib.escape(pr['entry_tag'])}</b>!", bot_main_keyboard(uid))
-                        return
+                        return "OK", uid, str(pr["entry_tag"])
+
+            res_st, res_uid, res_tag = await run_db(_check_code_login)
+            if res_st == "NO_ACCOUNT":
+                await tg_send_message(chat_id, "К этому Telegram ещё не привязан аккаунт. Войдите в Mini App и привяжите Telegram в Настройках.")
+                return
+            if res_st == "OK":
+                await tg_send_message(chat_id, f"Вход по коду <b>{clean_code}</b> выполнен для аккаунта <b>@{html_lib.escape(res_tag)}</b>!", bot_main_keyboard(res_uid))
+                return
 
 
 async def cmd_shop(chat_id: int, tg_id: int) -> None:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            sc = get_sys_config(cur)
-            spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
+    def _load_sc() -> dict[str, Any]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                return get_sys_config(cur)
+
+    sc = await run_db(_load_sc)
+    spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
     kb = {"inline_keyboard": [
         [
             {"text": f"50 XTR → {stars_from_xtr(50, spx)} ⭐", "callback_data": "buy_stars_xtr50"},
@@ -2225,11 +2444,13 @@ async def cmd_shop(chat_id: int, tg_id: int) -> None:
 
 
 async def cmd_gram(chat_id: int, tg_id: int) -> None:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT rec_uid, stars_balance FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
-            p = cur.fetchone()
-            sc = get_sys_config(cur)
+    def _load() -> tuple[Optional[dict[str, Any]], dict[str, Any]]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT rec_uid, stars_balance FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
+                return cur.fetchone(), get_sys_config(cur)
+
+    p, sc = await run_db(_load)
     if not p:
         await tg_send_message(chat_id, "Сначала откройте Mini App, чтобы создать или привязать аккаунт.", bot_main_keyboard(None))
         return
@@ -2244,18 +2465,25 @@ async def cmd_gram(chat_id: int, tg_id: int) -> None:
 
 
 async def cmd_inventory(chat_id: int, tg_id: int) -> None:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT rec_uid, stars_balance FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
-            p = cur.fetchone()
-            if not p:
-                await tg_send_message(chat_id, "Привяжите аккаунт в Mini App, чтобы видеть инвентарь и выводы.", bot_main_keyboard(None))
-                return
-            uid = int(p["rec_uid"])
-            cur.execute("SELECT title, prize_type, stars_value FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' ORDER BY created_at DESC LIMIT 12", (uid,))
-            items = cur.fetchall()
-            cur.execute("SELECT kind, gift_title, stars_amount, status FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 5", (uid,))
-            wds = cur.fetchall()
+    def _load() -> tuple[Optional[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT rec_uid, stars_balance FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
+                p = cur.fetchone()
+                if not p:
+                    return None, [], []
+                uid = int(p["rec_uid"])
+                cur.execute("SELECT title, prize_type, stars_value FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' ORDER BY created_at DESC LIMIT 12", (uid,))
+                items = cur.fetchall()
+                cur.execute("SELECT kind, gift_title, stars_amount, status FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 5", (uid,))
+                wds = cur.fetchall()
+                return p, items, wds
+
+    p, items, wds = await run_db(_load)
+    if not p:
+        await tg_send_message(chat_id, "Привяжите аккаунт в Mini App, чтобы видеть инвентарь и выводы.", bot_main_keyboard(None))
+        return
+    uid = int(p["rec_uid"])
     lines = [f"<b>Ваш баланс:</b> {fmt_stars(p['stars_balance'])} ⭐", "", "<b>Предметы в инвентаре:</b>"]
     if not items:
         lines.append("— Пока пусто. Откройте кейсы в Mini App!")
@@ -2271,20 +2499,23 @@ async def cmd_inventory(chat_id: int, tg_id: int) -> None:
 
 
 async def cmd_notify(chat_id: int, tg_id: int) -> None:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT rec_uid, notify_withdrawals_tg, notify_support_tg FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
-            p = cur.fetchone()
-            if not p:
-                await tg_send_message(chat_id, "Аккаунт не привязан к Telegram.", bot_main_keyboard(None))
-                return
-            w_on = "Вкл" if p.get("notify_withdrawals_tg", True) else "Выкл"
-            s_on = "Вкл" if p.get("notify_support_tg", True) else "Выкл"
-            await tg_send_message(
-                chat_id,
-                f"<b>Уведомления в Telegram</b>\n• Заявки на вывод: <b>{w_on}</b>\n• Поддержка и жалобы: <b>{s_on}</b>\n\nНастроить переключатели можно в Mini App → Настройки → Приватность.",
-                bot_main_keyboard(int(p["rec_uid"])),
-            )
+    def _load() -> Optional[dict[str, Any]]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT rec_uid, notify_withdrawals_tg, notify_support_tg FROM carbonup_profiles WHERE tg_user_id=%s", (tg_id,))
+                return cur.fetchone()
+
+    p = await run_db(_load)
+    if not p:
+        await tg_send_message(chat_id, "Аккаунт не привязан к Telegram.", bot_main_keyboard(None))
+        return
+    w_on = "Вкл" if p.get("notify_withdrawals_tg", True) else "Выкл"
+    s_on = "Вкл" if p.get("notify_support_tg", True) else "Выкл"
+    await tg_send_message(
+        chat_id,
+        f"<b>Уведомления в Telegram</b>\n• Заявки на вывод: <b>{w_on}</b>\n• Поддержка и жалобы: <b>{s_on}</b>\n\nНастроить переключатели можно в Mini App → Настройки → Приватность.",
+        bot_main_keyboard(int(p["rec_uid"])),
+    )
 
 
 async def bot_poll_loop() -> None:
@@ -2323,19 +2554,22 @@ async def bot_poll_loop() -> None:
 
 
 async def login_alerts_loop() -> None:
+    def _pop_alerts() -> list[dict[str, Any]]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, tg_user_id, device_info, ip_addr FROM carbonup_tg_login_alerts WHERE sent_flag=FALSE ORDER BY created_at ASC LIMIT 10"
+                )
+                alerts = cur.fetchall()
+                if alerts:
+                    ids = [int(a["id"]) for a in alerts]
+                    cur.execute("UPDATE carbonup_tg_login_alerts SET sent_flag=TRUE WHERE id = ANY(%s)", (ids,))
+                return alerts
+
     while True:
         try:
             if DATABASE_URL and BOT_TOKEN and HTTP_SESSION is not None:
-                alerts = []
-                with db_conn() as conn:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "SELECT id, tg_user_id, device_info, ip_addr FROM carbonup_tg_login_alerts WHERE sent_flag=FALSE ORDER BY created_at ASC LIMIT 10"
-                        )
-                        alerts = cur.fetchall()
-                        if alerts:
-                            ids = [int(a["id"]) for a in alerts]
-                            cur.execute("UPDATE carbonup_tg_login_alerts SET sent_flag=TRUE WHERE id = ANY(%s)", (ids,))
+                alerts = await run_db(_pop_alerts)
                 for a in alerts:
                     await tg_send_message(
                         int(a["tg_user_id"]),
@@ -2353,15 +2587,19 @@ async def login_alerts_loop() -> None:
 # ==============================================================================
 async def verify_ton_payment_onchain(wallet_addr: str, expected_gram: float, comment_code: str, sandbox_mode: bool) -> Optional[str]:
     if sandbox_mode and DATABASE_URL:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT id FROM carbonup_ton_sandbox_txs WHERE comment_code=%s AND gram_amount>=%s LIMIT 1",
-                    (comment_code, max(0.0, expected_gram - 0.005)),
-                )
-                r = cur.fetchone()
-                if r:
-                    return f"sandbox_tx_{r['id']}"
+        def _chk_sb() -> Optional[str]:
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT id FROM carbonup_ton_sandbox_txs WHERE comment_code=%s AND gram_amount>=%s LIMIT 1",
+                        (comment_code, max(0.0, expected_gram - 0.005)),
+                    )
+                    r = cur.fetchone()
+                    return f"sandbox_tx_{r['id']}" if r else None
+
+        sb_hit = await run_db(_chk_sb)
+        if sb_hit:
+            return sb_hit
     if HTTP_SESSION is None or not wallet_addr:
         return None
     norm_w = normalize_ton_addr(wallet_addr)
@@ -2396,11 +2634,13 @@ async def verify_ton_payment_onchain(wallet_addr: str, expected_gram: float, com
 
 
 async def verify_gram_order_id(order_id: int) -> tuple[bool, str]:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM carbonup_crypto_orders WHERE id=%s", (order_id,))
-            ord_r = cur.fetchone()
-            sc = get_sys_config(cur)
+    def _load_ord() -> tuple[Optional[dict[str, Any]], dict[str, Any]]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM carbonup_crypto_orders WHERE id=%s", (order_id,))
+                return cur.fetchone(), get_sys_config(cur)
+
+    ord_r, sc = await run_db(_load_ord)
     if not ord_r:
         return False, "Счёт не найден"
     if ord_r["status"] == "PAID":
@@ -2413,27 +2653,31 @@ async def verify_gram_order_id(order_id: int) -> tuple[bool, str]:
     )
     if not tx_hash:
         return False, "Транзакция пока не обнаружена в сети TON. Попробуйте через 15 секунд."
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM carbonup_crypto_orders WHERE id=%s FOR UPDATE", (order_id,))
-            ord_lock = cur.fetchone()
-            if not ord_lock or ord_lock["status"] == "PAID":
-                return True, "Оплата подтверждена!"
-            cur.execute(
-                "UPDATE carbonup_crypto_orders SET status='PAID', tx_hash=%s, paid_at=%s WHERE id=%s",
-                (tx_hash, now_ms(), order_id),
-            )
-            msg = fulfill_order_item(
-                cur,
-                int(ord_lock["user_id"]),
-                ord_lock["item_kind"],
-                int(ord_lock["plan_days"] or 0),
-                int(ord_lock["bg_id"] or 0),
-                float(ord_lock["credited_stars"] or 0.0),
-                "GRAM / TON",
-                float(ord_lock["rub_amount"] or 0.0),
-            )
-            return True, msg
+
+    def _commit_ord() -> tuple[bool, str]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM carbonup_crypto_orders WHERE id=%s FOR UPDATE", (order_id,))
+                ord_lock = cur.fetchone()
+                if not ord_lock or ord_lock["status"] == "PAID":
+                    return True, "Оплата подтверждена!"
+                cur.execute(
+                    "UPDATE carbonup_crypto_orders SET status='PAID', tx_hash=%s, paid_at=%s WHERE id=%s",
+                    (tx_hash, now_ms(), order_id),
+                )
+                msg = fulfill_order_item(
+                    cur,
+                    int(ord_lock["user_id"]),
+                    ord_lock["item_kind"],
+                    int(ord_lock["plan_days"] or 0),
+                    int(ord_lock["bg_id"] or 0),
+                    float(ord_lock["credited_stars"] or 0.0),
+                    "GRAM / TON",
+                    float(ord_lock["rub_amount"] or 0.0),
+                )
+                return True, msg
+
+    return await run_db(_commit_ord)
 
 
 # ==============================================================================
@@ -2475,11 +2719,11 @@ def _json_err(msg: str, status: int = 400) -> web.Response:
     return web.json_response({"error": msg}, status=status)
 
 
-def _tg_bg_notify_sync(tg_uid: Optional[int], text: str) -> None:
-    if not tg_uid or not BOT_TOKEN or HTTP_SESSION is None:
+def _schedule_tg_notify(tg_uid: Optional[int], text: str) -> None:
+    if not tg_uid or not BOT_TOKEN or HTTP_SESSION is None or not text:
         return
     try:
-        asyncio.get_event_loop().create_task(tg_send_message(int(tg_uid), text))
+        asyncio.get_running_loop().create_task(tg_send_message(int(tg_uid), text))
     except Exception:
         pass
 
@@ -2491,72 +2735,80 @@ async def api_bootstrap(request: web.Request) -> web.Response:
     tg_info = verify_telegram_init_data(init_data)
     ip_addr = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
 
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            sc = get_sys_config(cur)
-            settings = serialize_settings(sc)
-            sess_u = get_session_user(request, cur)
-            if sess_u:
-                uid = int(sess_u["rec_uid"])
-                cur.execute(
-                    "UPDATE carbonup_profiles SET online_flag=TRUE, last_seen_at=%s, device_model=COALESCE(NULLIF(%s,''), device_model), device_os=COALESCE(NULLIF(%s,''), device_os) WHERE rec_uid=%s",
-                    (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), uid),
-                )
-                cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-                u_fresh = cur.fetchone()
-                tok = request.headers.get("Authorization", "").replace("Bearer ", "").strip() or request.cookies.get("carbonup_ma_token", "")
-                bundle = _build_user_bundle(cur, u_fresh)
-                bundle["authenticated"] = True
-                bundle["token"] = tok
-                return _json_ok(bundle)
-
-            if tg_info and not sc.get("tg_auth_disabled_miniapp"):
-                tg_uid = int(tg_info["tg_user_id"])
-                cur.execute("SELECT * FROM carbonup_profiles WHERE tg_user_id=%s", (tg_uid,))
-                u = cur.fetchone()
-                if not u:
-                    base_tag = re.sub(r"[^a-zA-Z0-9_]", "", tg_info.get("username") or "") or f"tg_{tg_uid}"
-                    tag = base_tag[:24]
-                    cur.execute("SELECT 1 FROM carbonup_profiles WHERE LOWER(entry_tag)=LOWER(%s)", (tag,))
-                    if cur.fetchone():
-                        tag = f"{tag[:18]}_{tg_uid % 10000}"
-                    ref_by = None
-                    sp = tg_info.get("start_param") or ""
-                    if sp.startswith("ref_"):
-                        rc = sp[4:].strip()
-                        cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE referral_code=%s", (rc,))
-                        rr = cur.fetchone()
-                        if rr:
-                            ref_by = int(rr["rec_uid"])
-                    claim_admin = (tag.lower() == "admin") and is_admin_claimable(cur)
-                    ts = now_ms()
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                sc = get_sys_config(cur)
+                settings = serialize_settings(sc)
+                sess_u = get_session_user(request, cur)
+                if sess_u:
+                    uid = int(sess_u["rec_uid"])
                     cur.execute(
-                        """INSERT INTO carbonup_profiles
-                        (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, tg_user_id, guard_code, referral_code, referred_by_uid, referred_at, device_model, device_os, online_flag, last_seen_at, joined_stamp)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING *""",
-                        (
-                            tag, hash_password(secrets.token_urlsafe(18)),
-                            tg_info.get("first_name") or "Игрок", tg_info.get("last_name") or "",
-                            "ADMIN" if claim_admin else "USER",
-                            bool(claim_admin),
-                            PREM_LIFETIME_MS if claim_admin else None,
-                            2500.0 if claim_admin else 0.0,
-                            tg_uid, gen_guard_code(), gen_code_digits(7),
-                            ref_by, ts if ref_by else None,
-                            str(dev.get("model") or "Telegram"), str(dev.get("os") or "Mini App"),
-                            ts, ts,
-                        ),
+                        f"""UPDATE carbonup_profiles
+                        SET online_flag=TRUE, last_seen_at=%s,
+                            device_model=COALESCE(NULLIF(%s,''), device_model),
+                            device_os=COALESCE(NULLIF(%s,''), device_os)
+                        WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
+                        (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), uid),
                     )
-                    u = cur.fetchone()
-                uid = int(u["rec_uid"])
-                tok = issue_session(cur, uid)
-                queue_login_alert(cur, u.get("tg_user_id"), uid, str(dev.get("os") or "Telegram Mini App"), ip_addr)
-                bundle = _build_user_bundle(cur, u)
-                bundle["authenticated"] = True
-                bundle["token"] = tok
-                return _json_ok(bundle)
+                    u_fresh = cur.fetchone()
+                    tok = request.headers.get("Authorization", "").replace("Bearer ", "").strip() or request.cookies.get("carbonup_ma_token", "")
+                    bundle = _build_user_bundle(cur, u_fresh)
+                    bundle["authenticated"] = True
+                    bundle["token"] = tok
+                    return _json_ok(bundle)
 
-            return _json_ok({"authenticated": False, "settings": settings, "tgPinnedHint": bool(tg_info), "adminClaimable": is_admin_claimable(cur)})
+                if tg_info and not sc.get("tg_auth_disabled_miniapp"):
+                    tg_uid = int(tg_info["tg_user_id"])
+                    cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE tg_user_id=%s", (tg_uid,))
+                    u = cur.fetchone()
+                    if not u:
+                        base_tag = re.sub(r"[^a-zA-Z0-9_]", "", tg_info.get("username") or "") or f"tg_{tg_uid}"
+                        tag = base_tag[:24]
+                        cur.execute("SELECT 1 FROM carbonup_profiles WHERE LOWER(entry_tag)=LOWER(%s)", (tag,))
+                        if cur.fetchone():
+                            tag = f"{tag[:18]}_{tg_uid % 10000}"
+                        ref_by = None
+                        sp = tg_info.get("start_param") or ""
+                        if sp.startswith("ref_"):
+                            rc = sp[4:].strip()
+                            cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE referral_code=%s", (rc,))
+                            rr = cur.fetchone()
+                            if rr:
+                                ref_by = int(rr["rec_uid"])
+                        claim_admin = (tag.lower() == "admin") and is_admin_claimable(cur)
+                        ts = now_ms()
+                        cur.execute(
+                            f"""INSERT INTO carbonup_profiles
+                            (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, tg_user_id, guard_code, referral_code, referred_by_uid, referred_at, device_model, device_os, online_flag, last_seen_at, joined_stamp)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
+                            (
+                                tag, hash_password(secrets.token_urlsafe(18)),
+                                tg_info.get("first_name") or "Игрок", tg_info.get("last_name") or "",
+                                "ADMIN" if claim_admin else "USER",
+                                bool(claim_admin),
+                                PREM_LIFETIME_MS if claim_admin else None,
+                                2500.0 if claim_admin else 0.0,
+                                tg_uid, gen_guard_code(), gen_code_digits(7),
+                                ref_by, ts if ref_by else None,
+                                str(dev.get("model") or "Telegram"), str(dev.get("os") or "Mini App"),
+                                ts, ts,
+                            ),
+                        )
+                        u = cur.fetchone()
+                        if claim_admin:
+                            cache_del("admin_claimable")
+                    uid = int(u["rec_uid"])
+                    tok = issue_session(cur, uid)
+                    queue_login_alert(cur, u.get("tg_user_id"), uid, str(dev.get("os") or "Telegram Mini App"), ip_addr)
+                    bundle = _build_user_bundle(cur, u)
+                    bundle["authenticated"] = True
+                    bundle["token"] = tok
+                    return _json_ok(bundle)
+
+                return _json_ok({"authenticated": False, "settings": settings, "tgPinnedHint": bool(tg_info), "adminClaimable": is_admin_claimable(cur)})
+
+    return await run_db(_work)
 
 
 async def api_login(request: web.Request) -> web.Response:
@@ -2567,24 +2819,31 @@ async def api_login(request: web.Request) -> web.Response:
     ip_addr = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
     if not login or not password:
         return _json_err("Введите логин и пароль")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM carbonup_profiles WHERE LOWER(entry_tag)=LOWER(%s)", (login,))
-            u = cur.fetchone()
-            if not u or not verify_password(password, u["cipher_key"]):
-                return _json_err("Неверный логин или пароль", 401)
-            uid = int(u["rec_uid"])
-            cur.execute(
-                "UPDATE carbonup_profiles SET online_flag=TRUE, last_seen_at=%s, device_model=COALESCE(NULLIF(%s,''), device_model), device_os=COALESCE(NULLIF(%s,''), device_os) WHERE rec_uid=%s",
-                (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), uid),
-            )
-            tok = issue_session(cur, uid)
-            queue_login_alert(cur, u.get("tg_user_id"), uid, str(dev.get("os") or "Web"), ip_addr)
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            u = cur.fetchone()
-            bundle = _build_user_bundle(cur, u)
-            bundle["token"] = tok
-            return _json_ok(bundle)
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT {PROFILE_COLS_AUTH} FROM carbonup_profiles WHERE LOWER(entry_tag)=LOWER(%s)", (login,))
+                u = cur.fetchone()
+                if not u or not verify_password(password, u["cipher_key"]):
+                    return _json_err("Неверный логин или пароль", 401)
+                uid = int(u["rec_uid"])
+                cur.execute(
+                    f"""UPDATE carbonup_profiles
+                    SET online_flag=TRUE, last_seen_at=%s,
+                        device_model=COALESCE(NULLIF(%s,''), device_model),
+                        device_os=COALESCE(NULLIF(%s,''), device_os)
+                    WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
+                    (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), uid),
+                )
+                u_fresh = cur.fetchone()
+                tok = issue_session(cur, uid)
+                queue_login_alert(cur, u_fresh.get("tg_user_id"), uid, str(dev.get("os") or "Web"), ip_addr)
+                bundle = _build_user_bundle(cur, u_fresh)
+                bundle["token"] = tok
+                return _json_ok(bundle)
+
+    return await run_db(_work)
 
 
 async def api_register(request: web.Request) -> web.Response:
@@ -2596,222 +2855,253 @@ async def api_register(request: web.Request) -> web.Response:
     ref_code = str(b.get("referralCode") or "").strip()
     if len(login) < 3 or len(password) < 4:
         return _json_err("Логин от 3 символов, пароль от 4 символов")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM carbonup_profiles WHERE LOWER(entry_tag)=LOWER(%s)", (login,))
-            if cur.fetchone():
-                return _json_err("Этот логин уже занят")
-            ref_by = None
-            if ref_code:
-                cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE referral_code=%s", (ref_code,))
-                rr = cur.fetchone()
-                if rr:
-                    ref_by = int(rr["rec_uid"])
-            claim_admin = (login.lower() == "admin") and is_admin_claimable(cur)
-            ts = now_ms()
-            cur.execute(
-                """INSERT INTO carbonup_profiles
-                (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, guard_code, referral_code, referred_by_uid, referred_at, online_flag, last_seen_at, joined_stamp)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING *""",
-                (
-                    login, hash_password(password), first_name or login, last_name,
-                    "ADMIN" if claim_admin else "USER",
-                    bool(claim_admin),
-                    PREM_LIFETIME_MS if claim_admin else None,
-                    2500.0 if claim_admin else 0.0,
-                    gen_guard_code(), gen_code_digits(7),
-                    ref_by, ts if ref_by else None, ts, ts,
-                ),
-            )
-            u = cur.fetchone()
-            tok = issue_session(cur, int(u["rec_uid"]))
-            bundle = _build_user_bundle(cur, u)
-            bundle["token"] = tok
-            bundle["claimedAdmin"] = claim_admin
-            return _json_ok(bundle)
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM carbonup_profiles WHERE LOWER(entry_tag)=LOWER(%s)", (login,))
+                if cur.fetchone():
+                    return _json_err("Этот логин уже занят")
+                ref_by = None
+                if ref_code:
+                    cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE referral_code=%s", (ref_code,))
+                    rr = cur.fetchone()
+                    if rr:
+                        ref_by = int(rr["rec_uid"])
+                claim_admin = (login.lower() == "admin") and is_admin_claimable(cur)
+                ts = now_ms()
+                cur.execute(
+                    f"""INSERT INTO carbonup_profiles
+                    (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, guard_code, referral_code, referred_by_uid, referred_at, online_flag, last_seen_at, joined_stamp)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
+                    (
+                        login, hash_password(password), first_name or login, last_name,
+                        "ADMIN" if claim_admin else "USER",
+                        bool(claim_admin),
+                        PREM_LIFETIME_MS if claim_admin else None,
+                        2500.0 if claim_admin else 0.0,
+                        gen_guard_code(), gen_code_digits(7),
+                        ref_by, ts if ref_by else None, ts, ts,
+                    ),
+                )
+                u = cur.fetchone()
+                if claim_admin:
+                    cache_del("admin_claimable")
+                tok = issue_session(cur, int(u["rec_uid"]))
+                bundle = _build_user_bundle(cur, u)
+                bundle["token"] = tok
+                bundle["claimedAdmin"] = claim_admin
+                return _json_ok(bundle)
+
+    return await run_db(_work)
 
 
 async def api_logout(request: web.Request) -> web.Response:
     tok = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
     if tok and DATABASE_URL:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM carbonup_user_sessions WHERE token_id=%s", (tok,))
+        def _work() -> None:
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM carbonup_user_sessions WHERE token_id=%s", (tok,))
+
+        await run_db(_work)
     return _json_ok({"ok": True})
 
 
 async def api_tg_auth_request(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     kind = str(b.get("kind") or "LOGIN").upper()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            sc = get_sys_config(cur)
-            uid = None
-            if kind == "LINK":
-                u = _require_auth(request, cur)
-                uid = int(u["rec_uid"])
-            elif sc.get("tg_auth_disabled_miniapp"):
-                return _json_err("Вход через Telegram временно отключён", 403)
-            req_code = secrets.token_hex(6).upper()
-            confirm_code = gen_code_digits(6)
-            ts = now_ms()
-            cur.execute(
-                """INSERT INTO carbonup_tg_auth_requests
-                (req_code, action_kind, user_id, confirm_code, status, created_at, expires_at)
-                VALUES (%s,%s,%s,%s,'PENDING',%s,%s)""",
-                (req_code, kind, uid, confirm_code, ts, ts + 5 * 60_000),
-            )
-            bot_un = str(sc.get("stars_bot_username") or BOT_ME_USERNAME or "").lstrip("@")
-            prefix = "tglink_" if kind == "LINK" else "tgauth_"
-            url = f"https://t.me/{bot_un}?start={prefix}{req_code}" if bot_un else ""
-            return _json_ok({"reqCode": req_code, "confirmCode": confirm_code, "botUrl": url})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                sc = get_sys_config(cur)
+                uid = None
+                if kind == "LINK":
+                    u = _require_auth(request, cur)
+                    uid = int(u["rec_uid"])
+                elif sc.get("tg_auth_disabled_miniapp"):
+                    return _json_err("Вход через Telegram временно отключён", 403)
+                req_code = secrets.token_hex(6).upper()
+                confirm_code = gen_code_digits(6)
+                ts = now_ms()
+                cur.execute(
+                    """INSERT INTO carbonup_tg_auth_requests
+                    (req_code, action_kind, user_id, confirm_code, status, created_at, expires_at)
+                    VALUES (%s,%s,%s,%s,'PENDING',%s,%s)""",
+                    (req_code, kind, uid, confirm_code, ts, ts + 5 * 60_000),
+                )
+                bot_un = str(sc.get("stars_bot_username") or BOT_ME_USERNAME or "").lstrip("@")
+                prefix = "tglink_" if kind == "LINK" else "tgauth_"
+                url = f"https://t.me/{bot_un}?start={prefix}{req_code}" if bot_un else ""
+                return _json_ok({"reqCode": req_code, "confirmCode": confirm_code, "botUrl": url})
+
+    return await run_db(_work)
 
 
 async def api_tg_auth_poll(request: web.Request) -> web.Response:
     req_code = request.match_info.get("code", "")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM carbonup_tg_auth_requests WHERE req_code=%s", (req_code,))
-            ar = cur.fetchone()
-            if not ar:
-                return _json_err("Запрос не найден", 404)
-            if ar["status"] == "CONFIRMED":
-                uid = int(ar["user_id"] or 0)
-                cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-                u = cur.fetchone()
-                return _json_ok({"status": "CONFIRMED", "token": ar["session_token"], "user": serialize_user(cur, u) if u else None})
-            return _json_ok({"status": ar["status"]})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT status, user_id, session_token FROM carbonup_tg_auth_requests WHERE req_code=%s", (req_code,))
+                ar = cur.fetchone()
+                if not ar:
+                    return _json_err("Запрос не найден", 404)
+                if ar["status"] == "CONFIRMED":
+                    uid = int(ar["user_id"] or 0)
+                    cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                    u = cur.fetchone()
+                    return _json_ok({"status": "CONFIRMED", "token": ar["session_token"], "user": serialize_user(cur, u) if u else None})
+                return _json_ok({"status": ar["status"]})
+
+    return await run_db(_work)
 
 
 async def api_tg_unlink(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("UPDATE carbonup_profiles SET tg_user_id=NULL WHERE rec_uid=%s", (uid,))
-            cur.execute("UPDATE carbonup_bot_users SET linked_uid=NULL WHERE linked_uid=%s", (uid,))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("UPDATE carbonup_bot_users SET linked_uid=NULL WHERE linked_uid=%s", (uid,))
+                cur.execute(f"UPDATE carbonup_profiles SET tg_user_id=NULL WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (uid,))
+                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_heartbeat(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
-    delta = max(0, min(60, int(b.get("deltaSec") or 12)))
+    delta = max(0, min(60, int(b.get("deltaSec") or 25)))
     dev = b.get("device") if isinstance(b.get("device"), dict) else {}
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            today = msk_today_str()
-            yesterday = msk_yesterday_str()
-            cur_date = str(u.get("today_active_date") or "")
-            act_sec = int(u.get("today_active_sec") or 0)
-            if cur_date != today:
-                act_sec = delta
-            else:
-                act_sec += delta
-            streak_days = int(u.get("streak_days") or 0)
-            last_streak = str(u.get("last_streak_date") or "")
-            milestones = safe_json_loads(u.get("streak_milestones_json"), [])
-            if not isinstance(milestones, list):
-                milestones = []
-            new_milestone = None
-            if act_sec >= REQUIRED_DAILY_ACTIVE_SEC and last_streak != today:
-                streak_days = (streak_days + 1) if last_streak == yesterday else 1
-                last_streak = today
-                for m_day in (3, 10, 20, 30, 67):
-                    if streak_days >= m_day and m_day not in milestones:
-                        milestones.append(m_day)
-                        new_milestone = m_day
-            wifi = str(dev.get("wifiSsid") or "").strip()[:80]
-            whist = safe_json_loads(u.get("wifi_history_json"), [])
-            if not isinstance(whist, list):
-                whist = []
-            if wifi and wifi not in whist:
-                whist = ([wifi] + whist)[:20]
-            cur.execute(
-                """UPDATE carbonup_profiles
-                SET online_flag=TRUE, last_seen_at=%s, today_active_sec=%s, today_active_date=%s,
-                    streak_days=%s, last_streak_date=%s, streak_milestones_json=%s,
-                    last_wifi_ssid=COALESCE(NULLIF(%s,''), last_wifi_ssid), wifi_history_json=%s
-                WHERE rec_uid=%s""",
-                (now_ms(), act_sec, today, streak_days, last_streak or None, json.dumps(milestones), wifi, json.dumps(whist), uid),
-            )
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            u_fresh = cur.fetchone()
-            cur.execute("SELECT * FROM carbonup_user_notices WHERE user_id=%s AND seen_flag=FALSE ORDER BY created_at DESC", (uid,))
-            notices = [{"id": n["id"], "title": n["title"], "body": n["body"], "kind": n["kind"], "createdAt": n["created_at"]} for n in cur.fetchall()]
-            cur.execute("SELECT * FROM carbonup_stars_orders WHERE user_id=%s AND status='PAID' AND celebrated=FALSE ORDER BY paid_at DESC LIMIT 1", (uid,))
-            cel = cur.fetchone()
-            cel_obj = None
-            if cel:
-                cel_obj = {"id": cel["id"], "payCode": cel["pay_code"], "itemKind": cel["item_kind"], "planDays": cel["plan_days"], "starsAmount": cel["stars_amount"], "creditedStars": cel["credited_stars"]}
-            return _json_ok({
-                "user": serialize_user(cur, u_fresh),
-                "settings": serialize_settings(get_sys_config(cur)),
-                "ads": get_ad_slots(cur, False),
-                "newMilestone": new_milestone,
-                "celebrateOrder": cel_obj,
-                "notices": notices,
-                "unseenNoticeCount": len(notices),
-            })
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                today = msk_today_str()
+                yesterday = msk_yesterday_str()
+                cur_date = str(u.get("today_active_date") or "")
+                act_sec = int(u.get("today_active_sec") or 0)
+                if cur_date != today:
+                    act_sec = delta
+                else:
+                    act_sec += delta
+                streak_days = int(u.get("streak_days") or 0)
+                last_streak = str(u.get("last_streak_date") or "")
+                milestones = safe_json_loads(u.get("streak_milestones_json"), [])
+                if not isinstance(milestones, list):
+                    milestones = []
+                new_milestone = None
+                if act_sec >= REQUIRED_DAILY_ACTIVE_SEC and last_streak != today:
+                    streak_days = (streak_days + 1) if last_streak == yesterday else 1
+                    last_streak = today
+                    for m_day in (3, 10, 20, 30, 67):
+                        if streak_days >= m_day and m_day not in milestones:
+                            milestones.append(m_day)
+                            new_milestone = m_day
+                wifi = str(dev.get("wifiSsid") or "").strip()[:80]
+                whist = safe_json_loads(u.get("wifi_history_json"), [])
+                if not isinstance(whist, list):
+                    whist = []
+                if wifi and wifi not in whist:
+                    whist = ([wifi] + whist)[:20]
+                cur.execute(
+                    f"""UPDATE carbonup_profiles
+                    SET online_flag=TRUE, last_seen_at=%s, today_active_sec=%s, today_active_date=%s,
+                        streak_days=%s, last_streak_date=%s, streak_milestones_json=%s,
+                        last_wifi_ssid=COALESCE(NULLIF(%s,''), last_wifi_ssid), wifi_history_json=%s
+                    WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
+                    (now_ms(), act_sec, today, streak_days, last_streak or None, json.dumps(milestones), wifi, json.dumps(whist), uid),
+                )
+                u_fresh = cur.fetchone()
+                cur.execute("SELECT id, title, body, kind, created_at FROM carbonup_user_notices WHERE user_id=%s AND seen_flag=FALSE ORDER BY created_at DESC", (uid,))
+                notices = [{"id": n["id"], "title": n["title"], "body": n["body"], "kind": n["kind"], "createdAt": n["created_at"]} for n in cur.fetchall()]
+                cur.execute("SELECT id, pay_code, item_kind, plan_days, stars_amount, credited_stars FROM carbonup_stars_orders WHERE user_id=%s AND status='PAID' AND celebrated=FALSE ORDER BY paid_at DESC LIMIT 1", (uid,))
+                cel = cur.fetchone()
+                cel_obj = None
+                if cel:
+                    cel_obj = {"id": cel["id"], "payCode": cel["pay_code"], "itemKind": cel["item_kind"], "planDays": cel["plan_days"], "starsAmount": cel["stars_amount"], "creditedStars": cel["credited_stars"]}
+                return _json_ok({
+                    "user": serialize_user(cur, u_fresh),
+                    "settings": serialize_settings(get_sys_config(cur)),
+                    "ads": get_ad_slots(cur, False),
+                    "newMilestone": new_milestone,
+                    "celebrateOrder": cel_obj,
+                    "notices": notices,
+                    "unseenNoticeCount": len(notices),
+                })
+
+    return await run_db(_work)
 
 
 async def api_profile_update(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            updates: list[str] = []
-            vals: list[Any] = []
-            if "newPassword" in b and str(b.get("newPassword") or "").strip():
-                old_pw = str(b.get("oldPassword") or "")
-                new_pw = str(b.get("newPassword") or "").strip()
-                if len(new_pw) < 4:
-                    return _json_err("Новый пароль должен быть от 4 символов")
-                if not verify_password(old_pw, u["cipher_key"]):
-                    return _json_err("Неверный текущий пароль", 400)
-                updates.append("cipher_key=%s")
-                vals.append(hash_password(new_pw))
-            if "avatarBase64" in b:
-                raw_av = str(b.get("avatarBase64") or "").strip()
-                if len(raw_av) > 4_000_000:
-                    return _json_err("Изображение слишком большое")
-                updates.append("avatar_b64=%s")
-                vals.append(raw_av)
-            if "firstName" in b:
-                fn = str(b["firstName"] or "").strip()[:32]
-                if fn != (u.get("title_first") or ""):
-                    cur.execute("INSERT INTO carbonup_profile_changes (user_id, field_name, old_val, new_val, changed_at) VALUES (%s,'firstName',%s,%s,%s)", (uid, u.get("title_first") or "", fn, now_ms()))
-                updates.append("title_first=%s"); vals.append(fn)
-            if "lastName" in b:
-                ln = str(b["lastName"] or "").strip()[:32]
-                updates.append("title_last=%s"); vals.append(ln)
-            if "bio" in b:
-                updates.append("profile_bio=%s"); vals.append(str(b["bio"] or "").strip()[:180])
-            if "avatarAccent" in b:
-                acc = str(b["avatarAccent"] or "cyan").strip()[:20]
-                updates.append("avatar_accent=%s"); vals.append(acc)
-            if "nickColor1" in b:
-                updates.append("nick_color_1=%s"); vals.append(clean_hex(b.get("nickColor1")))
-            if "nickColor2" in b:
-                updates.append("nick_color_2=%s"); vals.append(clean_hex(b.get("nickColor2")))
-            if "hideRolePrefix" in b and str(u.get("rank_badge") or "").upper() in ("ADMIN", "MODERATOR"):
-                updates.append("hide_role_prefix=%s"); vals.append(bool(b["hideRolePrefix"]))
-            if "privacyOnline" in b:
-                updates.append("privacy_online=%s"); vals.append(bool(b["privacyOnline"]))
-            if "notifyWithdrawalsTg" in b:
-                updates.append("notify_withdrawals_tg=%s"); vals.append(bool(b["notifyWithdrawalsTg"]))
-            if "notifySupportTg" in b:
-                updates.append("notify_support_tg=%s"); vals.append(bool(b["notifySupportTg"]))
-            if "notifySupportApp" in b:
-                updates.append("notify_support_app=%s"); vals.append(bool(b["notifySupportApp"]))
-            if updates:
-                vals.append(uid)
-                cur.execute(f"UPDATE carbonup_profiles SET {', '.join(updates)} WHERE rec_uid=%s", tuple(vals))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                updates: list[str] = []
+                vals: list[Any] = []
+                if "newPassword" in b and str(b.get("newPassword") or "").strip():
+                    old_pw = str(b.get("oldPassword") or "")
+                    new_pw = str(b.get("newPassword") or "").strip()
+                    if len(new_pw) < 4:
+                        return _json_err("Новый пароль должен быть от 4 символов")
+                    cur.execute("SELECT cipher_key FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                    pw_row = cur.fetchone() or {}
+                    if not verify_password(old_pw, pw_row.get("cipher_key") or ""):
+                        return _json_err("Неверный текущий пароль", 400)
+                    updates.append("cipher_key=%s")
+                    vals.append(hash_password(new_pw))
+                if "avatarBase64" in b:
+                    raw_av = str(b.get("avatarBase64") or "").strip()
+                    if len(raw_av) > 4_000_000:
+                        return _json_err("Изображение слишком большое")
+                    updates.append("avatar_b64=%s"); vals.append(raw_av)
+                    updates.append("has_avatar_flag=%s"); vals.append(bool(raw_av))
+                    AVATAR_CACHE.pop(uid, None)
+                if "firstName" in b:
+                    fn = str(b["firstName"] or "").strip()[:32]
+                    if fn != (u.get("title_first") or ""):
+                        cur.execute("INSERT INTO carbonup_profile_changes (user_id, field_name, old_val, new_val, changed_at) VALUES (%s,'firstName',%s,%s,%s)", (uid, u.get("title_first") or "", fn, now_ms()))
+                    updates.append("title_first=%s"); vals.append(fn)
+                if "lastName" in b:
+                    ln = str(b["lastName"] or "").strip()[:32]
+                    updates.append("title_last=%s"); vals.append(ln)
+                if "bio" in b:
+                    updates.append("profile_bio=%s"); vals.append(str(b["bio"] or "").strip()[:180])
+                if "avatarAccent" in b:
+                    acc = str(b["avatarAccent"] or "cyan").strip()[:20]
+                    updates.append("avatar_accent=%s"); vals.append(acc)
+                if "nickColor1" in b:
+                    updates.append("nick_color_1=%s"); vals.append(clean_hex(b.get("nickColor1")))
+                if "nickColor2" in b:
+                    updates.append("nick_color_2=%s"); vals.append(clean_hex(b.get("nickColor2")))
+                if "hideRolePrefix" in b and str(u.get("rank_badge") or "").upper() in ("ADMIN", "MODERATOR"):
+                    updates.append("hide_role_prefix=%s"); vals.append(bool(b["hideRolePrefix"]))
+                if "privacyOnline" in b:
+                    updates.append("privacy_online=%s"); vals.append(bool(b["privacyOnline"]))
+                if "notifyWithdrawalsTg" in b:
+                    updates.append("notify_withdrawals_tg=%s"); vals.append(bool(b["notifyWithdrawalsTg"]))
+                if "notifySupportTg" in b:
+                    updates.append("notify_support_tg=%s"); vals.append(bool(b["notifySupportTg"]))
+                if "notifySupportApp" in b:
+                    updates.append("notify_support_app=%s"); vals.append(bool(b["notifySupportApp"]))
+                if updates:
+                    vals.append(uid)
+                    cur.execute(f"UPDATE carbonup_profiles SET {', '.join(updates)} WHERE rec_uid=%s RETURNING {PROFILE_COLS}", tuple(vals))
+                    u_fresh = cur.fetchone()
+                else:
+                    u_fresh = u
+                return _json_ok({"user": serialize_user(cur, u_fresh)})
+
+    return await run_db(_work)
 
 
 async def api_profile_avatar(request: web.Request) -> web.Response:
@@ -2819,31 +3109,38 @@ async def api_profile_avatar(request: web.Request) -> web.Response:
     raw = str(b.get("imageBase64") or "").strip()
     if len(raw) > 4_000_000:
         return _json_err("Изображение слишком большое")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("UPDATE carbonup_profiles SET avatar_b64=%s WHERE rec_uid=%s", (raw, uid))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute(f"UPDATE carbonup_profiles SET avatar_b64=%s, has_avatar_flag=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (raw, bool(raw), uid))
+                AVATAR_CACHE.pop(uid, None)
+                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_referrals_my(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_profiles WHERE referred_by_uid=%s", (uid,))
-            invited = int((cur.fetchone() or {}).get("cnt") or 0)
-            cur.execute("SELECT * FROM carbonup_referral_ledger WHERE referrer_uid=%s ORDER BY created_at DESC LIMIT 30", (uid,))
-            ledger = [{"id": r["id"], "eventType": r["event_type"], "starsEarned": float(r["stars_earned"]), "note": r["note"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-            return _json_ok({
-                "referralCode": u["referral_code"],
-                "referredById": u["referred_by_uid"],
-                "invitedCount": invited,
-                "totalAllTimeEarned": round(float(u.get("referral_earned_stars") or 0.0), 2),
-                "ledger": ledger,
-            })
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_profiles WHERE referred_by_uid=%s", (uid,))
+                invited = int((cur.fetchone() or {}).get("cnt") or 0)
+                cur.execute("SELECT id, event_type, stars_earned, note, created_at FROM carbonup_referral_ledger WHERE referrer_uid=%s ORDER BY created_at DESC LIMIT 30", (uid,))
+                ledger = [{"id": r["id"], "eventType": r["event_type"], "starsEarned": float(r["stars_earned"]), "note": r["note"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                return _json_ok({
+                    "referralCode": u["referral_code"],
+                    "referredById": u["referred_by_uid"],
+                    "invitedCount": invited,
+                    "totalAllTimeEarned": round(float(u.get("referral_earned_stars") or 0.0), 2),
+                    "ledger": ledger,
+                })
+
+    return await run_db(_work)
 
 
 async def api_referrals_apply(request: web.Request) -> web.Response:
@@ -2851,84 +3148,100 @@ async def api_referrals_apply(request: web.Request) -> web.Response:
     code = str(b.get("code") or "").strip()
     if not code:
         return _json_err("Введите реферальный код")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            if u.get("referred_by_uid"):
-                return _json_err("Реферальный код уже применён")
-            cur.execute("SELECT rec_uid, entry_tag FROM carbonup_profiles WHERE referral_code=%s", (code,))
-            ref = cur.fetchone()
-            if not ref or int(ref["rec_uid"]) == uid:
-                return _json_err("Неверный код приглашения")
-            ts = now_ms()
-            cur.execute("UPDATE carbonup_profiles SET referred_by_uid=%s, referred_at=%s WHERE rec_uid=%s", (int(ref["rec_uid"]), ts, uid))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                if u.get("referred_by_uid"):
+                    return _json_err("Реферальный код уже применён")
+                cur.execute("SELECT rec_uid, entry_tag FROM carbonup_profiles WHERE referral_code=%s", (code,))
+                ref = cur.fetchone()
+                if not ref or int(ref["rec_uid"]) == uid:
+                    return _json_err("Неверный код приглашения")
+                ts = now_ms()
+                cur.execute(f"UPDATE carbonup_profiles SET referred_by_uid=%s, referred_at=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (int(ref["rec_uid"]), ts, uid))
+                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 # ---- Shop, Backgrounds, Stars & GRAM Payments ----
 async def api_shop_backgrounds(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT bg_id FROM carbonup_user_backgrounds WHERE user_id=%s", (uid,))
-            owned = {int(r["bg_id"]) for r in cur.fetchall()}
-            cur.execute("SELECT * FROM carbonup_shop_backgrounds ORDER BY id DESC")
-            bgs = []
-            for r in cur.fetchall():
-                bgs.append({
-                    "id": r["id"],
-                    "title": r["title"],
-                    "priceStars": float(r["price_stars"]),
-                    "priceRub": float(r["price_rub"]),
-                    "imageUrl": r["image_url"],
-                    "previewAccent": r["preview_accent"],
-                    "owned": int(r["id"]) in owned,
-                    "active": u.get("active_bg_id") == r["id"],
-                })
-            return _json_ok({"backgrounds": bgs})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT bg_id FROM carbonup_user_backgrounds WHERE user_id=%s", (uid,))
+                owned = {int(r["bg_id"]) for r in cur.fetchall()}
+                bg_rows, _ = get_shop_bgs_cached(cur)
+                bgs = [
+                    {
+                        "id": r["id"],
+                        "title": r["title"],
+                        "priceStars": float(r["price_stars"]),
+                        "priceRub": float(r["price_rub"]),
+                        "imageUrl": r["image_url"],
+                        "previewAccent": r["preview_accent"],
+                        "owned": int(r["id"]) in owned,
+                        "active": u.get("active_bg_id") == r["id"],
+                    }
+                    for r in bg_rows
+                ]
+                return _json_ok({"backgrounds": bgs})
+
+    return await run_db(_work)
 
 
 async def api_shop_buy_bg_stars(request: web.Request) -> web.Response:
     bg_id = int(request.match_info.get("bg_id", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-            bg = cur.fetchone()
-            if not bg:
-                return _json_err("Фон не найден", 404)
-            cur.execute("SELECT 1 FROM carbonup_user_backgrounds WHERE user_id=%s AND bg_id=%s", (uid, bg_id))
-            if not cur.fetchone():
-                cost = float(bg["price_stars"] or 50.0)
-                if float(u.get("stars_balance") or 0.0) < cost:
-                    return _json_err("Недостаточно ⭐ на балансе")
-                cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (cost, uid))
-                cur.execute("INSERT INTO carbonup_user_backgrounds (user_id, bg_id, unlocked_at) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (uid, bg_id, now_ms()))
-            cur.execute("UPDATE carbonup_profiles SET active_bg_id=%s WHERE rec_uid=%s", (bg_id, uid))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT id, price_stars FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
+                bg = cur.fetchone()
+                if not bg:
+                    return _json_err("Фон не найден", 404)
+                cur.execute("SELECT 1 FROM carbonup_user_backgrounds WHERE user_id=%s AND bg_id=%s", (uid, bg_id))
+                cost = 0.0
+                if not cur.fetchone():
+                    cost = float(bg["price_stars"] or 50.0)
+                    if float(u.get("stars_balance") or 0.0) < cost:
+                        return _json_err("Недостаточно ⭐ на балансе")
+                    cur.execute("INSERT INTO carbonup_user_backgrounds (user_id, bg_id, unlocked_at) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (uid, bg_id, now_ms()))
+                cur.execute(
+                    f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s, active_bg_id=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                    (cost, bg_id, uid),
+                )
+                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_shop_apply_bg(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     bg_id = b.get("bgId")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            if bg_id:
-                cur.execute("SELECT 1 FROM carbonup_user_backgrounds WHERE user_id=%s AND bg_id=%s", (uid, int(bg_id)))
-                if not cur.fetchone():
-                    return _json_err("Фон ещё не куплен", 403)
-                cur.execute("UPDATE carbonup_profiles SET active_bg_id=%s WHERE rec_uid=%s", (int(bg_id), uid))
-            else:
-                cur.execute("UPDATE carbonup_profiles SET active_bg_id=NULL WHERE rec_uid=%s", (uid,))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                if bg_id:
+                    cur.execute("SELECT 1 FROM carbonup_user_backgrounds WHERE user_id=%s AND bg_id=%s", (uid, int(bg_id)))
+                    if not cur.fetchone():
+                        return _json_err("Фон ещё не куплен", 403)
+                    cur.execute(f"UPDATE carbonup_profiles SET active_bg_id=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (int(bg_id), uid))
+                else:
+                    cur.execute(f"UPDATE carbonup_profiles SET active_bg_id=NULL WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (uid,))
+                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_shop_save_crops(request: web.Request) -> web.Response:
@@ -2942,47 +3255,59 @@ async def api_shop_save_crops(request: web.Request) -> web.Response:
                 "cy": max(0.0, min(1.0, float(crops[slot].get("cy", 0.5)))),
                 "z": max(1.0, min(4.0, float(crops[slot].get("z", 1.0)))),
             }
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("UPDATE carbonup_profiles SET bg_crops_json=%s WHERE rec_uid=%s", (json.dumps(clean), uid))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute(f"UPDATE carbonup_profiles SET bg_crops_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (json.dumps(clean), uid))
+                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_shop_claim_daily(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            if not is_user_premium_active(u):
-                return _json_err("Ежедневный бонус +3 ⭐ доступен только с Premium", 403)
-            today = msk_today_str()
-            if str(u.get("last_bonus_day") or "") == today:
-                return _json_err("Сегодня вы уже забирали +3 ⭐")
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, last_bonus_day=%s WHERE rec_uid=%s", (PREM_DAILY_STARS, today, uid))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"credited": PREM_DAILY_STARS, "user": serialize_user(cur, cur.fetchone())})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                if not is_user_premium_active(u):
+                    return _json_err("Ежедневный бонус +3 ⭐ доступен только с Premium", 403)
+                today = msk_today_str()
+                if str(u.get("last_bonus_day") or "") == today:
+                    return _json_err("Сегодня вы уже забирали +3 ⭐")
+                cur.execute(
+                    f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, last_bonus_day=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                    (PREM_DAILY_STARS, today, uid),
+                )
+                return _json_ok({"credited": PREM_DAILY_STARS, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_shop_buy_premium_stars(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     days = 30 if int(b.get("days") or 30) >= 30 else 10
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            sc = get_sys_config(cur)
-            base_p = float(sc.get("prem_stars_30d") or PREM_STARS_PRICE_30D) if days >= 30 else float(sc.get("prem_stars_10d") or PREM_STARS_PRICE_10D)
-            disc = max(0, min(90, int(sc.get("prem_discount_pct") or 0)))
-            price = round(base_p * (100 - disc) / 100.0, 2)
-            if float(u.get("stars_balance") or 0.0) < price:
-                return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(price)} ⭐)")
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (price, uid))
-            grant_premium_days(cur, uid, days)
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
+                base_p = float(sc.get("prem_stars_30d") or PREM_STARS_PRICE_30D) if days >= 30 else float(sc.get("prem_stars_10d") or PREM_STARS_PRICE_10D)
+                disc = max(0, min(90, int(sc.get("prem_discount_pct") or 0)))
+                price = round(base_p * (100 - disc) / 100.0, 2)
+                if float(u.get("stars_balance") or 0.0) < price:
+                    return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(price)} ⭐)")
+                cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (price, uid))
+                grant_premium_days(cur, uid, days)
+                cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_stars_create_order(request: web.Request) -> web.Response:
@@ -2991,74 +3316,93 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
     plan_days = int(b.get("planDays") or 30)
     bg_id = int(b.get("bgId") or 0)
     xtr_custom = int(b.get("starsAmount") or 50)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            sc = get_sys_config(cur)
-            if sc.get("pay_stars_disabled_tg"):
-                return _json_err("Оплата Telegram Stars временно отключена")
-            spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
-            if kind == "PREMIUM":
-                xtr = int(sc.get("stars_30d_price") or DEFAULT_30D_STARS) if plan_days >= 30 else int(sc.get("stars_10d_price") or DEFAULT_10D_STARS)
-                cred = 0.0
-                title = f"CarbonUp Premium {30 if plan_days >= 30 else 10} дн."
-            elif kind == "BACKGROUND":
-                cur.execute("SELECT * FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-                bg = cur.fetchone()
-                if not bg:
-                    return _json_err("Фон не найден", 404)
-                xtr = max(1, int(round(float(bg["price_stars"] or 50.0) / spx)))
-                cred = 0.0
-                title = f"Фон «{bg['title']}»"
-            else:
-                kind = "STARS"
-                xtr = max(5, min(100000, xtr_custom))
-                cred = float(stars_from_xtr(xtr, spx))
-                title = f"Пополнение {fmt_stars(cred)} ⭐"
-            pcode = gen_pay_code()
-            cur.execute(
-                """INSERT INTO carbonup_stars_orders
-                (user_id, pay_code, item_kind, plan_days, bg_id, stars_amount, credited_stars, status, created_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                (uid, pcode, kind, plan_days, bg_id, xtr, cred, now_ms()),
-            )
-            oid = int(cur.fetchone()["id"])
+
+    def _create_ord() -> tuple[Optional[web.Response], int, str, int, float, str]:
+        nonlocal kind
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
+                if sc.get("pay_stars_disabled_tg"):
+                    return _json_err("Оплата Telegram Stars временно отключена"), 0, "", 0, 0.0, ""
+                spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
+                if kind == "PREMIUM":
+                    xtr = int(sc.get("stars_30d_price") or DEFAULT_30D_STARS) if plan_days >= 30 else int(sc.get("stars_10d_price") or DEFAULT_10D_STARS)
+                    cred = 0.0
+                    title = f"CarbonUp Premium {30 if plan_days >= 30 else 10} дн."
+                elif kind == "BACKGROUND":
+                    cur.execute("SELECT title, price_stars FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
+                    bg = cur.fetchone()
+                    if not bg:
+                        return _json_err("Фон не найден", 404), 0, "", 0, 0.0, ""
+                    xtr = max(1, int(round(float(bg["price_stars"] or 50.0) / spx)))
+                    cred = 0.0
+                    title = f"Фон «{bg['title']}»"
+                else:
+                    kind = "STARS"
+                    xtr = max(5, min(100000, xtr_custom))
+                    cred = float(stars_from_xtr(xtr, spx))
+                    title = f"Пополнение {fmt_stars(cred)} ⭐"
+                pcode = gen_pay_code()
+                cur.execute(
+                    """INSERT INTO carbonup_stars_orders
+                    (user_id, pay_code, item_kind, plan_days, bg_id, stars_amount, credited_stars, status, created_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
+                    (uid, pcode, kind, plan_days, bg_id, xtr, cred, now_ms()),
+                )
+                oid = int(cur.fetchone()["id"])
+                return None, oid, pcode, xtr, cred, title
+
+    err_resp, oid, pcode, xtr, cred, title = await run_db(_create_ord)
+    if err_resp is not None:
+        return err_resp
     inv_url = ""
     try:
         inv_url = await tg_create_stars_invoice_link(title, f"Заказ {pcode} • CarbonUp", f"carbonup_stars_{pcode}", xtr)
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("UPDATE carbonup_stars_orders SET invoice_url=%s WHERE id=%s", (inv_url, oid))
+
+        def _save_url() -> None:
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE carbonup_stars_orders SET invoice_url=%s WHERE id=%s", (inv_url, oid))
+
+        await run_db(_save_url)
     except Exception as e:
         log.warning("createInvoiceLink error: %s", e)
     return _json_ok({"orderId": oid, "payCode": pcode, "starsAmount": xtr, "creditedStars": cred, "invoiceUrl": inv_url})
 
 
 async def api_stars_my_orders(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("SELECT * FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (u["rec_uid"],))
-            orders = [
-                {
-                    "id": o["id"], "payCode": o["pay_code"], "itemKind": o["item_kind"],
-                    "starsAmount": o["stars_amount"], "creditedStars": float(o["credited_stars"] or 0),
-                    "status": o["status"], "createdAt": o["created_at"], "paidAt": o["paid_at"],
-                }
-                for o in cur.fetchall()
-            ]
-            return _json_ok({"orders": orders})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute("SELECT id, pay_code, item_kind, stars_amount, credited_stars, status, created_at, paid_at FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (u["rec_uid"],))
+                orders = [
+                    {
+                        "id": o["id"], "payCode": o["pay_code"], "itemKind": o["item_kind"],
+                        "starsAmount": o["stars_amount"], "creditedStars": float(o["credited_stars"] or 0),
+                        "status": o["status"], "createdAt": o["created_at"], "paidAt": o["paid_at"],
+                    }
+                    for o in cur.fetchall()
+                ]
+                return _json_ok({"orders": orders})
+
+    return await run_db(_work)
 
 
 async def api_stars_ack_celebrated(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     oid = int(b.get("orderId") or 0)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("UPDATE carbonup_stars_orders SET celebrated=TRUE WHERE id=%s AND user_id=%s", (oid, u["rec_uid"]))
-            return _json_ok({"ok": True})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute("UPDATE carbonup_stars_orders SET celebrated=TRUE WHERE id=%s AND user_id=%s", (oid, u["rec_uid"]))
+                return _json_ok({"ok": True})
+
+    return await run_db(_work)
 
 
 async def api_crypto_create_order(request: web.Request) -> web.Response:
@@ -3067,80 +3411,98 @@ async def api_crypto_create_order(request: web.Request) -> web.Response:
     plan_days = int(b.get("planDays") or 30)
     bg_id = int(b.get("bgId") or 0)
     rub_custom = max(10.0, min(500000.0, float(b.get("rubAmount") or 100.0)))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            sc = get_sys_config(cur)
-            if sc.get("pay_gram_disabled_tg"):
-                return _json_err("Оплата GRAM временно отключена")
-            spr = float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
-            gram_rub = max(0.0001, float(sc.get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE))
-            wallet = str(sc.get("ton_wallet_addr") or DEFAULT_ADMIN_WALLET)
-            if kind == "PREMIUM":
-                rub = float(sc.get("prem_30d_rub") or DEFAULT_30D_RUB) if plan_days >= 30 else float(sc.get("prem_10d_rub") or DEFAULT_10D_RUB)
-                cred = 0.0
-            elif kind == "BACKGROUND":
-                cur.execute("SELECT * FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-                bg = cur.fetchone()
-                if not bg:
-                    return _json_err("Фон не найден", 404)
-                rub = float(bg.get("price_rub") or rub_from_stars(float(bg.get("price_stars") or 50.0), spr))
-                cred = 0.0
-            else:
-                kind = "STARS"
-                rub = rub_custom
-                cred = float(stars_from_rub(rub, spr))
-            gram_amt = round(max(0.01, rub / gram_rub), 4)
-            comment = gen_ton_comment(uid)
-            cur.execute(
-                """INSERT INTO carbonup_crypto_orders
-                (user_id, item_kind, plan_days, bg_id, rub_amount, gram_amount, credited_stars, comment_code, wallet_addr, status, created_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                (uid, kind, plan_days, bg_id, rub, gram_amt, cred, comment, wallet, now_ms()),
-            )
-            cid = int(cur.fetchone()["id"])
-            tk_url = f"https://app.tonkeeper.com/transfer/{urllib.parse.quote(wallet)}?amount={int(round(gram_amt * 1e9))}&text={urllib.parse.quote(comment)}"
-            return _json_ok({
-                "orderId": cid, "itemKind": kind, "rubAmount": rub, "gramAmount": gram_amt,
-                "creditedStars": cred, "comment": comment, "walletAddress": wallet,
-                "tonkeeperUrl": tk_url, "sandbox": bool(sc.get("payment_sandbox_flag")),
-            })
+
+    def _work() -> web.Response:
+        nonlocal kind
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
+                if sc.get("pay_gram_disabled_tg"):
+                    return _json_err("Оплата GRAM временно отключена")
+                spr = float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
+                gram_rub = max(0.0001, float(sc.get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE))
+                wallet = str(sc.get("ton_wallet_addr") or DEFAULT_ADMIN_WALLET)
+                if kind == "PREMIUM":
+                    rub = float(sc.get("prem_30d_rub") or DEFAULT_30D_RUB) if plan_days >= 30 else float(sc.get("prem_10d_rub") or DEFAULT_10D_RUB)
+                    cred = 0.0
+                elif kind == "BACKGROUND":
+                    cur.execute("SELECT price_rub, price_stars FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
+                    bg = cur.fetchone()
+                    if not bg:
+                        return _json_err("Фон не найден", 404)
+                    rub = float(bg.get("price_rub") or rub_from_stars(float(bg.get("price_stars") or 50.0), spr))
+                    cred = 0.0
+                else:
+                    kind = "STARS"
+                    rub = rub_custom
+                    cred = float(stars_from_rub(rub, spr))
+                gram_amt = round(max(0.01, rub / gram_rub), 4)
+                comment = gen_ton_comment(uid)
+                cur.execute(
+                    """INSERT INTO carbonup_crypto_orders
+                    (user_id, item_kind, plan_days, bg_id, rub_amount, gram_amount, credited_stars, comment_code, wallet_addr, status, created_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
+                    (uid, kind, plan_days, bg_id, rub, gram_amt, cred, comment, wallet, now_ms()),
+                )
+                cid = int(cur.fetchone()["id"])
+                tk_url = f"https://app.tonkeeper.com/transfer/{urllib.parse.quote(wallet)}?amount={int(round(gram_amt * 1e9))}&text={urllib.parse.quote(comment)}"
+                return _json_ok({
+                    "orderId": cid, "itemKind": kind, "rubAmount": rub, "gramAmount": gram_amt,
+                    "creditedStars": cred, "comment": comment, "walletAddress": wallet,
+                    "tonkeeperUrl": tk_url, "sandbox": bool(sc.get("payment_sandbox_flag")),
+                })
+
+    return await run_db(_work)
 
 
 async def api_crypto_verify(request: web.Request) -> web.Response:
     oid = int(request.match_info.get("order_id", 0))
     ok, msg = await verify_gram_order_id(oid)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (u["rec_uid"],))
-            u_fresh = serialize_user(cur, cur.fetchone())
+
+    def _work() -> dict[str, Any]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                return serialize_user(cur, u)
+
+    u_fresh = await run_db(_work)
     return _json_ok({"paid": ok, "message": msg, "user": u_fresh})
 
 
 async def api_crypto_sandbox_sim(request: web.Request) -> web.Response:
     oid = int(request.match_info.get("order_id", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            _require_auth(request, cur)
-            sc = get_sys_config(cur)
-            if not sc.get("payment_sandbox_flag"):
-                return _json_err("Sandbox режим выключен", 403)
-            cur.execute("SELECT * FROM carbonup_crypto_orders WHERE id=%s", (oid,))
-            o = cur.fetchone()
-            if not o:
-                return _json_err("Счёт не найден", 404)
-            cur.execute(
-                "INSERT INTO carbonup_ton_sandbox_txs (comment_code, gram_amount, created_at) VALUES (%s,%s,%s)",
-                (o["comment_code"], float(o["gram_amount"]), now_ms()),
-            )
+
+    def _insert_sb() -> Optional[web.Response]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                _require_auth(request, cur)
+                sc = get_sys_config(cur)
+                if not sc.get("payment_sandbox_flag"):
+                    return _json_err("Sandbox режим выключен", 403)
+                cur.execute("SELECT comment_code, gram_amount FROM carbonup_crypto_orders WHERE id=%s", (oid,))
+                o = cur.fetchone()
+                if not o:
+                    return _json_err("Счёт не найден", 404)
+                cur.execute(
+                    "INSERT INTO carbonup_ton_sandbox_txs (comment_code, gram_amount, created_at) VALUES (%s,%s,%s)",
+                    (o["comment_code"], float(o["gram_amount"]), now_ms()),
+                )
+                return None
+
+    err_resp = await run_db(_insert_sb)
+    if err_resp is not None:
+        return err_resp
     ok, msg = await verify_gram_order_id(oid)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (u["rec_uid"],))
-            return _json_ok({"paid": ok, "message": msg, "user": serialize_user(cur, cur.fetchone())})
+
+    def _load_u() -> dict[str, Any]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                return serialize_user(cur, u)
+
+    return _json_ok({"paid": ok, "message": msg, "user": await run_db(_load_u)})
 
 
 # ---- Cases, Openings (1..6 Reels), Inventory & Manual Withdrawals ----
@@ -3160,203 +3522,257 @@ def _serialize_prize(p: dict[str, Any]) -> dict[str, Any]:
 
 
 async def api_cases_list(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
-            cur.execute("SELECT * FROM carbonup_cases ORDER BY sort_order ASC, id ASC")
-            cases_rows = cur.fetchall()
-            cur.execute("SELECT * FROM carbonup_case_prizes ORDER BY stars_value ASC, id ASC")
-            all_prizes = cur.fetchall()
-            by_case: dict[int, list[dict[str, Any]]] = {}
-            for p in all_prizes:
-                by_case.setdefault(int(p["case_id"]), []).append(_serialize_prize(p))
-            out = []
-            for c in cases_rows:
-                if not c["is_active"] and not is_adm:
-                    continue
-                cid = int(c["id"])
-                out.append({
-                    "id": cid,
-                    "title": c["title"],
-                    "subtitle": c["subtitle"],
-                    "badgeText": c["badge_text"],
-                    "priceStars": round(float(c["price_stars"]), 2),
-                    "accentColor": c["accent_color"],
-                    "imageUrl": c["image_url"] or "/api/gift-art/case_neon_start",
-                    "isActive": bool(c["is_active"]),
-                    "sortOrder": int(c["sort_order"] or 0),
-                    "openedCount": int(c["opened_count"] or 0),
-                    "prizes": by_case.get(cid, []),
-                })
-            return _json_ok({"cases": out})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                cases_rows, ser_by_case, _, _ = get_cases_cached(cur)
+                out = []
+                for c in cases_rows:
+                    if not c["is_active"] and not is_adm:
+                        continue
+                    cid = int(c["id"])
+                    out.append({
+                        "id": cid,
+                        "title": c["title"],
+                        "subtitle": c["subtitle"],
+                        "badgeText": c["badge_text"],
+                        "priceStars": round(float(c["price_stars"]), 2),
+                        "accentColor": c["accent_color"],
+                        "imageUrl": c["image_url"] or "/api/gift-art/case_neon_start",
+                        "isActive": bool(c["is_active"]),
+                        "sortOrder": int(c["sort_order"] or 0),
+                        "openedCount": int(c["opened_count"] or 0),
+                        "prizes": ser_by_case.get(cid, []),
+                    })
+                return _json_ok({"cases": out})
+
+    return await run_db(_work)
 
 
 async def api_cases_open(request: web.Request) -> web.Response:
     cid = int(request.match_info.get("case_id", 0))
     b = safe_json_loads(await request.text(), {})
     qty = max(1, min(6, int(b.get("qty") or 1)))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _active_ban_check(u)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_cases WHERE id=%s", (cid,))
-            c = cur.fetchone()
-            if not c or not c["is_active"]:
-                return _json_err("Кейс недоступен", 404)
-            cur.execute("SELECT * FROM carbonup_case_prizes WHERE case_id=%s ORDER BY id ASC", (cid,))
-            prizes = cur.fetchall()
-            if not prizes:
-                return _json_err("В кейсе пока нет предметов")
-            unit_price = float(c["price_stars"] or 0.0)
-            total_cost = round(unit_price * qty, 2)
-            cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
-            bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
-            if bal < total_cost:
-                return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(total_cost)} ⭐)")
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (total_cost, uid))
-            cur.execute("UPDATE carbonup_cases SET opened_count=opened_count+%s WHERE id=%s", (qty, cid))
-            apply_economy_inflow(cur, total_cost)
 
-            sc = get_sys_config(cur)
-            drops = []
-            reels = []
-            ts = now_ms()
-            win_slot = 34
-            reel_len = 42
-            for idx in range(qty):
-                won = select_case_prize_with_economy(prizes, unit_price, sc)
-                ptype = won["prize_type"]
-                sval = float(won.get("stars_value") or 0.0)
-                inv_id = None
-                auto_status = "HELD"
-                if ptype == "STARS":
-                    cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (sval, uid))
-                    apply_economy_outflow(cur, sval)
-                    auto_status = "CLAIMED"
-                elif ptype == "PREMIUM":
-                    pdays = int(won.get("prem_days") or 10)
-                    grant_premium_days(cur, uid, pdays)
-                    apply_economy_outflow(cur, min(sval, unit_price * 2.5))
-                    auto_status = "CLAIMED"
-                else:
-                    cur.execute(
-                        """INSERT INTO carbonup_user_inventory
-                        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, created_at, updated_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'HELD',%s,%s) RETURNING id""",
-                        (uid, cid, won["id"], ptype, won.get("gift_slug") or "", won["title"], won.get("rarity") or "COMMON", sval, won.get("image_url") or "/api/gift-art/stars_pack", ts, ts),
-                    )
-                    inv_id = int(cur.fetchone()["id"])
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _active_ban_check(u)
+                uid = int(u["rec_uid"])
+                _, ser_by_case, cases_map, raw_by_case = get_cases_cached(cur)
+                c = cases_map.get(cid)
+                if not c or not c["is_active"]:
+                    return _json_err("Кейс недоступен", 404)
+                prizes = raw_by_case.get(cid) or []
+                if not prizes:
+                    return _json_err("В кейсе пока нет предметов")
+                ser_map = {p["id"]: p for p in (ser_by_case.get(cid) or [])}
+                unit_price = float(c["price_stars"] or 0.0)
+                total_cost = round(unit_price * qty, 2)
+                cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
+                if bal < total_cost:
+                    return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(total_cost)} ⭐)")
 
-                # Build synchronized roulette reel strip (42 slots, winner at index 34)
-                strip = []
-                for pos in range(reel_len):
-                    if pos == win_slot:
-                        strip.append(_serialize_prize(won))
+                sc_sim = dict(get_sys_config(cur))
+                sc_sim["economy_reserve_stars"] = float(sc_sim.get("economy_reserve_stars") or 0.0) + total_cost
+
+                ts = now_ms()
+                win_slot = 20
+                reel_len = 26
+                won_list: list[dict[str, Any]] = []
+                inv_indices: list[int] = []
+                inv_rows_params: list[tuple[Any, ...]] = []
+                stars_bonus_total = 0.0
+                prem_days_acc = 0
+                prem_lifetime = False
+                outflow_total = 0.0
+
+                for _ in range(qty):
+                    won = select_case_prize_with_economy(prizes, unit_price, sc_sim)
+                    ptype = won["prize_type"]
+                    sval = float(won.get("stars_value") or 0.0)
+                    won_list.append(won)
+                    if ptype == "STARS":
+                        stars_bonus_total += sval
+                        outflow_total += sval
+                        sc_sim["economy_reserve_stars"] = max(0.0, float(sc_sim["economy_reserve_stars"]) - sval)
+                    elif ptype == "PREMIUM":
+                        pdays = int(won.get("prem_days") or 10)
+                        if pdays < 0:
+                            prem_lifetime = True
+                        else:
+                            prem_days_acc += pdays
+                        est_out = min(sval, unit_price * 2.5)
+                        outflow_total += est_out
+                        sc_sim["economy_reserve_stars"] = max(0.0, float(sc_sim["economy_reserve_stars"]) - est_out)
                     else:
-                        rp = prizes[secrets.randbelow(len(prizes))]
-                        strip.append(_serialize_prize(rp))
-                reels.append({"winIndex": win_slot, "items": strip})
-                drops.append({
-                    "inventoryId": inv_id,
-                    "prize": _serialize_prize(won),
-                    "status": auto_status,
-                })
-                sc = get_sys_config(cur)
+                        inv_indices.append(len(won_list) - 1)
+                        inv_rows_params.append((
+                            uid, cid, won["id"], ptype, won.get("gift_slug") or "",
+                            won["title"], won.get("rarity") or "COMMON", sval,
+                            won.get("image_url") or "/api/gift-art/stars_pack", ts, ts,
+                        ))
 
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"drops": drops, "reels": reels, "totalCost": total_cost, "user": serialize_user(cur, cur.fetchone())})
+                inv_ids_by_idx: dict[int, int] = {}
+                if inv_rows_params:
+                    placeholders = ", ".join(["(%s,%s,%s,%s,%s,%s,%s,%s,%s,'HELD',%s,%s)"] * len(inv_rows_params))
+                    flat_params = [v for row_t in inv_rows_params for v in row_t]
+                    cur.execute(
+                        f"""INSERT INTO carbonup_user_inventory
+                        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, created_at, updated_at)
+                        VALUES {placeholders} RETURNING id""",
+                        tuple(flat_params),
+                    )
+                    for drop_i, r_id in zip(inv_indices, cur.fetchall()):
+                        inv_ids_by_idx[drop_i] = int(r_id["id"])
+
+                cur.execute("UPDATE carbonup_cases SET opened_count=opened_count+%s WHERE id=%s", (qty, cid))
+                c["opened_count"] = int(c.get("opened_count") or 0) + qty
+                apply_economy_net(cur, total_cost, outflow_total)
+
+                if prem_lifetime or prem_days_acc > 0:
+                    grant_premium_days(cur, uid, -1 if prem_lifetime else prem_days_acc)
+
+                cur.execute(
+                    f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                    (total_cost, round(stars_bonus_total, 2), uid),
+                )
+                u_fresh = cur.fetchone()
+
+                drops = []
+                reels = []
+                for idx, won in enumerate(won_list):
+                    won_ser = ser_map.get(int(won["id"])) or _serialize_prize(won)
+                    strip = []
+                    n_prizes = len(prizes)
+                    for pos in range(reel_len):
+                        if pos == win_slot:
+                            strip.append(won_ser)
+                        else:
+                            rp = prizes[secrets.randbelow(n_prizes)]
+                            strip.append(ser_map.get(int(rp["id"])) or _serialize_prize(rp))
+                    reels.append({"winIndex": win_slot, "items": strip})
+                    ptype = won["prize_type"]
+                    drops.append({
+                        "inventoryId": inv_ids_by_idx.get(idx),
+                        "prize": won_ser,
+                        "status": "CLAIMED" if ptype in ("STARS", "PREMIUM") else "HELD",
+                    })
+
+                return _json_ok({"drops": drops, "reels": reels, "totalCost": total_cost, "user": serialize_user(cur, u_fresh)})
+
+    return await run_db(_work)
 
 
 async def api_inventory_list(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_user_inventory WHERE user_id=%s ORDER BY CASE WHEN status='HELD' THEN 0 ELSE 1 END, created_at DESC LIMIT 80", (uid,))
-            items = [
-                {
-                    "id": int(r["id"]),
-                    "prizeType": r["prize_type"],
-                    "giftSlug": r["gift_slug"],
-                    "title": r["title"],
-                    "rarity": r["rarity"],
-                    "starsValue": round(float(r["stars_value"] or 0.0), 2),
-                    "imageUrl": r["image_url"] or "/api/gift-art/stars_pack",
-                    "status": r["status"],
-                    "withdrawalId": r["withdrawal_id"],
-                    "createdAt": r["created_at"],
-                }
-                for r in cur.fetchall()
-            ]
-            return _json_ok({"items": items})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute(
+                    """SELECT id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, withdrawal_id, created_at
+                    FROM carbonup_user_inventory WHERE user_id=%s
+                    ORDER BY CASE WHEN status='HELD' THEN 0 ELSE 1 END, created_at DESC LIMIT 80""",
+                    (uid,),
+                )
+                items = [
+                    {
+                        "id": int(r["id"]),
+                        "prizeType": r["prize_type"],
+                        "giftSlug": r["gift_slug"],
+                        "title": r["title"],
+                        "rarity": r["rarity"],
+                        "starsValue": round(float(r["stars_value"] or 0.0), 2),
+                        "imageUrl": r["image_url"] or "/api/gift-art/stars_pack",
+                        "status": r["status"],
+                        "withdrawalId": r["withdrawal_id"],
+                        "createdAt": r["created_at"],
+                    }
+                    for r in cur.fetchall()
+                ]
+                return _json_ok({"items": items})
+
+    return await run_db(_work)
 
 
 async def api_inventory_sell(request: web.Request) -> web.Response:
     inv_id = int(request.match_info.get("inv_id", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
-            it = cur.fetchone()
-            if not it or it["status"] != "HELD":
-                return _json_err("Предмет уже использован или не найден")
-            sval = round(float(it["stars_value"] or 0.0), 2)
-            cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id=%s", (now_ms(), inv_id))
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (sval, uid))
-            apply_economy_outflow(cur, sval)
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"credited": sval, "user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT id, status, stars_value FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
+                it = cur.fetchone()
+                if not it or it["status"] != "HELD":
+                    return _json_err("Предмет уже использован или не найден")
+                sval = round(float(it["stars_value"] or 0.0), 2)
+                cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id=%s", (now_ms(), inv_id))
+                apply_economy_outflow(cur, sval)
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (sval, uid))
+                return _json_ok({"credited": sval, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_inventory_sell_all(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     ids = b.get("inventoryIds") if isinstance(b.get("inventoryIds"), list) else None
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            if ids:
-                clean_ids = [int(x) for x in ids if str(x).isdigit()]
-                cur.execute("SELECT * FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' AND id = ANY(%s) FOR UPDATE", (uid, clean_ids))
-            else:
-                cur.execute("SELECT * FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' FOR UPDATE", (uid,))
-            rows = cur.fetchall()
-            if not rows:
-                return _json_err("Нет предметов для продажи")
-            total = round(sum(float(r["stars_value"] or 0.0) for r in rows), 2)
-            r_ids = [int(r["id"]) for r in rows]
-            cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id = ANY(%s)", (now_ms(), r_ids))
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (total, uid))
-            apply_economy_outflow(cur, total)
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"soldCount": len(rows), "credited": total, "user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                if ids:
+                    clean_ids = [int(x) for x in ids if str(x).isdigit()]
+                    cur.execute("SELECT id, stars_value FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' AND id = ANY(%s) FOR UPDATE", (uid, clean_ids))
+                else:
+                    cur.execute("SELECT id, stars_value FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' FOR UPDATE", (uid,))
+                rows = cur.fetchall()
+                if not rows:
+                    return _json_err("Нет предметов для продажи")
+                total = round(sum(float(r["stars_value"] or 0.0) for r in rows), 2)
+                r_ids = [int(r["id"]) for r in rows]
+                cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id = ANY(%s)", (now_ms(), r_ids))
+                apply_economy_outflow(cur, total)
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (total, uid))
+                return _json_ok({"soldCount": len(rows), "credited": total, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_withdrawals_my(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("SELECT * FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (u["rec_uid"],))
-            rows = [
-                {
-                    "id": int(r["id"]),
-                    "kind": r["kind"],
-                    "giftTitle": r["gift_title"],
-                    "starsAmount": float(r["stars_amount"]),
-                    "rubEquiv": float(r["rub_equiv"]),
-                    "gramEquiv": float(r["gram_equiv"]),
-                    "targetAddress": r["target_address"],
-                    "status": r["status"],
-                    "adminNote": r["admin_note"],
-                    "createdAt": r["created_at"],
-                    "processedAt": r["processed_at"],
-                }
-                for r in cur.fetchall()
-            ]
-            return _json_ok({"withdrawals": rows})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute("SELECT id, kind, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, status, admin_note, created_at, processed_at FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (u["rec_uid"],))
+                rows = [
+                    {
+                        "id": int(r["id"]),
+                        "kind": r["kind"],
+                        "giftTitle": r["gift_title"],
+                        "starsAmount": float(r["stars_amount"]),
+                        "rubEquiv": float(r["rub_equiv"]),
+                        "gramEquiv": float(r["gram_equiv"]),
+                        "targetAddress": r["target_address"],
+                        "status": r["status"],
+                        "adminNote": r["admin_note"],
+                        "createdAt": r["created_at"],
+                        "processedAt": r["processed_at"],
+                    }
+                    for r in cur.fetchall()
+                ]
+                return _json_ok({"withdrawals": rows})
+
+    return await run_db(_work)
 
 
 async def api_withdrawals_create(request: web.Request) -> web.Response:
@@ -3368,58 +3784,63 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
     if not target:
         return _json_err("Укажите Telegram @username или TON-кошелёк для вывода")
 
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _active_ban_check(u)
-            uid = int(u["rec_uid"])
-            sc = get_sys_config(cur)
-            spr = float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
-            gram_rub = max(0.0001, float(sc.get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE))
-            min_wd = max(1.0, float(sc.get("min_withdraw_stars") or MIN_WITHDRAW_STARS))
-            ts = now_ms()
+    def _work() -> web.Response:
+        nonlocal kind
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _active_ban_check(u)
+                uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
+                spr = float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
+                gram_rub = max(0.0001, float(sc.get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE))
+                min_wd = max(1.0, float(sc.get("min_withdraw_stars") or MIN_WITHDRAW_STARS))
+                ts = now_ms()
 
-            if kind == "NFT_GIFT":
-                cur.execute("SELECT * FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
-                it = cur.fetchone()
-                if not it or it["status"] != "HELD":
-                    return _json_err("Предмет недоступен для вывода")
-                if it["prize_type"] != "NFT_GIFT":
-                    return _json_err("Обычные подарки продаются за ⭐ — вывод в Telegram доступен только для NFT-подарков")
-                sval = float(it["stars_value"] or 0.0)
-                rub_eq = rub_from_stars(sval, spr)
-                gram_eq = round(rub_eq / gram_rub, 4)
-                cur.execute(
-                    """INSERT INTO carbonup_withdrawals
-                    (user_id, kind, inventory_id, gift_slug, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
-                    VALUES (%s,'NFT_GIFT',%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                    (uid, inv_id, it["gift_slug"], it["title"], sval, rub_eq, gram_eq, target, note, ts),
-                )
-                wid = int(cur.fetchone()["id"])
-                cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAW_PENDING', withdrawal_id=%s, updated_at=%s WHERE id=%s", (wid, ts, inv_id))
-            else:
-                if kind not in ("STARS", "GRAM"):
-                    kind = "STARS"
-                amt = round(float(b.get("starsAmount") or 0.0), 2)
-                if amt < min_wd:
-                    return _json_err(f"Минимальная сумма вывода — {fmt_stars(min_wd)} ⭐")
-                cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
-                bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
-                if bal < amt:
-                    return _json_err("Недостаточно ⭐ на балансе")
-                cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (amt, uid))
-                rub_eq = rub_from_stars(amt, spr)
-                gram_eq = round(rub_eq / gram_rub, 4)
-                cur.execute(
-                    """INSERT INTO carbonup_withdrawals
-                    (user_id, kind, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                    (uid, kind, amt, rub_eq, gram_eq, target, note, ts),
-                )
-                wid = int(cur.fetchone()["id"])
+                if kind == "NFT_GIFT":
+                    cur.execute("SELECT id, status, prize_type, stars_value, gift_slug, title FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
+                    it = cur.fetchone()
+                    if not it or it["status"] != "HELD":
+                        return _json_err("Предмет недоступен для вывода")
+                    if it["prize_type"] != "NFT_GIFT":
+                        return _json_err("Обычные подарки продаются за ⭐ — вывод в Telegram доступен только для NFT-подарков")
+                    sval = float(it["stars_value"] or 0.0)
+                    rub_eq = rub_from_stars(sval, spr)
+                    gram_eq = round(rub_eq / gram_rub, 4)
+                    cur.execute(
+                        """INSERT INTO carbonup_withdrawals
+                        (user_id, kind, inventory_id, gift_slug, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
+                        VALUES (%s,'NFT_GIFT',%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
+                        (uid, inv_id, it["gift_slug"], it["title"], sval, rub_eq, gram_eq, target, note, ts),
+                    )
+                    wid = int(cur.fetchone()["id"])
+                    cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAW_PENDING', withdrawal_id=%s, updated_at=%s WHERE id=%s", (wid, ts, inv_id))
+                    u_fresh = u
+                else:
+                    if kind not in ("STARS", "GRAM"):
+                        kind = "STARS"
+                    amt = round(float(b.get("starsAmount") or 0.0), 2)
+                    if amt < min_wd:
+                        return _json_err(f"Минимальная сумма вывода — {fmt_stars(min_wd)} ⭐")
+                    cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                    bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
+                    if bal < amt:
+                        return _json_err("Недостаточно ⭐ на балансе")
+                    rub_eq = rub_from_stars(amt, spr)
+                    gram_eq = round(rub_eq / gram_rub, 4)
+                    cur.execute(
+                        """INSERT INTO carbonup_withdrawals
+                        (user_id, kind, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
+                        (uid, kind, amt, rub_eq, gram_eq, target, note, ts),
+                    )
+                    wid = int(cur.fetchone()["id"])
+                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (amt, uid))
+                    u_fresh = cur.fetchone()
 
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"withdrawalId": wid, "user": serialize_user(cur, cur.fetchone())})
+                return _json_ok({"withdrawalId": wid, "user": serialize_user(cur, u_fresh)})
+
+    return await run_db(_work)
 
 
 # ---- 5 Server-Backed Mini-Games ----
@@ -3440,8 +3861,7 @@ def _serialize_game(g: dict[str, Any]) -> dict[str, Any]:
 
 def _check_game_bet(cur, u: dict[str, Any], gkey: str, bet: float) -> tuple[dict[str, Any], float]:
     _active_ban_check(u)
-    cur.execute("SELECT * FROM carbonup_games WHERE game_key=%s", (gkey,))
-    g = cur.fetchone()
+    g = next((x for x in get_games_cached(cur) if x["game_key"] == gkey), None)
     if not g or g["status_tag"] != "ENABLED":
         raise ValueError("Игра сейчас отключена или ограничена")
     b_val = round(float(bet or 0.0), 2)
@@ -3465,29 +3885,31 @@ def _cap_game_multiplier(cur, g: dict[str, Any], bet: float, raw_mult: float) ->
 
 
 async def api_games_list(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
-            cur.execute("SELECT * FROM carbonup_games ORDER BY sort_order ASC")
-            rows = []
-            for g in cur.fetchall():
-                if g["status_tag"] == "HIDDEN" and not is_adm:
-                    continue
-                rows.append(_serialize_game(g))
-            cur.execute(
-                "SELECT id, game_key, bet_stars, multiplier, payout_stars, result_summary, created_at FROM carbonup_game_rounds WHERE user_id=%s AND status='FINISHED' ORDER BY created_at DESC LIMIT 20",
-                (u["rec_uid"],),
-            )
-            hist = [
-                {
-                    "id": int(r["id"]), "gameKey": r["game_key"], "bet": float(r["bet_stars"]),
-                    "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]),
-                    "summary": r["result_summary"], "createdAt": r["created_at"],
-                }
-                for r in cur.fetchall()
-            ]
-            return _json_ok({"games": rows, "history": hist})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                rows = [
+                    _serialize_game(g)
+                    for g in get_games_cached(cur)
+                    if g["status_tag"] != "HIDDEN" or is_adm
+                ]
+                cur.execute(
+                    "SELECT id, game_key, bet_stars, multiplier, payout_stars, result_summary, created_at FROM carbonup_game_rounds WHERE user_id=%s AND status='FINISHED' ORDER BY created_at DESC LIMIT 20",
+                    (u["rec_uid"],),
+                )
+                hist = [
+                    {
+                        "id": int(r["id"]), "gameKey": r["game_key"], "bet": float(r["bet_stars"]),
+                        "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]),
+                        "summary": r["result_summary"], "createdAt": r["created_at"],
+                    }
+                    for r in cur.fetchall()
+                ]
+                return _json_ok({"games": rows, "history": hist})
+
+    return await run_db(_work)
 
 
 async def api_game_coinflip_play(request: web.Request) -> web.Response:
@@ -3495,106 +3917,108 @@ async def api_game_coinflip_play(request: web.Request) -> web.Response:
     choice = str(b.get("choice") or "HEADS").upper()
     if choice not in ("HEADS", "TAILS"):
         choice = "HEADS"
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            try:
-                g, bet = _check_game_bet(cur, u, "coinflip", float(b.get("bet") or 0))
-            except ValueError as e:
-                return _json_err(str(e))
-            edge = max(1.0, min(30.0, float(g["house_edge_pct"] or 5.0)))
-            win_prob = max(0.25, 0.50 * (1.0 - edge / 100.0))
-            roll = secrets.randbelow(10_000) / 10_000.0
-            won = roll < win_prob
-            outcome = choice if won else ("TAILS" if choice == "HEADS" else "HEADS")
-            mult = 1.90 if won else 0.0
-            payout = round(bet * mult, 2) if won else 0.0
 
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s", (bet, payout, uid))
-            apply_economy_inflow(cur, bet)
-            if payout > 0:
-                apply_economy_outflow(cur, payout)
-            ts = now_ms()
-            summary = f"{'Выпал Орёл' if outcome=='HEADS' else 'Выпала Решка'} • {'Победа' if won else 'Проигрыш'}"
-            cur.execute(
-                """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
-                VALUES (%s,'coinflip',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
-                (uid, bet, mult, payout, json.dumps({"choice": choice, "outcome": outcome}), summary, ts, ts),
-            )
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"won": won, "outcome": outcome, "multiplier": mult, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                try:
+                    g, bet = _check_game_bet(cur, u, "coinflip", float(b.get("bet") or 0))
+                except ValueError as e:
+                    return _json_err(str(e))
+                edge = max(1.0, min(30.0, float(g["house_edge_pct"] or 5.0)))
+                win_prob = max(0.25, 0.50 * (1.0 - edge / 100.0))
+                roll = secrets.randbelow(10_000) / 10_000.0
+                won = roll < win_prob
+                outcome = choice if won else ("TAILS" if choice == "HEADS" else "HEADS")
+                mult = 1.90 if won else 0.0
+                payout = round(bet * mult, 2) if won else 0.0
+
+                apply_economy_net(cur, bet, payout)
+                ts = now_ms()
+                summary = f"{'Выпал Орёл' if outcome=='HEADS' else 'Выпала Решка'} • {'Победа' if won else 'Проигрыш'}"
+                cur.execute(
+                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                    VALUES (%s,'coinflip',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                    (uid, bet, mult, payout, json.dumps({"choice": choice, "outcome": outcome}), summary, ts, ts),
+                )
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, payout, uid))
+                return _json_ok({"won": won, "outcome": outcome, "multiplier": mult, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_game_dice_play(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     mode = str(b.get("mode") or "").upper()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            try:
-                g, bet = _check_game_bet(cur, u, "dice", float(b.get("bet") or 0))
-            except ValueError as e:
-                return _json_err(str(e))
-            edge = max(1.0, min(35.0, float(g["house_edge_pct"] or 6.0)))
-            if mode in ("LOW", "HIGH", "EVEN", "ODD", "EXACT"):
-                target = max(1, min(6, int(b.get("target") or 6)))
-                if mode == "EXACT":
-                    win_prob = max(0.08, (1.0 / 6.0) * (1.0 - edge / 100.0))
-                    mult = round(6.0 * (1.0 - edge / 100.0), 2)
-                else:
-                    win_prob = max(0.25, 0.50 * (1.0 - edge / 100.0))
-                    mult = round(2.0 * (1.0 - edge / 100.0), 2)
-                won = (secrets.randbelow(10_000) / 10_000.0) < win_prob
-                if mode == "LOW":
-                    pool = [1, 2, 3] if won else [4, 5, 6]
-                    roll = pool[secrets.randbelow(len(pool))]
-                    mode_lbl = "1–3 (Меньше)"
-                elif mode == "HIGH":
-                    pool = [4, 5, 6] if won else [1, 2, 3]
-                    roll = pool[secrets.randbelow(len(pool))]
-                    mode_lbl = "4–6 (Больше)"
-                elif mode == "EVEN":
-                    pool = [2, 4, 6] if won else [1, 3, 5]
-                    roll = pool[secrets.randbelow(len(pool))]
-                    mode_lbl = "Чёт (2,4,6)"
-                elif mode == "ODD":
-                    pool = [1, 3, 5] if won else [2, 4, 6]
-                    roll = pool[secrets.randbelow(len(pool))]
-                    mode_lbl = "Нечет (1,3,5)"
-                else:
-                    if won:
-                        roll = target
-                    else:
-                        pool = [x for x in (1, 2, 3, 4, 5, 6) if x != target]
-                        roll = pool[secrets.randbelow(len(pool))]
-                    mode_lbl = f"Точное ({target})"
-                payout = round(bet * mult, 2) if won else 0.0
-                summary = f"Кубик {roll} • {mode_lbl}"
-                st_json = json.dumps({"mode": mode, "target": target, "roll": roll})
-            else:
-                direction = str(b.get("direction") or "UNDER").upper()
-                chance = max(15, min(85, int(b.get("chance") or 50)))
-                mult = round((100.0 / chance) * (1.0 - edge / 100.0), 2)
-                roll = secrets.randbelow(100) + 1
-                won = (roll <= chance) if direction == "UNDER" else (roll > (100 - chance))
-                payout = round(bet * mult, 2) if won else 0.0
-                summary = f"Выпало {roll} ({'<' if direction=='UNDER' else '>'}{chance if direction=='UNDER' else (100-chance)})"
-                st_json = json.dumps({"roll": roll, "chance": chance, "direction": direction})
 
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s", (bet, payout, uid))
-            apply_economy_inflow(cur, bet)
-            if payout > 0:
-                apply_economy_outflow(cur, payout)
-            ts = now_ms()
-            cur.execute(
-                """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
-                VALUES (%s,'dice',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
-                (uid, bet, mult if won else 0.0, payout, st_json, summary, ts, ts),
-            )
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"won": won, "roll": roll, "multiplier": mult if won else 0.0, "targetMult": mult, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                try:
+                    g, bet = _check_game_bet(cur, u, "dice", float(b.get("bet") or 0))
+                except ValueError as e:
+                    return _json_err(str(e))
+                edge = max(1.0, min(35.0, float(g["house_edge_pct"] or 6.0)))
+                if mode in ("LOW", "HIGH", "EVEN", "ODD", "EXACT"):
+                    target = max(1, min(6, int(b.get("target") or 6)))
+                    if mode == "EXACT":
+                        win_prob = max(0.08, (1.0 / 6.0) * (1.0 - edge / 100.0))
+                        mult = round(6.0 * (1.0 - edge / 100.0), 2)
+                    else:
+                        win_prob = max(0.25, 0.50 * (1.0 - edge / 100.0))
+                        mult = round(2.0 * (1.0 - edge / 100.0), 2)
+                    won = (secrets.randbelow(10_000) / 10_000.0) < win_prob
+                    if mode == "LOW":
+                        pool = [1, 2, 3] if won else [4, 5, 6]
+                        roll = pool[secrets.randbelow(len(pool))]
+                        mode_lbl = "1–3 (Меньше)"
+                    elif mode == "HIGH":
+                        pool = [4, 5, 6] if won else [1, 2, 3]
+                        roll = pool[secrets.randbelow(len(pool))]
+                        mode_lbl = "4–6 (Больше)"
+                    elif mode == "EVEN":
+                        pool = [2, 4, 6] if won else [1, 3, 5]
+                        roll = pool[secrets.randbelow(len(pool))]
+                        mode_lbl = "Чёт (2,4,6)"
+                    elif mode == "ODD":
+                        pool = [1, 3, 5] if won else [2, 4, 6]
+                        roll = pool[secrets.randbelow(len(pool))]
+                        mode_lbl = "Нечет (1,3,5)"
+                    else:
+                        if won:
+                            roll = target
+                        else:
+                            pool = [x for x in (1, 2, 3, 4, 5, 6) if x != target]
+                            roll = pool[secrets.randbelow(len(pool))]
+                        mode_lbl = f"Точное ({target})"
+                    payout = round(bet * mult, 2) if won else 0.0
+                    summary = f"Кубик {roll} • {mode_lbl}"
+                    st_json = json.dumps({"mode": mode, "target": target, "roll": roll})
+                else:
+                    direction = str(b.get("direction") or "UNDER").upper()
+                    chance = max(15, min(85, int(b.get("chance") or 50)))
+                    mult = round((100.0 / chance) * (1.0 - edge / 100.0), 2)
+                    roll = secrets.randbelow(100) + 1
+                    won = (roll <= chance) if direction == "UNDER" else (roll > (100 - chance))
+                    payout = round(bet * mult, 2) if won else 0.0
+                    summary = f"Выпало {roll} ({'<' if direction=='UNDER' else '>'}{chance if direction=='UNDER' else (100-chance)})"
+                    st_json = json.dumps({"roll": roll, "chance": chance, "direction": direction})
+
+                apply_economy_net(cur, bet, payout)
+                ts = now_ms()
+                cur.execute(
+                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                    VALUES (%s,'dice',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                    (uid, bet, mult if won else 0.0, payout, st_json, summary, ts, ts),
+                )
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, payout, uid))
+                return _json_ok({"won": won, "roll": roll, "multiplier": mult if won else 0.0, "targetMult": mult, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 WHEEL_TABLES = {
@@ -3610,50 +4034,51 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
     if risk not in WHEEL_TABLES:
         risk = "MEDIUM"
     sectors = WHEEL_TABLES[risk]
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            try:
-                g, bet = _check_game_bet(cur, u, "wheel", float(b.get("bet") or 0))
-            except ValueError as e:
-                return _json_err(str(e))
-            edge = max(2.0, min(35.0, float(g["house_edge_pct"] or 10.0)))
-            sc = get_sys_config(cur)
-            reserve = float(sc.get("economy_reserve_stars") or 0.0)
-            min_res = float(sc.get("min_reserve_stars") or 250.0)
-            weights = []
-            for m in sectors:
-                w = 100.0
-                if m == 0.0:
-                    w = 100.0 * (1.0 + edge / 80.0)
-                elif m >= 4.0 and reserve < min_res + bet * m:
-                    w = 12.0
-                elif m >= 3.0:
-                    w = 58.0
-                weights.append(w)
-            pick = (secrets.randbelow(1_000_000) / 1_000_000.0) * sum(weights)
-            acc = 0.0
-            s_idx = 0
-            for idx, w in enumerate(weights):
-                acc += w
-                if pick <= acc:
-                    s_idx = idx
-                    break
-            mult = float(sectors[s_idx])
-            payout = round(bet * mult, 2)
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s", (bet, payout, uid))
-            apply_economy_inflow(cur, bet)
-            if payout > 0:
-                apply_economy_outflow(cur, payout)
-            ts = now_ms()
-            cur.execute(
-                """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
-                VALUES (%s,'wheel',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
-                (uid, bet, mult, payout, json.dumps({"risk": risk, "sectorIndex": s_idx}), f"Колесо ({risk}): x{mult}", ts, ts),
-            )
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"sectorIndex": s_idx, "multiplier": mult, "payout": payout, "sectors": sectors, "user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                try:
+                    g, bet = _check_game_bet(cur, u, "wheel", float(b.get("bet") or 0))
+                except ValueError as e:
+                    return _json_err(str(e))
+                edge = max(2.0, min(35.0, float(g["house_edge_pct"] or 10.0)))
+                sc = get_sys_config(cur)
+                reserve = float(sc.get("economy_reserve_stars") or 0.0)
+                min_res = float(sc.get("min_reserve_stars") or 250.0)
+                weights = []
+                for m in sectors:
+                    w = 100.0
+                    if m == 0.0:
+                        w = 100.0 * (1.0 + edge / 80.0)
+                    elif m >= 4.0 and reserve < min_res + bet * m:
+                        w = 12.0
+                    elif m >= 3.0:
+                        w = 58.0
+                    weights.append(w)
+                pick = (secrets.randbelow(1_000_000) / 1_000_000.0) * sum(weights)
+                acc = 0.0
+                s_idx = 0
+                for idx, w in enumerate(weights):
+                    acc += w
+                    if pick <= acc:
+                        s_idx = idx
+                        break
+                mult = float(sectors[s_idx])
+                payout = round(bet * mult, 2)
+                apply_economy_net(cur, bet, payout)
+                ts = now_ms()
+                cur.execute(
+                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                    VALUES (%s,'wheel',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                    (uid, bet, mult, payout, json.dumps({"risk": risk, "sectorIndex": s_idx}), f"Колесо ({risk}): x{mult}", ts, ts),
+                )
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, payout, uid))
+                return _json_ok({"sectorIndex": s_idx, "multiplier": mult, "payout": payout, "sectors": sectors, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 def _mines_mult(safe_picks: int, mines_count: int, house_edge: float) -> float:
@@ -3672,31 +4097,34 @@ def _mines_mult(safe_picks: int, mines_count: int, house_edge: float) -> float:
 async def api_game_mines_start(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     mines_cnt = max(1, min(15, int(b.get("minesCount") or 5)))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            try:
-                g, bet = _check_game_bet(cur, u, "mines", float(b.get("bet") or 0))
-            except ValueError as e:
-                return _json_err(str(e))
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (bet, uid))
-            apply_economy_inflow(cur, bet)
-            pool = list(range(25))
-            bombs = []
-            for _ in range(mines_cnt):
-                j = secrets.randbelow(len(pool))
-                bombs.append(pool.pop(j))
-            state = {"mines": sorted(bombs), "minesCount": mines_cnt, "revealed": [], "edge": float(g["house_edge_pct"] or 9.0)}
-            ts = now_ms()
-            cur.execute(
-                """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at)
-                VALUES (%s,'mines',%s,1.0,0,'ACTIVE',%s,'Игра в процессе',%s) RETURNING id""",
-                (uid, bet, json.dumps(state), ts),
-            )
-            rid = int(cur.fetchone()["id"])
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"roundId": rid, "minesCount": mines_cnt, "revealed": [], "currentMult": 1.0, "nextMult": _mines_mult(1, mines_cnt, state["edge"]), "user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                try:
+                    g, bet = _check_game_bet(cur, u, "mines", float(b.get("bet") or 0))
+                except ValueError as e:
+                    return _json_err(str(e))
+                apply_economy_inflow(cur, bet)
+                pool = list(range(25))
+                bombs = []
+                for _ in range(mines_cnt):
+                    j = secrets.randbelow(len(pool))
+                    bombs.append(pool.pop(j))
+                state = {"mines": sorted(bombs), "minesCount": mines_cnt, "revealed": [], "edge": float(g["house_edge_pct"] or 9.0)}
+                ts = now_ms()
+                cur.execute(
+                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at)
+                    VALUES (%s,'mines',%s,1.0,0,'ACTIVE',%s,'Игра в процессе',%s) RETURNING id""",
+                    (uid, bet, json.dumps(state), ts),
+                )
+                rid = int(cur.fetchone()["id"])
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, uid))
+                return _json_ok({"roundId": rid, "minesCount": mines_cnt, "revealed": [], "currentMult": 1.0, "nextMult": _mines_mult(1, mines_cnt, state["edge"]), "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_game_mines_reveal(request: web.Request) -> web.Response:
@@ -3705,105 +4133,116 @@ async def api_game_mines_reveal(request: web.Request) -> web.Response:
     cell = int(b.get("cell") or -1)
     if cell < 0 or cell >= 25:
         return _json_err("Неверная клетка")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
-            r = cur.fetchone()
-            if not r or r["status"] != "ACTIVE":
-                return _json_err("Раунд завершён")
-            st = safe_json_loads(r["state_json"], {})
-            bombs = st.get("mines") or []
-            rev = st.get("revealed") or []
-            if cell in rev:
-                return _json_err("Клетка уже открыта")
-            if cell in bombs:
-                ts = now_ms()
-                cur.execute(
-                    "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
-                    (f"Подрыв на мине (шаг {len(rev)+1})", ts, rid),
-                )
-                return _json_ok({"hitBomb": True, "cell": cell, "bombs": bombs, "revealed": rev, "multiplier": 0, "payout": 0})
-            rev.append(cell)
-            st["revealed"] = rev
-            mult = _mines_mult(len(rev), int(st.get("minesCount") or len(bombs)), float(st.get("edge") or 9.0))
-            next_m = _mines_mult(len(rev) + 1, int(st.get("minesCount") or len(bombs)), float(st.get("edge") or 9.0))
-            auto_win = len(rev) >= (25 - len(bombs))
-            payout = 0.0
-            if auto_win:
-                payout = round(float(r["bet_stars"]) * mult, 2)
-                cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (payout, uid))
-                apply_economy_outflow(cur, payout)
-                cur.execute(
-                    "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, state_json=%s, result_summary=%s, finished_at=%s WHERE id=%s",
-                    (mult, payout, json.dumps(st), f"Все {len(rev)} кристаллов открыты!", now_ms(), rid),
-                )
-            else:
-                cur.execute("UPDATE carbonup_game_rounds SET multiplier=%s, state_json=%s WHERE id=%s", (mult, json.dumps(st), rid))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({
-                "hitBomb": False, "cell": cell, "revealed": rev, "currentMult": mult, "nextMult": next_m,
-                "finished": auto_win, "bombs": bombs if auto_win else [], "payout": payout,
-                "user": serialize_user(cur, cur.fetchone()),
-            })
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT id, status, state_json, bet_stars FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
+                r = cur.fetchone()
+                if not r or r["status"] != "ACTIVE":
+                    return _json_err("Раунд завершён")
+                st = safe_json_loads(r["state_json"], {})
+                bombs = st.get("mines") or []
+                rev = st.get("revealed") or []
+                if cell in rev:
+                    return _json_err("Клетка уже открыта")
+                if cell in bombs:
+                    ts = now_ms()
+                    cur.execute(
+                        "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
+                        (f"Подрыв на мине (шаг {len(rev)+1})", ts, rid),
+                    )
+                    return _json_ok({"hitBomb": True, "cell": cell, "bombs": bombs, "revealed": rev, "multiplier": 0, "payout": 0})
+                rev.append(cell)
+                st["revealed"] = rev
+                mult = _mines_mult(len(rev), int(st.get("minesCount") or len(bombs)), float(st.get("edge") or 9.0))
+                next_m = _mines_mult(len(rev) + 1, int(st.get("minesCount") or len(bombs)), float(st.get("edge") or 9.0))
+                auto_win = len(rev) >= (25 - len(bombs))
+                payout = 0.0
+                if auto_win:
+                    payout = round(float(r["bet_stars"]) * mult, 2)
+                    apply_economy_outflow(cur, payout)
+                    cur.execute(
+                        "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, state_json=%s, result_summary=%s, finished_at=%s WHERE id=%s",
+                        (mult, payout, json.dumps(st), f"Все {len(rev)} кристаллов открыты!", now_ms(), rid),
+                    )
+                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (payout, uid))
+                    u_fresh = cur.fetchone()
+                else:
+                    cur.execute("UPDATE carbonup_game_rounds SET multiplier=%s, state_json=%s WHERE id=%s", (mult, json.dumps(st), rid))
+                    u_fresh = u
+                return _json_ok({
+                    "hitBomb": False, "cell": cell, "revealed": rev, "currentMult": mult, "nextMult": next_m,
+                    "finished": auto_win, "bombs": bombs if auto_win else [], "payout": payout,
+                    "user": serialize_user(cur, u_fresh),
+                })
+
+    return await run_db(_work)
 
 
 async def api_game_mines_cashout(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     rid = int(b.get("roundId") or 0)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
-            r = cur.fetchone()
-            if not r or r["status"] != "ACTIVE":
-                return _json_err("Раунд уже завершён")
-            st = safe_json_loads(r["state_json"], {})
-            rev = st.get("revealed") or []
-            if not rev:
-                return _json_err("Откройте хотя бы 1 клетку перед выводом")
-            mult = float(r["multiplier"] or 1.0)
-            payout = round(float(r["bet_stars"]) * mult, 2)
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (payout, uid))
-            apply_economy_outflow(cur, payout)
-            cur.execute(
-                "UPDATE carbonup_game_rounds SET status='FINISHED', payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
-                (payout, f"Мины: забрано x{mult} ({len(rev)} кл.)", now_ms(), rid),
-            )
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"multiplier": mult, "payout": payout, "bombs": st.get("mines") or [], "user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT id, status, state_json, multiplier, bet_stars FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
+                r = cur.fetchone()
+                if not r or r["status"] != "ACTIVE":
+                    return _json_err("Раунд уже завершён")
+                st = safe_json_loads(r["state_json"], {})
+                rev = st.get("revealed") or []
+                if not rev:
+                    return _json_err("Откройте хотя бы 1 клетку перед выводом")
+                mult = float(r["multiplier"] or 1.0)
+                payout = round(float(r["bet_stars"]) * mult, 2)
+                apply_economy_outflow(cur, payout)
+                cur.execute(
+                    "UPDATE carbonup_game_rounds SET status='FINISHED', payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
+                    (payout, f"Мины: забрано x{mult} ({len(rev)} кл.)", now_ms(), rid),
+                )
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (payout, uid))
+                return _json_ok({"multiplier": mult, "payout": payout, "bombs": st.get("mines") or [], "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 async def api_game_crash_start(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            try:
-                g, bet = _check_game_bet(cur, u, "crash", float(b.get("bet") or 0))
-            except ValueError as e:
-                return _json_err(str(e))
-            edge = max(2.0, min(30.0, float(g["house_edge_pct"] or 8.0)))
-            u_rand = (secrets.randbelow(999_999) + 1) / 1_000_000.0
-            raw_pt = (1.0 - edge / 100.0) / max(0.03, u_rand)
-            crash_pt = round(max(1.02, min(25.0, _cap_game_multiplier(cur, g, bet, raw_pt))), 2)
-            if secrets.randbelow(100) < int(round(edge)):
-                crash_pt = round(1.01 + secrets.randbelow(12) / 100.0, 2)
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (bet, uid))
-            apply_economy_inflow(cur, bet)
-            ts = now_ms()
-            state = {"crashAt": crash_pt, "startedAt": ts}
-            cur.execute(
-                """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at)
-                VALUES (%s,'crash',%s,1.0,0,'ACTIVE',%s,'Полёт...',%s) RETURNING id""",
-                (uid, bet, json.dumps(state), ts),
-            )
-            rid = int(cur.fetchone()["id"])
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"roundId": rid, "startedAt": ts, "serverNow": ts, "crashAt": crash_pt, "user": serialize_user(cur, cur.fetchone())})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                try:
+                    g, bet = _check_game_bet(cur, u, "crash", float(b.get("bet") or 0))
+                except ValueError as e:
+                    return _json_err(str(e))
+                edge = max(2.0, min(30.0, float(g["house_edge_pct"] or 8.0)))
+                u_rand = (secrets.randbelow(999_999) + 1) / 1_000_000.0
+                raw_pt = (1.0 - edge / 100.0) / max(0.03, u_rand)
+                crash_pt = round(max(1.02, min(25.0, _cap_game_multiplier(cur, g, bet, raw_pt))), 2)
+                if secrets.randbelow(100) < int(round(edge)):
+                    crash_pt = round(1.01 + secrets.randbelow(12) / 100.0, 2)
+                apply_economy_inflow(cur, bet)
+                ts = now_ms()
+                state = {"crashAt": crash_pt, "startedAt": ts}
+                cur.execute(
+                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at)
+                    VALUES (%s,'crash',%s,1.0,0,'ACTIVE',%s,'Полёт...',%s) RETURNING id""",
+                    (uid, bet, json.dumps(state), ts),
+                )
+                rid = int(cur.fetchone()["id"])
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, uid))
+                return _json_ok({"roundId": rid, "startedAt": ts, "serverNow": ts, "crashAt": crash_pt, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 def _crash_x_at_elapsed(elapsed_ms: int) -> float:
@@ -3813,86 +4252,98 @@ def _crash_x_at_elapsed(elapsed_ms: int) -> float:
 async def api_game_crash_check(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     rid = int(b.get("roundId") or 0)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
-            r = cur.fetchone()
-            if not r:
-                return _json_err("Раунд не найден", 404)
-            st = safe_json_loads(r["state_json"], {})
-            crash_at = float(st.get("crashAt") or 1.5)
-            started_at = int(st.get("startedAt") or r["created_at"])
-            cur_x = _crash_x_at_elapsed(now_ms() - started_at)
-            if r["status"] != "ACTIVE":
-                return _json_ok({"finished": True, "crashed": float(r["multiplier"] or 0) == 0, "crashAt": crash_at, "payout": float(r["payout_stars"] or 0)})
-            if cur_x >= crash_at:
-                cur.execute(
-                    "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
-                    (f"Краш на x{crash_at:.2f}", now_ms(), rid),
-                )
-                return _json_ok({"finished": True, "crashed": True, "crashAt": crash_at, "currentX": crash_at, "payout": 0})
-            return _json_ok({"finished": False, "crashed": False, "currentX": cur_x})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT id, status, state_json, multiplier, payout_stars, created_at FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
+                r = cur.fetchone()
+                if not r:
+                    return _json_err("Раунд не найден", 404)
+                st = safe_json_loads(r["state_json"], {})
+                crash_at = float(st.get("crashAt") or 1.5)
+                started_at = int(st.get("startedAt") or r["created_at"])
+                cur_x = _crash_x_at_elapsed(now_ms() - started_at)
+                if r["status"] != "ACTIVE":
+                    return _json_ok({"finished": True, "crashed": float(r["multiplier"] or 0) == 0, "crashAt": crash_at, "payout": float(r["payout_stars"] or 0)})
+                if cur_x >= crash_at:
+                    cur.execute(
+                        "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
+                        (f"Краш на x{crash_at:.2f}", now_ms(), rid),
+                    )
+                    return _json_ok({"finished": True, "crashed": True, "crashAt": crash_at, "currentX": crash_at, "payout": 0})
+                return _json_ok({"finished": False, "crashed": False, "currentX": cur_x})
+
+    return await run_db(_work)
 
 
 async def api_game_crash_cashout(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     rid = int(b.get("roundId") or 0)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            uid = int(u["rec_uid"])
-            cur.execute("SELECT * FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
-            r = cur.fetchone()
-            if not r or r["status"] != "ACTIVE":
-                return _json_err("Полёт уже завершён")
-            st = safe_json_loads(r["state_json"], {})
-            crash_at = float(st.get("crashAt") or 1.5)
-            started_at = int(st.get("startedAt") or r["created_at"])
-            server_x = _crash_x_at_elapsed(now_ms() - started_at)
-            if server_x >= crash_at:
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                cur.execute("SELECT id, status, state_json, bet_stars, created_at FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
+                r = cur.fetchone()
+                if not r or r["status"] != "ACTIVE":
+                    return _json_err("Полёт уже завершён")
+                st = safe_json_loads(r["state_json"], {})
+                crash_at = float(st.get("crashAt") or 1.5)
+                started_at = int(st.get("startedAt") or r["created_at"])
+                server_x = _crash_x_at_elapsed(now_ms() - started_at)
+                if server_x >= crash_at:
+                    cur.execute(
+                        "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
+                        (f"Не успели! Краш на x{crash_at:.2f}", now_ms(), rid),
+                    )
+                    return _json_ok({"crashed": True, "crashAt": crash_at, "payout": 0, "user": serialize_user(cur, u)})
+                claim_x = max(1.01, min(server_x, float(b.get("claimX") or server_x)))
+                payout = round(float(r["bet_stars"]) * claim_x, 2)
+                apply_economy_outflow(cur, payout)
                 cur.execute(
-                    "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
-                    (f"Не успели! Краш на x{crash_at:.2f}", now_ms(), rid),
+                    "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
+                    (claim_x, payout, f"Успешный выход на x{claim_x:.2f} (краш x{crash_at:.2f})", now_ms(), rid),
                 )
-                cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-                return _json_ok({"crashed": True, "crashAt": crash_at, "payout": 0, "user": serialize_user(cur, cur.fetchone())})
-            claim_x = max(1.01, min(server_x, float(b.get("claimX") or server_x)))
-            payout = round(float(r["bet_stars"]) * claim_x, 2)
-            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (payout, uid))
-            apply_economy_outflow(cur, payout)
-            cur.execute(
-                "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
-                (claim_x, payout, f"Успешный выход на x{claim_x:.2f} (краш x{crash_at:.2f})", now_ms(), rid),
-            )
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            return _json_ok({"crashed": False, "multiplier": claim_x, "crashAt": crash_at, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (payout, uid))
+                return _json_ok({"crashed": False, "multiplier": claim_x, "crashAt": crash_at, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+
+    return await run_db(_work)
 
 
 # ---- Support, Warnings & Notices ----
 async def api_support_my(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute(
-                """SELECT t.*, p.vip_flag, p.premium_until_ms FROM carbonup_support_tickets t
-                LEFT JOIN carbonup_profiles p ON p.rec_uid=t.user_id
-                WHERE t.user_id=%s ORDER BY t.updated_at DESC LIMIT 30""",
-                (u["rec_uid"],),
-            )
-            tickets = [
-                {
-                    "id": int(t["id"]), "ticketKind": t["ticket_kind"], "subject": t["subject"],
-                    "messageText": t["message_text"], "status": t["status"], "replyText": t["reply_text"],
-                    "adminName": "" if t["hide_admin_nick"] else t["admin_name"],
-                    "hasMedia": bool(t.get("media_b64")), "mediaName": t.get("media_name") or "",
-                    "priority": is_user_premium_active(t),
-                    "createdAt": t["created_at"], "updatedAt": t["updated_at"],
-                }
-                for t in cur.fetchall()
-            ]
-            return _json_ok({"tickets": tickets})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute(
+                    """SELECT t.id, t.ticket_kind, t.subject, t.message_text, t.status, t.reply_text,
+                        t.hide_admin_nick, t.admin_name, t.has_media_flag, t.media_name, t.created_at, t.updated_at,
+                        p.vip_flag, p.premium_until_ms
+                    FROM carbonup_support_tickets t
+                    LEFT JOIN carbonup_profiles p ON p.rec_uid=t.user_id
+                    WHERE t.user_id=%s ORDER BY t.updated_at DESC LIMIT 30""",
+                    (u["rec_uid"],),
+                )
+                tickets = [
+                    {
+                        "id": int(t["id"]), "ticketKind": t["ticket_kind"], "subject": t["subject"],
+                        "messageText": t["message_text"], "status": t["status"], "replyText": t["reply_text"],
+                        "adminName": "" if t["hide_admin_nick"] else t["admin_name"],
+                        "hasMedia": bool(t.get("has_media_flag")), "mediaName": t.get("media_name") or "",
+                        "priority": is_user_premium_active(t),
+                        "createdAt": t["created_at"], "updatedAt": t["updated_at"],
+                    }
+                    for t in cur.fetchall()
+                ]
+                return _json_ok({"tickets": tickets})
+
+    return await run_db(_work)
 
 
 async def api_support_create(request: web.Request) -> web.Response:
@@ -3907,31 +4358,41 @@ async def api_support_create(request: web.Request) -> web.Response:
     if len(msg) < 3:
         return _json_err("Опишите вопрос подробнее")
     ts = now_ms()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute(
-                """INSERT INTO carbonup_support_tickets
-                (user_id, ticket_kind, subject, message_text, media_b64, media_name, status, created_at, updated_at)
-                VALUES (%s,%s,%s,%s,%s,%s,'PENDING',%s,%s) RETURNING id""",
-                (u["rec_uid"], kind, subject, msg, media_b64, media_name, ts, ts),
-            )
-            return _json_ok({"ticketId": int(cur.fetchone()["id"])})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute(
+                    """INSERT INTO carbonup_support_tickets
+                    (user_id, ticket_kind, subject, message_text, media_b64, media_name, has_media_flag, status, created_at, updated_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s,%s) RETURNING id""",
+                    (u["rec_uid"], kind, subject, msg, media_b64, media_name, bool(media_b64), ts, ts),
+                )
+                return _json_ok({"ticketId": int(cur.fetchone()["id"])})
+
+    return await run_db(_work)
 
 
 async def api_support_media(request: web.Request) -> web.Response:
     tid = int(request.match_info.get("tid", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("SELECT user_id, media_b64 FROM carbonup_support_tickets WHERE id=%s", (tid,))
-            t = cur.fetchone()
-            if not t or not t.get("media_b64"):
-                return web.Response(status=404)
-            is_staff = str(u.get("rank_badge") or "").upper() == "ADMIN" or bool(parse_user_perms(u).get("manageSupport"))
-            if int(t["user_id"]) != int(u["rec_uid"]) and not is_staff:
-                return web.Response(status=403)
-    raw = str(t["media_b64"])
+
+    def _work() -> tuple[Optional[str], int]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute("SELECT user_id, media_b64 FROM carbonup_support_tickets WHERE id=%s", (tid,))
+                t = cur.fetchone()
+                if not t or not t.get("media_b64"):
+                    return None, 404
+                is_staff = str(u.get("rank_badge") or "").upper() == "ADMIN" or bool(parse_user_perms(u).get("manageSupport"))
+                if int(t["user_id"]) != int(u["rec_uid"]) and not is_staff:
+                    return None, 403
+                return str(t["media_b64"]), 200
+
+    raw, st_code = await run_db(_work)
+    if st_code != 200 or not raw:
+        return web.Response(status=st_code)
     if raw.startswith("data:"):
         m = re.match(r"data:([^;]+);base64,(.*)", raw, re.S)
         if m:
@@ -3941,197 +4402,237 @@ async def api_support_media(request: web.Request) -> web.Response:
 
 async def api_support_claim(request: web.Request) -> web.Response:
     tid = int(request.match_info.get("tid", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageSupport")
-            cur.execute("SELECT status FROM carbonup_support_tickets WHERE id=%s", (tid,))
-            t = cur.fetchone()
-            if not t:
-                return _json_err("Тикет не найден", 404)
-            if t["status"] == "PENDING":
-                aname = (f"{u.get('title_first') or ''} {u.get('title_last') or ''}").strip() or u["entry_tag"]
-                cur.execute(
-                    "UPDATE carbonup_support_tickets SET status='IN_REVIEW', admin_id=%s, admin_name=%s, updated_at=%s WHERE id=%s",
-                    (u["rec_uid"], aname, now_ms(), tid),
-                )
-            cur.execute("SELECT status FROM carbonup_support_tickets WHERE id=%s", (tid,))
-            return _json_ok({"status": (cur.fetchone() or {}).get("status", "IN_REVIEW")})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageSupport")
+                cur.execute("SELECT status FROM carbonup_support_tickets WHERE id=%s", (tid,))
+                t = cur.fetchone()
+                if not t:
+                    return _json_err("Тикет не найден", 404)
+                st_out = t["status"]
+                if t["status"] == "PENDING":
+                    aname = (f"{u.get('title_first') or ''} {u.get('title_last') or ''}").strip() or u["entry_tag"]
+                    cur.execute(
+                        "UPDATE carbonup_support_tickets SET status='IN_REVIEW', admin_id=%s, admin_name=%s, updated_at=%s WHERE id=%s RETURNING status",
+                        (u["rec_uid"], aname, now_ms(), tid),
+                    )
+                    st_out = (cur.fetchone() or {}).get("status", "IN_REVIEW")
+                return _json_ok({"status": st_out})
+
+    return await run_db(_work)
 
 
 async def api_warnings_my(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute(
-                """SELECT w.*, a.entry_tag AS issuer_tag, a.title_first AS issuer_fn
-                FROM carbonup_user_warnings w LEFT JOIN carbonup_profiles a ON a.rec_uid=w.admin_id
-                WHERE w.user_id=%s ORDER BY w.created_at DESC LIMIT 30""",
-                (u["rec_uid"],),
-            )
-            rows = [
-                {
-                    "id": int(w["id"]),
-                    "reason": w["reason"],
-                    "issuer": w.get("issuer_fn") or (f"@{w['issuer_tag']}" if w.get("issuer_tag") else "Администратор"),
-                    "createdAt": w["created_at"],
-                }
-                for w in cur.fetchall()
-            ]
-            return _json_ok({"warnings": rows})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute(
+                    """SELECT w.id, w.reason, w.created_at, a.entry_tag AS issuer_tag, a.title_first AS issuer_fn
+                    FROM carbonup_user_warnings w LEFT JOIN carbonup_profiles a ON a.rec_uid=w.admin_id
+                    WHERE w.user_id=%s ORDER BY w.created_at DESC LIMIT 30""",
+                    (u["rec_uid"],),
+                )
+                rows = [
+                    {
+                        "id": int(w["id"]),
+                        "reason": w["reason"],
+                        "issuer": w.get("issuer_fn") or (f"@{w['issuer_tag']}" if w.get("issuer_tag") else "Администратор"),
+                        "createdAt": w["created_at"],
+                    }
+                    for w in cur.fetchall()
+                ]
+                return _json_ok({"warnings": rows})
+
+    return await run_db(_work)
 
 
 async def api_notices_my(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("SELECT * FROM carbonup_user_notices WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (u["rec_uid"],))
-            rows = [{"id": n["id"], "title": n["title"], "body": n["body"], "kind": n["kind"], "seen": bool(n["seen_flag"]), "createdAt": n["created_at"]} for n in cur.fetchall()]
-            return _json_ok({"notices": rows})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute("SELECT id, title, body, kind, seen_flag, created_at FROM carbonup_user_notices WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (u["rec_uid"],))
+                rows = [{"id": n["id"], "title": n["title"], "body": n["body"], "kind": n["kind"], "seen": bool(n["seen_flag"]), "createdAt": n["created_at"]} for n in cur.fetchall()]
+                return _json_ok({"notices": rows})
+
+    return await run_db(_work)
 
 
 async def api_notices_mark_seen(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("UPDATE carbonup_user_notices SET seen_flag=TRUE WHERE user_id=%s", (u["rec_uid"],))
-            return _json_ok({"ok": True})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute("UPDATE carbonup_user_notices SET seen_flag=TRUE WHERE user_id=%s", (u["rec_uid"],))
+                return _json_ok({"ok": True})
+
+    return await run_db(_work)
 
 
 async def api_notices_ack(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     ids = b.get("ids") if isinstance(b.get("ids"), list) else None
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            if ids:
-                clean_ids = [int(x) for x in ids if str(x).isdigit()]
-                if clean_ids:
-                    cur.execute("UPDATE carbonup_user_notices SET seen_flag=TRUE WHERE user_id=%s AND id = ANY(%s)", (u["rec_uid"], clean_ids))
-            else:
-                cur.execute("UPDATE carbonup_user_notices SET seen_flag=TRUE WHERE user_id=%s", (u["rec_uid"],))
-            return _json_ok({"ok": True})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                if ids:
+                    clean_ids = [int(x) for x in ids if str(x).isdigit()]
+                    if clean_ids:
+                        cur.execute("UPDATE carbonup_user_notices SET seen_flag=TRUE WHERE user_id=%s AND id = ANY(%s)", (u["rec_uid"], clean_ids))
+                else:
+                    cur.execute("UPDATE carbonup_user_notices SET seen_flag=TRUE WHERE user_id=%s", (u["rec_uid"],))
+                return _json_ok({"ok": True})
+
+    return await run_db(_work)
 
 
 # ---- In-App Mini-Admin Handlers ----
 async def api_ma_users(request: web.Request) -> web.Response:
     q = str(request.query.get("q") or "").strip().lower()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageUsers")
-            if q:
-                cur.execute(
-                    """SELECT * FROM carbonup_profiles
-                    WHERE LOWER(entry_tag) LIKE %s OR LOWER(title_first) LIKE %s OR CAST(rec_uid AS TEXT)=%s OR UPPER(guard_code)=%s
-                    ORDER BY rec_uid DESC LIMIT 60""",
-                    (f"%{q}%", f"%{q}%", q, q.upper()),
-                )
-            else:
-                cur.execute("SELECT * FROM carbonup_profiles ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 80")
-            return _json_ok({"users": [serialize_user(cur, r) for r in cur.fetchall()]})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageUsers")
+                if q:
+                    cur.execute(
+                        f"""SELECT {PROFILE_COLS} FROM carbonup_profiles
+                        WHERE LOWER(entry_tag) LIKE %s OR LOWER(title_first) LIKE %s OR CAST(rec_uid AS TEXT)=%s OR UPPER(guard_code)=%s
+                        ORDER BY rec_uid DESC LIMIT 60""",
+                        (f"%{q}%", f"%{q}%", q, q.upper()),
+                    )
+                else:
+                    cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 80")
+                return _json_ok({"users": [serialize_user(cur, r) for r in cur.fetchall()]})
+
+    return await run_db(_work)
 
 
 async def api_ma_user_audit(request: web.Request) -> web.Response:
     target_uid = int(request.match_info.get("uid", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageUsers")
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
-            tu = cur.fetchone()
-            if not tu:
-                return _json_err("Пользователь не найден", 404)
-            cur.execute("SELECT * FROM carbonup_user_inventory WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
-            inv = [{"id": r["id"], "title": r["title"], "prizeType": r["prize_type"], "starsValue": float(r["stars_value"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-            cur.execute("SELECT * FROM carbonup_game_rounds WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
-            games = [{"id": r["id"], "gameKey": r["game_key"], "bet": float(r["bet_stars"]), "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]), "summary": r["result_summary"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-            cur.execute("SELECT * FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
-            wds = [{"id": r["id"], "kind": r["kind"], "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]), "targetAddress": r["target_address"], "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-            cur.execute("SELECT * FROM carbonup_user_warnings WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (target_uid,))
-            warns = [{"id": r["id"], "reason": r["reason"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-            cur.execute("SELECT * FROM carbonup_profile_changes WHERE user_id=%s ORDER BY changed_at DESC LIMIT 25", (target_uid,))
-            changes = [{"field": r["field_name"], "oldVal": r["old_val"], "newVal": r["new_val"], "changedAt": r["changed_at"]} for r in cur.fetchall()]
-            cur.execute("SELECT * FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
-            stars_ords = [{"payCode": r["pay_code"], "itemKind": r["item_kind"], "starsAmount": r["stars_amount"], "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-            cur.execute("SELECT * FROM carbonup_crypto_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
-            gram_ords = [{"id": r["id"], "itemKind": r["item_kind"], "gramAmount": float(r["gram_amount"]), "rubAmount": float(r["rub_amount"]), "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-            return _json_ok({
-                "user": serialize_user(cur, tu),
-                "inventory": inv,
-                "games": games,
-                "withdrawals": wds,
-                "warnings": warns,
-                "changes": changes,
-                "network": {
-                    "deviceModel": tu.get("device_model") or "",
-                    "deviceOs": tu.get("device_os") or "",
-                    "lastWifi": tu.get("last_wifi_ssid") or "",
-                    "wifiHistory": safe_json_loads(tu.get("wifi_history_json"), []),
-                },
-                "starsOrders": stars_ords,
-                "gramOrders": gram_ords,
-            })
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageUsers")
+                cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
+                tu = cur.fetchone()
+                if not tu:
+                    return _json_err("Пользователь не найден", 404)
+                cur.execute("SELECT id, title, prize_type, stars_value, status, created_at FROM carbonup_user_inventory WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
+                inv = [{"id": r["id"], "title": r["title"], "prizeType": r["prize_type"], "starsValue": float(r["stars_value"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                cur.execute("SELECT id, game_key, bet_stars, multiplier, payout_stars, result_summary, created_at FROM carbonup_game_rounds WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
+                games = [{"id": r["id"], "gameKey": r["game_key"], "bet": float(r["bet_stars"]), "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]), "summary": r["result_summary"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                cur.execute("SELECT id, kind, gift_title, stars_amount, target_address, status, created_at FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
+                wds = [{"id": r["id"], "kind": r["kind"], "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]), "targetAddress": r["target_address"], "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                cur.execute("SELECT id, reason, created_at FROM carbonup_user_warnings WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (target_uid,))
+                warns = [{"id": r["id"], "reason": r["reason"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                cur.execute("SELECT field_name, old_val, new_val, changed_at FROM carbonup_profile_changes WHERE user_id=%s ORDER BY changed_at DESC LIMIT 25", (target_uid,))
+                changes = [{"field": r["field_name"], "oldVal": r["old_val"], "newVal": r["new_val"], "changedAt": r["changed_at"]} for r in cur.fetchall()]
+                cur.execute("SELECT pay_code, item_kind, stars_amount, credited_stars, status, created_at FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
+                stars_ords = [{"payCode": r["pay_code"], "itemKind": r["item_kind"], "starsAmount": r["stars_amount"], "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                cur.execute("SELECT id, item_kind, gram_amount, rub_amount, credited_stars, status, created_at FROM carbonup_crypto_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
+                gram_ords = [{"id": r["id"], "itemKind": r["item_kind"], "gramAmount": float(r["gram_amount"]), "rubAmount": float(r["rub_amount"]), "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                return _json_ok({
+                    "user": serialize_user(cur, tu),
+                    "inventory": inv,
+                    "games": games,
+                    "withdrawals": wds,
+                    "warnings": warns,
+                    "changes": changes,
+                    "network": {
+                        "deviceModel": tu.get("device_model") or "",
+                        "deviceOs": tu.get("device_os") or "",
+                        "lastWifi": tu.get("last_wifi_ssid") or "",
+                        "wifiHistory": safe_json_loads(tu.get("wifi_history_json"), []),
+                    },
+                    "starsOrders": stars_ords,
+                    "gramOrders": gram_ords,
+                })
+
+    return await run_db(_work)
 
 
 async def api_ma_user_action(request: web.Request) -> web.Response:
     target_uid = int(request.match_info.get("uid", 0))
     b = safe_json_loads(await request.text(), {})
     action = str(b.get("action") or "")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
-            tu = cur.fetchone()
-            if not tu:
-                return _json_err("Пользователь не найден", 404)
-            is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
-            perms = parse_user_perms(u)
 
-            if action == "stars":
-                _require_admin_perm(u, "grantStars")
-                delta = float(b.get("delta") or 0.0)
-                if not is_adm and abs(delta) > float(perms.get("maxGrantStars") or 500):
-                    return _json_err("Превышен лимит выдачи ⭐")
-                cur.execute("UPDATE carbonup_profiles SET stars_balance=GREATEST(0, stars_balance+%s) WHERE rec_uid=%s", (delta, target_uid))
-            elif action == "premium":
-                _require_admin_perm(u, "grantPremium")
-                days = int(b.get("days") or 0)
-                if days == 0:
-                    cur.execute("UPDATE carbonup_profiles SET vip_flag=FALSE, premium_until_ms=NULL WHERE rec_uid=%s", (target_uid,))
-                else:
-                    if not is_adm and (days < 0 or days > int(perms.get("maxGrantPremDays") or 30)):
-                        return _json_err("Превышен лимит дней Premium")
-                    grant_premium_days(cur, target_uid, days)
-            elif action == "role":
-                _require_admin_perm(u, "manageRoles")
-                if not is_adm:
-                    return _json_err("Назначать роли может только Администратор", 403)
-                new_role = str(b.get("role") or "USER").upper()
-                if new_role not in ("USER", "MODERATOR", "ADMIN"):
-                    new_role = "USER"
-                cur.execute("UPDATE carbonup_profiles SET rank_badge=%s WHERE rec_uid=%s", (new_role, target_uid))
-            elif action == "perms":
-                if not is_adm:
-                    return _json_err("Только для Администратора", 403)
-                p = b.get("permissions") if isinstance(b.get("permissions"), dict) else {}
-                cur.execute("UPDATE carbonup_profiles SET perms_json=%s WHERE rec_uid=%s", (json.dumps(p), target_uid))
-            elif action == "warn":
-                _require_admin_perm(u, "warnUsers")
-                reason = str(b.get("reason") or "Нарушение правил").strip()[:240]
-                cur.execute("INSERT INTO carbonup_user_warnings (user_id, admin_id, reason, created_at) VALUES (%s,%s,%s,%s)", (target_uid, u["rec_uid"], reason, now_ms()))
-                create_notice(cur, target_uid, "Предупреждение", reason, "WARN")
-            elif action == "ban":
-                _require_admin_perm(u, "banUsers")
-                hours = int(b.get("hours") or 0)
-                reason = str(b.get("reason") or "Блокировка").strip()[:240]
-                if hours < 0:
-                    cur.execute("UPDATE carbonup_profiles SET ban_flag=FALSE, ban_reason=NULL, ban_until_ms=NULL WHERE rec_uid=%s", (target_uid,))
-                else:
-                    until = None if hours == 0 else (now_ms() + hours * 3_600_000)
-                    cur.execute("UPDATE carbonup_profiles SET ban_flag=TRUE, ban_reason=%s, ban_until_ms=%s WHERE rec_uid=%s", (reason, until, target_uid))
-            cur.execute("SELECT * FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
-            return _json_ok({"user": serialize_user(cur, cur.fetchone())})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
+                if not cur.fetchone():
+                    return _json_err("Пользователь не найден", 404)
+                is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                perms = parse_user_perms(u)
+
+                tu_fresh = None
+                if action == "stars":
+                    _require_admin_perm(u, "grantStars")
+                    delta = float(b.get("delta") or 0.0)
+                    if not is_adm and abs(delta) > float(perms.get("maxGrantStars") or 500):
+                        return _json_err("Превышен лимит выдачи ⭐")
+                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=GREATEST(0, stars_balance+%s) WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (delta, target_uid))
+                    tu_fresh = cur.fetchone()
+                elif action == "premium":
+                    _require_admin_perm(u, "grantPremium")
+                    days = int(b.get("days") or 0)
+                    if days == 0:
+                        cur.execute(f"UPDATE carbonup_profiles SET vip_flag=FALSE, premium_until_ms=NULL WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (target_uid,))
+                        tu_fresh = cur.fetchone()
+                    else:
+                        if not is_adm and (days < 0 or days > int(perms.get("maxGrantPremDays") or 30)):
+                            return _json_err("Превышен лимит дней Premium")
+                        grant_premium_days(cur, target_uid, days)
+                elif action == "role":
+                    _require_admin_perm(u, "manageRoles")
+                    if not is_adm:
+                        return _json_err("Назначать роли может только Администратор", 403)
+                    new_role = str(b.get("role") or "USER").upper()
+                    if new_role not in ("USER", "MODERATOR", "ADMIN"):
+                        new_role = "USER"
+                    cur.execute(f"UPDATE carbonup_profiles SET rank_badge=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (new_role, target_uid))
+                    tu_fresh = cur.fetchone()
+                    cache_del("admin_claimable")
+                elif action == "perms":
+                    if not is_adm:
+                        return _json_err("Только для Администратора", 403)
+                    p = b.get("permissions") if isinstance(b.get("permissions"), dict) else {}
+                    cur.execute(f"UPDATE carbonup_profiles SET perms_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (json.dumps(p), target_uid))
+                    tu_fresh = cur.fetchone()
+                elif action == "warn":
+                    _require_admin_perm(u, "warnUsers")
+                    reason = str(b.get("reason") or "Нарушение правил").strip()[:240]
+                    cur.execute("INSERT INTO carbonup_user_warnings (user_id, admin_id, reason, created_at) VALUES (%s,%s,%s,%s)", (target_uid, u["rec_uid"], reason, now_ms()))
+                    create_notice(cur, target_uid, "Предупреждение", reason, "WARN")
+                    cur.execute(f"UPDATE carbonup_profiles SET warnings_count=warnings_count+1 WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (target_uid,))
+                    tu_fresh = cur.fetchone()
+                elif action == "ban":
+                    _require_admin_perm(u, "banUsers")
+                    hours = int(b.get("hours") or 0)
+                    reason = str(b.get("reason") or "Блокировка").strip()[:240]
+                    if hours < 0:
+                        cur.execute(f"UPDATE carbonup_profiles SET ban_flag=FALSE, ban_reason=NULL, ban_until_ms=NULL WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (target_uid,))
+                    else:
+                        until = None if hours == 0 else (now_ms() + hours * 3_600_000)
+                        cur.execute(f"UPDATE carbonup_profiles SET ban_flag=TRUE, ban_reason=%s, ban_until_ms=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (reason, until, target_uid))
+                    tu_fresh = cur.fetchone()
+                if tu_fresh is None:
+                    cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
+                    tu_fresh = cur.fetchone()
+                return _json_ok({"user": serialize_user(cur, tu_fresh)})
+
+    return await run_db(_work)
 
 
 async def api_ma_case_save(request: web.Request) -> web.Response:
@@ -4149,107 +4650,132 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
     if not title:
         return _json_err("Укажите название кейса")
 
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageCases")
-            if cid > 0:
-                cur.execute(
-                    """UPDATE carbonup_cases SET title=%s, subtitle=%s, badge_text=%s, price_stars=%s, accent_color=%s, image_url=%s, is_active=%s, sort_order=%s WHERE id=%s""",
-                    (title, subtitle, badge, price, accent, img_url, is_active, sort_order, cid),
-                )
-                cur.execute("DELETE FROM carbonup_case_prizes WHERE case_id=%s", (cid,))
-            else:
-                cur.execute(
-                    """INSERT INTO carbonup_cases (title, subtitle, badge_text, price_stars, accent_color, image_url, is_active, sort_order, created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                    (title, subtitle, badge, price, accent, img_url, is_active, sort_order, now_ms()),
-                )
-                cid = int(cur.fetchone()["id"])
-            for p in prizes:
-                pt = str(p.get("prizeType") or "REGULAR_GIFT").upper()
-                gslug = str(p.get("giftSlug") or "").strip()
-                ptitle = str(p.get("title") or "Приз").strip()[:80]
-                prarity = str(p.get("rarity") or "COMMON").upper()
-                psval = max(0.0, float(p.get("starsValue") or 15.0))
-                pprem = int(p.get("premDays") or 0)
-                pw = max(1, int(p.get("weight") or 100))
-                pimg = str(p.get("imageUrl") or "").strip() or (f"/api/gift-art/{gslug}" if gslug else "/api/gift-art/stars_pack")
-                cur.execute(
-                    """INSERT INTO carbonup_case_prizes (case_id, prize_type, gift_slug, title, rarity, stars_value, prem_days, weight, image_url)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (cid, pt, gslug, ptitle, prarity, psval, pprem, pw, pimg),
-                )
-            return _json_ok({"caseId": cid})
+    def _work() -> web.Response:
+        nonlocal cid
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageCases")
+                if cid > 0:
+                    cur.execute(
+                        """UPDATE carbonup_cases SET title=%s, subtitle=%s, badge_text=%s, price_stars=%s, accent_color=%s, image_url=%s, is_active=%s, sort_order=%s WHERE id=%s""",
+                        (title, subtitle, badge, price, accent, img_url, is_active, sort_order, cid),
+                    )
+                    cur.execute("DELETE FROM carbonup_case_prizes WHERE case_id=%s", (cid,))
+                else:
+                    cur.execute(
+                        """INSERT INTO carbonup_cases (title, subtitle, badge_text, price_stars, accent_color, image_url, is_active, sort_order, created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                        (title, subtitle, badge, price, accent, img_url, is_active, sort_order, now_ms()),
+                    )
+                    cid = int(cur.fetchone()["id"])
+                for p in prizes:
+                    pt = str(p.get("prizeType") or "REGULAR_GIFT").upper()
+                    gslug = str(p.get("giftSlug") or "").strip()
+                    ptitle = str(p.get("title") or "Приз").strip()[:80]
+                    prarity = str(p.get("rarity") or "COMMON").upper()
+                    psval = max(0.0, float(p.get("starsValue") or 15.0))
+                    pprem = int(p.get("premDays") or 0)
+                    pw = max(1, int(p.get("weight") or 100))
+                    pimg = str(p.get("imageUrl") or "").strip() or (f"/api/gift-art/{gslug}" if gslug else "/api/gift-art/stars_pack")
+                    cur.execute(
+                        """INSERT INTO carbonup_case_prizes (case_id, prize_type, gift_slug, title, rarity, stars_value, prem_days, weight, image_url)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                        (cid, pt, gslug, ptitle, prarity, psval, pprem, pw, pimg),
+                    )
+                cache_del("cases_bundle")
+                return _json_ok({"caseId": cid})
+
+    return await run_db(_work)
 
 
 async def api_ma_case_delete(request: web.Request) -> web.Response:
     cid = int(request.match_info.get("case_id", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageCases")
-            cur.execute("DELETE FROM carbonup_cases WHERE id=%s", (cid,))
-            return _json_ok({"ok": True})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageCases")
+                cur.execute("DELETE FROM carbonup_cases WHERE id=%s", (cid,))
+                cache_del("cases_bundle")
+                return _json_ok({"ok": True})
+
+    return await run_db(_work)
 
 
 async def api_ma_game_update(request: web.Request) -> web.Response:
     gkey = str(request.match_info.get("game_key", "")).strip()
     b = safe_json_loads(await request.text(), {})
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageGames")
-            st = str(b.get("statusTag") or "ENABLED").upper()
-            if st not in ("ENABLED", "RESTRICTED", "HIDDEN"):
-                st = "ENABLED"
-            cur.execute(
-                """UPDATE carbonup_games SET title=%s, subtitle=%s, status_tag=%s, min_bet=%s, max_bet=%s, house_edge_pct=%s, accent_color=%s, image_url=%s WHERE game_key=%s""",
-                (
-                    str(b.get("title") or gkey)[:50],
-                    str(b.get("subtitle") or "")[:140],
-                    st,
-                    max(1.0, float(b.get("minBet") or 5.0)),
-                    max(5.0, float(b.get("maxBet") or 5000.0)),
-                    max(0.0, min(60.0, float(b.get("houseEdgePct") or 8.0))),
-                    clean_hex(b.get("accentColor")) or "#22D3EE",
-                    str(b.get("imageUrl") or "").strip() or f"/api/gift-art/game_{gkey}",
-                    gkey,
-                ),
-            )
-            return _json_ok({"ok": True})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageGames")
+                st = str(b.get("statusTag") or "ENABLED").upper()
+                if st not in ("ENABLED", "RESTRICTED", "HIDDEN"):
+                    st = "ENABLED"
+                cur.execute(
+                    """UPDATE carbonup_games SET title=%s, subtitle=%s, status_tag=%s, min_bet=%s, max_bet=%s, house_edge_pct=%s, accent_color=%s, image_url=%s WHERE game_key=%s""",
+                    (
+                        str(b.get("title") or gkey)[:50],
+                        str(b.get("subtitle") or "")[:140],
+                        st,
+                        max(1.0, float(b.get("minBet") or 5.0)),
+                        max(5.0, float(b.get("maxBet") or 5000.0)),
+                        max(0.0, min(60.0, float(b.get("houseEdgePct") or 8.0))),
+                        clean_hex(b.get("accentColor")) or "#22D3EE",
+                        str(b.get("imageUrl") or "").strip() or f"/api/gift-art/game_{gkey}",
+                        gkey,
+                    ),
+                )
+                cache_del("games_list")
+                return _json_ok({"ok": True})
+
+    return await run_db(_work)
 
 
 async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
     status_filter = str(request.query.get("status") or "PENDING").upper()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageWithdrawals")
-            if status_filter == "ALL":
-                cur.execute(
-                    """SELECT w.*, p.entry_tag, p.title_first, p.tg_user_id FROM carbonup_withdrawals w
-                    LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY w.created_at DESC LIMIT 80"""
-                )
-            else:
-                cur.execute(
-                    """SELECT w.*, p.entry_tag, p.title_first, p.tg_user_id FROM carbonup_withdrawals w
-                    LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id WHERE w.status=%s ORDER BY w.created_at ASC LIMIT 80""",
-                    (status_filter,),
-                )
-            rows = [
-                {
-                    "id": int(r["id"]), "userId": int(r["user_id"]), "userLogin": r.get("entry_tag") or "",
-                    "userName": r.get("title_first") or "", "kind": r["kind"],
-                    "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]),
-                    "rubEquiv": float(r["rub_equiv"]), "gramEquiv": float(r["gram_equiv"]),
-                    "targetAddress": r["target_address"], "userNote": r["user_note"],
-                    "status": r["status"], "adminNote": r["admin_note"],
-                    "createdAt": r["created_at"], "processedAt": r["processed_at"],
-                }
-                for r in cur.fetchall()
-            ]
-            return _json_ok({"withdrawals": rows})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageWithdrawals")
+                if status_filter == "ALL":
+                    cur.execute(
+                        """SELECT w.id, w.user_id, w.kind, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
+                            w.target_address, w.user_note, w.status, w.admin_note, w.created_at, w.processed_at,
+                            p.entry_tag, p.title_first
+                        FROM carbonup_withdrawals w
+                        LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY w.created_at DESC LIMIT 80"""
+                    )
+                else:
+                    cur.execute(
+                        """SELECT w.id, w.user_id, w.kind, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
+                            w.target_address, w.user_note, w.status, w.admin_note, w.created_at, w.processed_at,
+                            p.entry_tag, p.title_first
+                        FROM carbonup_withdrawals w
+                        LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id WHERE w.status=%s ORDER BY w.created_at ASC LIMIT 80""",
+                        (status_filter,),
+                    )
+                rows = [
+                    {
+                        "id": int(r["id"]), "userId": int(r["user_id"]), "userLogin": r.get("entry_tag") or "",
+                        "userName": r.get("title_first") or "", "kind": r["kind"],
+                        "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]),
+                        "rubEquiv": float(r["rub_equiv"]), "gramEquiv": float(r["gram_equiv"]),
+                        "targetAddress": r["target_address"], "userNote": r["user_note"],
+                        "status": r["status"], "adminNote": r["admin_note"],
+                        "createdAt": r["created_at"], "processedAt": r["processed_at"],
+                    }
+                    for r in cur.fetchall()
+                ]
+                return _json_ok({"withdrawals": rows})
+
+    return await run_db(_work)
 
 
 async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
@@ -4259,104 +4785,116 @@ async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
     admin_note = str(b.get("adminNote") or "").strip()[:240]
     if decision not in ("APPROVED", "REJECTED"):
         return _json_err("Неверное решение")
-    tg_uid_notify = None
-    tg_msg = ""
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageWithdrawals")
-            cur.execute("SELECT * FROM carbonup_withdrawals WHERE id=%s FOR UPDATE", (wid,))
-            w = cur.fetchone()
-            if not w or w["status"] != "PENDING":
-                return _json_err("Заявка уже обработана")
-            uid = int(w["user_id"])
-            ts = now_ms()
-            cur.execute(
-                "UPDATE carbonup_withdrawals SET status=%s, admin_id=%s, admin_note=%s, processed_at=%s WHERE id=%s",
-                (decision, u["rec_uid"], admin_note, ts, wid),
-            )
-            if decision == "APPROVED":
-                if w["inventory_id"]:
-                    cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
-                apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
-                n_body = f"Заявка #{wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) одобрена! {admin_note}".strip()
-                create_notice(cur, uid, "Вывод одобрен", n_body, "SUCCESS")
-                tg_msg = f"<b>Заявка на вывод #{wid} одобрена!</b>\n{html_lib.escape(n_body)}"
-            else:
-                if w["inventory_id"]:
-                    cur.execute("UPDATE carbonup_user_inventory SET status='HELD', withdrawal_id=NULL, updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+
+    def _work() -> tuple[Optional[web.Response], Optional[int], str]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageWithdrawals")
+                cur.execute("SELECT id, user_id, status, inventory_id, gift_title, stars_amount FROM carbonup_withdrawals WHERE id=%s FOR UPDATE", (wid,))
+                w = cur.fetchone()
+                if not w or w["status"] != "PENDING":
+                    return _json_err("Заявка уже обработана"), None, ""
+                uid = int(w["user_id"])
+                ts = now_ms()
+                cur.execute(
+                    "UPDATE carbonup_withdrawals SET status=%s, admin_id=%s, admin_note=%s, processed_at=%s WHERE id=%s",
+                    (decision, u["rec_uid"], admin_note, ts, wid),
+                )
+                if decision == "APPROVED":
+                    if w["inventory_id"]:
+                        cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                    apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                    n_body = f"Заявка #{wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) одобрена! {admin_note}".strip()
+                    create_notice(cur, uid, "Вывод одобрен", n_body, "SUCCESS")
+                    tg_msg = f"<b>Заявка на вывод #{wid} одобрена!</b>\n{html_lib.escape(n_body)}"
                 else:
-                    cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (float(w["stars_amount"] or 0.0), uid))
-                n_body = f"Заявка #{wid} отклонена, средства возвращены. {admin_note}".strip()
-                create_notice(cur, uid, "Вывод отклонён", n_body, "WARN")
-                tg_msg = f"<b>Заявка на вывод #{wid} отклонена</b>\n{html_lib.escape(n_body)}"
-            cur.execute("SELECT tg_user_id, notify_withdrawals_tg FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            pr = cur.fetchone()
-            if pr and pr.get("tg_user_id") and pr.get("notify_withdrawals_tg", True):
-                tg_uid_notify = int(pr["tg_user_id"])
+                    if w["inventory_id"]:
+                        cur.execute("UPDATE carbonup_user_inventory SET status='HELD', withdrawal_id=NULL, updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                    else:
+                        cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (float(w["stars_amount"] or 0.0), uid))
+                    n_body = f"Заявка #{wid} отклонена, средства возвращены. {admin_note}".strip()
+                    create_notice(cur, uid, "Вывод отклонён", n_body, "WARN")
+                    tg_msg = f"<b>Заявка на вывод #{wid} отклонена</b>\n{html_lib.escape(n_body)}"
+                cur.execute("SELECT tg_user_id, notify_withdrawals_tg FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                pr = cur.fetchone()
+                tg_uid = int(pr["tg_user_id"]) if (pr and pr.get("tg_user_id") and pr.get("notify_withdrawals_tg", True)) else None
+                return None, tg_uid, tg_msg
+
+    err_resp, tg_uid_notify, tg_msg = await run_db(_work)
+    if err_resp is not None:
+        return err_resp
     if tg_uid_notify:
-        _tg_bg_notify_sync(tg_uid_notify, tg_msg)
+        _schedule_tg_notify(tg_uid_notify, tg_msg)
     return _json_ok({"ok": True})
 
 
 async def api_ma_economy_update(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageEconomy")
-            updates = []
-            vals: list[Any] = []
-            if "masterBiasPct" in b and "houseEdgePct" not in b:
-                # Unified balance slider (-50..+50): positive = higher player luck, negative = tighter house edge
-                bias = max(-50.0, min(50.0, float(b["masterBiasPct"])))
-                b["houseEdgePct"] = round(max(1.0, min(35.0, 12.0 - bias * 0.22)), 2)
-                b["luckyWinBoostPct"] = round(max(0.0, min(50.0, 15.0 + bias * 0.40)), 2)
-                b["maxPayoutRatio"] = round(max(0.15, min(0.85, 0.40 + bias * 0.005)), 2)
-            mapping = {
-                "houseEdgePct": ("house_edge_pct", 0.0, 60.0),
-                "maxPayoutRatio": ("max_payout_ratio", 0.10, 0.95),
-                "minReserveStars": ("min_reserve_stars", 0.0, 1_000_000.0),
-                "luckyWinBoostPct": ("lucky_win_boost_pct", 0.0, 60.0),
-                "starsPerRub": ("stars_per_rub", 0.1, 100.0),
-                "starsPerXtr": ("stars_per_xtr", 0.1, 100.0),
-                "gramRubRate": ("gram_rub_rate", 0.0001, 100_000.0),
-                "tonRubRate": ("ton_rub_rate", 1.0, 100_000.0),
-                "minWithdrawStars": ("min_withdraw_stars", 1.0, 100_000.0),
-                "premStars10d": ("prem_stars_10d", 1.0, 100_000.0),
-                "premStars30d": ("prem_stars_30d", 1.0, 100_000.0),
-                "prem10dRub": ("prem_10d_rub", 1.0, 100_000.0),
-                "prem30dRub": ("prem_30d_rub", 1.0, 100_000.0),
-                "economyReserve": ("economy_reserve_stars", 0.0, 100_000_000.0),
-            }
-            for js_k, (col, lo, hi) in mapping.items():
-                if js_k in b and b[js_k] is not None:
-                    updates.append(f"{col}=%s")
-                    vals.append(max(lo, min(hi, float(b[js_k]))))
-            if "stars10dPrice" in b and b["stars10dPrice"] is not None:
-                updates.append("stars_10d_price=%s"); vals.append(max(1, int(b["stars10dPrice"])))
-            if "stars30dPrice" in b and b["stars30dPrice"] is not None:
-                updates.append("stars_30d_price=%s"); vals.append(max(1, int(b["stars30dPrice"])))
-            if "premDiscountPct" in b and b["premDiscountPct"] is not None:
-                updates.append("prem_discount_pct=%s"); vals.append(max(0, min(90, int(b["premDiscountPct"]))))
-            if "gramAutoRate" in b:
-                updates.append("gram_auto_rate_flag=%s"); vals.append(bool(b["gramAutoRate"]))
-            if "gramRubRate" in b and not bool(b.get("gramAutoRate", False)):
-                updates.append("rates_source=%s"); vals.append("Вручную")
-                updates.append("rates_updated_at=%s"); vals.append(now_ms())
-            if updates:
-                cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
-            if b.get("syncAllGamesEdge") and "houseEdgePct" in b:
-                edge_v = max(1.0, min(35.0, float(b["houseEdgePct"])))
-                cur.execute("UPDATE carbonup_games SET house_edge_pct=%s", (edge_v,))
-            return _json_ok({"settings": serialize_settings(get_sys_config(cur))})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageEconomy")
+                updates = []
+                vals: list[Any] = []
+                if "masterBiasPct" in b and "houseEdgePct" not in b:
+                    bias = max(-50.0, min(50.0, float(b["masterBiasPct"])))
+                    b["houseEdgePct"] = round(max(1.0, min(35.0, 12.0 - bias * 0.22)), 2)
+                    b["luckyWinBoostPct"] = round(max(0.0, min(50.0, 15.0 + bias * 0.40)), 2)
+                    b["maxPayoutRatio"] = round(max(0.15, min(0.85, 0.40 + bias * 0.005)), 2)
+                mapping = {
+                    "houseEdgePct": ("house_edge_pct", 0.0, 60.0),
+                    "maxPayoutRatio": ("max_payout_ratio", 0.10, 0.95),
+                    "minReserveStars": ("min_reserve_stars", 0.0, 1_000_000.0),
+                    "luckyWinBoostPct": ("lucky_win_boost_pct", 0.0, 60.0),
+                    "starsPerRub": ("stars_per_rub", 0.1, 100.0),
+                    "starsPerXtr": ("stars_per_xtr", 0.1, 100.0),
+                    "gramRubRate": ("gram_rub_rate", 0.0001, 100_000.0),
+                    "tonRubRate": ("ton_rub_rate", 1.0, 100_000.0),
+                    "minWithdrawStars": ("min_withdraw_stars", 1.0, 100_000.0),
+                    "premStars10d": ("prem_stars_10d", 1.0, 100_000.0),
+                    "premStars30d": ("prem_stars_30d", 1.0, 100_000.0),
+                    "prem10dRub": ("prem_10d_rub", 1.0, 100_000.0),
+                    "prem30dRub": ("prem_30d_rub", 1.0, 100_000.0),
+                    "economyReserve": ("economy_reserve_stars", 0.0, 100_000_000.0),
+                }
+                for js_k, (col, lo, hi) in mapping.items():
+                    if js_k in b and b[js_k] is not None:
+                        updates.append(f"{col}=%s")
+                        vals.append(max(lo, min(hi, float(b[js_k]))))
+                if "stars10dPrice" in b and b["stars10dPrice"] is not None:
+                    updates.append("stars_10d_price=%s"); vals.append(max(1, int(b["stars10dPrice"])))
+                if "stars30dPrice" in b and b["stars30dPrice"] is not None:
+                    updates.append("stars_30d_price=%s"); vals.append(max(1, int(b["stars30dPrice"])))
+                if "premDiscountPct" in b and b["premDiscountPct"] is not None:
+                    updates.append("prem_discount_pct=%s"); vals.append(max(0, min(90, int(b["premDiscountPct"]))))
+                if "gramAutoRate" in b:
+                    updates.append("gram_auto_rate_flag=%s"); vals.append(bool(b["gramAutoRate"]))
+                if "gramRubRate" in b and not bool(b.get("gramAutoRate", False)):
+                    updates.append("rates_source=%s"); vals.append("Вручную")
+                    updates.append("rates_updated_at=%s"); vals.append(now_ms())
+                if updates:
+                    cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
+                    cache_del("sys_config")
+                if b.get("syncAllGamesEdge") and "houseEdgePct" in b:
+                    edge_v = max(1.0, min(35.0, float(b["houseEdgePct"])))
+                    cur.execute("UPDATE carbonup_games SET house_edge_pct=%s", (edge_v,))
+                    cache_del("games_list")
+                return _json_ok({"settings": serialize_settings(get_sys_config(cur))})
+
+    return await run_db(_work)
 
 
 async def api_ma_rates_refresh(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageEconomy")
+    def _auth() -> None:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageEconomy")
+
+    await run_db(_auth)
     res = await fetch_live_crypto_rates(True)
     if not res.get("ok"):
         return _json_err("Не удалось загрузить курс с биржи сейчас")
@@ -4372,51 +4910,68 @@ async def api_ma_bg_create(request: web.Request) -> web.Response:
     accent = clean_hex(b.get("previewAccent")) or "#22D3EE"
     if not img_url:
         return _json_err("Загрузите изображение или вставьте URL")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageShop")
-            cur.execute(
-                "INSERT INTO carbonup_shop_backgrounds (title, price_stars, price_rub, image_url, preview_accent, created_at) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id",
-                (title, p_stars, p_rub, img_url, accent, now_ms()),
-            )
-            return _json_ok({"id": int(cur.fetchone()["id"])})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageShop")
+                cur.execute(
+                    "INSERT INTO carbonup_shop_backgrounds (title, price_stars, price_rub, image_url, preview_accent, created_at) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id",
+                    (title, p_stars, p_rub, img_url, accent, now_ms()),
+                )
+                cache_del("shop_bgs")
+                return _json_ok({"id": int(cur.fetchone()["id"])})
+
+    return await run_db(_work)
 
 
 async def api_ma_bg_delete(request: web.Request) -> web.Response:
     bg_id = int(request.match_info.get("bg_id", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageShop")
-            cur.execute("UPDATE carbonup_profiles SET active_bg_id=NULL WHERE active_bg_id=%s", (bg_id,))
-            cur.execute("DELETE FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-            return _json_ok({"ok": True})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageShop")
+                cur.execute("UPDATE carbonup_profiles SET active_bg_id=NULL WHERE active_bg_id=%s", (bg_id,))
+                cur.execute("DELETE FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
+                cache_del("shop_bgs")
+                return _json_ok({"ok": True})
+
+    return await run_db(_work)
 
 
 async def api_ma_support_list(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageSupport")
-            cur.execute(
-                """SELECT t.*, p.entry_tag, p.title_first, p.vip_flag, p.premium_until_ms FROM carbonup_support_tickets t
-                LEFT JOIN carbonup_profiles p ON p.rec_uid=t.user_id ORDER BY t.updated_at DESC LIMIT 80"""
-            )
-            rows = [
-                {
-                    "id": int(t["id"]), "userId": int(t["user_id"]), "userLogin": t.get("entry_tag") or "",
-                    "userName": t.get("title_first") or "", "ticketKind": t["ticket_kind"],
-                    "subject": t["subject"], "messageText": t["message_text"], "status": t["status"],
-                    "replyText": t["reply_text"], "adminName": t["admin_name"],
-                    "hideAdminNick": bool(t["hide_admin_nick"]),
-                    "hasMedia": bool(t.get("media_b64")), "mediaName": t.get("media_name") or "",
-                    "priority": is_user_premium_active(t),
-                    "createdAt": t["created_at"], "updatedAt": t["updated_at"],
-                }
-                for t in cur.fetchall()
-            ]
-            return _json_ok({"tickets": rows})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageSupport")
+                cur.execute(
+                    """SELECT t.id, t.user_id, t.ticket_kind, t.subject, t.message_text, t.status,
+                        t.reply_text, t.admin_name, t.hide_admin_nick, t.has_media_flag, t.media_name,
+                        t.created_at, t.updated_at,
+                        p.entry_tag, p.title_first, p.vip_flag, p.premium_until_ms
+                    FROM carbonup_support_tickets t
+                    LEFT JOIN carbonup_profiles p ON p.rec_uid=t.user_id ORDER BY t.updated_at DESC LIMIT 80"""
+                )
+                rows = [
+                    {
+                        "id": int(t["id"]), "userId": int(t["user_id"]), "userLogin": t.get("entry_tag") or "",
+                        "userName": t.get("title_first") or "", "ticketKind": t["ticket_kind"],
+                        "subject": t["subject"], "messageText": t["message_text"], "status": t["status"],
+                        "replyText": t["reply_text"], "adminName": t["admin_name"],
+                        "hideAdminNick": bool(t["hide_admin_nick"]),
+                        "hasMedia": bool(t.get("has_media_flag")), "mediaName": t.get("media_name") or "",
+                        "priority": is_user_premium_active(t),
+                        "createdAt": t["created_at"], "updatedAt": t["updated_at"],
+                    }
+                    for t in cur.fetchall()
+                ]
+                return _json_ok({"tickets": rows})
+
+    return await run_db(_work)
 
 
 async def api_ma_support_reply(request: web.Request) -> web.Response:
@@ -4427,107 +4982,126 @@ async def api_ma_support_reply(request: web.Request) -> web.Response:
     hide_nick = bool(b.get("hideAdminNick") if "hideAdminNick" in b else b.get("hideNickname", False))
     if status not in ("PENDING", "IN_REVIEW", "APPROVED", "REJECTED", "TECH_SECTION"):
         status = "IN_REVIEW"
-    tg_uid = None
-    tg_msg = ""
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageSupport")
-            cur.execute("SELECT * FROM carbonup_support_tickets WHERE id=%s", (tid,))
-            t = cur.fetchone()
-            if not t:
-                return _json_err("Тикет не найден", 404)
-            aname = (f"{u.get('title_first') or ''} {u.get('title_last') or ''}").strip() or u["entry_tag"]
-            cur.execute(
-                "UPDATE carbonup_support_tickets SET status=%s, reply_text=%s, admin_id=%s, admin_name=%s, hide_admin_nick=%s, updated_at=%s WHERE id=%s",
-                (status, reply_text, u["rec_uid"], aname, hide_nick, now_ms(), tid),
-            )
-            uid = int(t["user_id"])
-            cur.execute("SELECT tg_user_id, notify_support_tg, notify_support_app FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            pr = cur.fetchone()
-            if pr and pr.get("notify_support_app", True):
-                create_notice(cur, uid, f"Поддержка #{tid}: {status}", reply_text or f"Статус обращения обновлён: {status}", "SUPPORT_REPLY")
-            if pr and pr.get("tg_user_id") and pr.get("notify_support_tg", True):
-                tg_uid = int(pr["tg_user_id"])
-                tg_msg = f"<b>Ответ поддержки #{tid} ({status})</b>\n{html_lib.escape(reply_text or 'Статус обращения обновлён.')}"
+
+    def _work() -> tuple[Optional[web.Response], Optional[int], str]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageSupport")
+                cur.execute("SELECT user_id FROM carbonup_support_tickets WHERE id=%s", (tid,))
+                t = cur.fetchone()
+                if not t:
+                    return _json_err("Тикет не найден", 404), None, ""
+                aname = (f"{u.get('title_first') or ''} {u.get('title_last') or ''}").strip() or u["entry_tag"]
+                cur.execute(
+                    "UPDATE carbonup_support_tickets SET status=%s, reply_text=%s, admin_id=%s, admin_name=%s, hide_admin_nick=%s, updated_at=%s WHERE id=%s",
+                    (status, reply_text, u["rec_uid"], aname, hide_nick, now_ms(), tid),
+                )
+                uid = int(t["user_id"])
+                cur.execute("SELECT tg_user_id, notify_support_tg, notify_support_app FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                pr = cur.fetchone()
+                if pr and pr.get("notify_support_app", True):
+                    create_notice(cur, uid, f"Поддержка #{tid}: {status}", reply_text or f"Статус обращения обновлён: {status}", "SUPPORT_REPLY")
+                tg_uid = None
+                tg_msg = ""
+                if pr and pr.get("tg_user_id") and pr.get("notify_support_tg", True):
+                    tg_uid = int(pr["tg_user_id"])
+                    tg_msg = f"<b>Ответ поддержки #{tid} ({status})</b>\n{html_lib.escape(reply_text or 'Статус обращения обновлён.')}"
+                return None, tg_uid, tg_msg
+
+    err_resp, tg_uid, tg_msg = await run_db(_work)
+    if err_resp is not None:
+        return err_resp
     if tg_uid:
-        _tg_bg_notify_sync(tg_uid, tg_msg)
+        _schedule_tg_notify(tg_uid, tg_msg)
     return _json_ok({"ok": True})
 
 
 async def api_ma_security_lookup(request: web.Request) -> web.Response:
     code = str(request.query.get("code") or "").strip().upper()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageSecurity")
-            cur.execute("SELECT * FROM carbonup_profiles WHERE UPPER(guard_code)=%s", (code,))
-            return _json_ok({"users": [serialize_user(cur, r) for r in cur.fetchall()]})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageSecurity")
+                cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE UPPER(guard_code)=%s", (code,))
+                return _json_ok({"users": [serialize_user(cur, r) for r in cur.fetchall()]})
+
+    return await run_db(_work)
 
 
 async def api_ma_lip_accounts(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "viewLipAccounts")
-            cur.execute("SELECT rec_uid, entry_tag, title_first, last_wifi_ssid, device_model, device_os FROM carbonup_profiles WHERE last_wifi_ssid IS NOT NULL AND last_wifi_ssid <> '' ORDER BY last_seen_at DESC")
-            groups: dict[str, list[dict[str, Any]]] = {}
-            for r in cur.fetchall():
-                k = str(r["last_wifi_ssid"] or "").strip()
-                groups.setdefault(k, []).append({
-                    "id": int(r["rec_uid"]), "login": r["entry_tag"], "firstName": r["title_first"],
-                    "deviceModel": r["device_model"] or "", "deviceOs": r["device_os"] or "",
-                })
-            clusters = [{"ssid": k, "accounts": v} for k, v in groups.items() if len(v) >= 2]
-            return _json_ok({"clusters": clusters, "allTagged": [{"ssid": k, "accounts": v} for k, v in groups.items()]})
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "viewLipAccounts")
+                cur.execute("SELECT rec_uid, entry_tag, title_first, last_wifi_ssid, device_model, device_os FROM carbonup_profiles WHERE last_wifi_ssid IS NOT NULL AND last_wifi_ssid <> '' ORDER BY last_seen_at DESC")
+                groups: dict[str, list[dict[str, Any]]] = {}
+                for r in cur.fetchall():
+                    k = str(r["last_wifi_ssid"] or "").strip()
+                    groups.setdefault(k, []).append({
+                        "id": int(r["rec_uid"]), "login": r["entry_tag"], "firstName": r["title_first"],
+                        "deviceModel": r["device_model"] or "", "deviceOs": r["device_os"] or "",
+                    })
+                clusters = [{"ssid": k, "accounts": v} for k, v in groups.items() if len(v) >= 2]
+                return _json_ok({"clusters": clusters, "allTagged": [{"ssid": k, "accounts": v} for k, v in groups.items()]})
+
+    return await run_db(_work)
 
 
 async def api_ma_settings_update(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
-            if not is_adm:
-                return _json_err("Только для Администратора", 403)
-            bool_map = {
-                "maintenanceEnabled": "maint_flag",
-                "maintenanceAllowModerators": "maint_mod_flag",
-                "maintenanceAllowFastConnect": "maint_fc_flag",
-                "snowEnabled": "snow_flag",
-                "halloweenEnabled": "halloween_flag",
-                "summerEnabled": "summer_flag",
-                "springEnabled": "spring_flag",
-                "autumnEnabled": "autumn_flag",
-                "forceDisableGlassMiniApp": "force_disable_glass_miniapp",
-                "forceDisableFloatingMiniApp": "force_disable_floating_controls_miniapp",
-                "tgAuthDisabledMiniApp": "tg_auth_disabled_miniapp",
-                "payStarsDisabledTg": "pay_stars_disabled_tg",
-                "payGramDisabledTg": "pay_gram_disabled_tg",
-                "paymentSandbox": "payment_sandbox_flag",
-            }
-            updates = []
-            vals = []
-            for js_k, col in bool_map.items():
-                if js_k in b:
-                    updates.append(f"{col}=%s"); vals.append(bool(b[js_k]))
-            if "starsBotUsername" in b:
-                updates.append("stars_bot_username=%s"); vals.append(str(b["starsBotUsername"] or "").strip().lstrip("@"))
-            if "stars10dPrice" in b:
-                updates.append("stars_10d_price=%s"); vals.append(max(1, int(b["stars10dPrice"])))
-            if "stars30dPrice" in b:
-                updates.append("stars_30d_price=%s"); vals.append(max(1, int(b["stars30dPrice"])))
-            if "starsPerRub" in b:
-                updates.append("stars_per_rub=%s"); vals.append(max(0.1, float(b["starsPerRub"])))
-            if "starsPerXtr" in b:
-                updates.append("stars_per_xtr=%s"); vals.append(max(0.1, float(b["starsPerXtr"])))
-            if "gramRubRate" in b:
-                updates.append("gram_rub_rate=%s"); vals.append(max(0.0001, float(b["gramRubRate"])))
-            if "tonWalletAddress" in b:
-                updates.append("ton_wallet_addr=%s"); vals.append(str(b["tonWalletAddress"] or "").strip())
-            if updates:
-                cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
-            return _json_ok({"settings": serialize_settings(get_sys_config(cur))})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                if not is_adm:
+                    return _json_err("Только для Администратора", 403)
+                bool_map = {
+                    "maintenanceEnabled": "maint_flag",
+                    "maintenanceAllowModerators": "maint_mod_flag",
+                    "maintenanceAllowFastConnect": "maint_fc_flag",
+                    "snowEnabled": "snow_flag",
+                    "halloweenEnabled": "halloween_flag",
+                    "summerEnabled": "summer_flag",
+                    "springEnabled": "spring_flag",
+                    "autumnEnabled": "autumn_flag",
+                    "forceDisableGlassMiniApp": "force_disable_glass_miniapp",
+                    "forceDisableFloatingMiniApp": "force_disable_floating_controls_miniapp",
+                    "tgAuthDisabledMiniApp": "tg_auth_disabled_miniapp",
+                    "payStarsDisabledTg": "pay_stars_disabled_tg",
+                    "payGramDisabledTg": "pay_gram_disabled_tg",
+                    "paymentSandbox": "payment_sandbox_flag",
+                }
+                updates = []
+                vals = []
+                for js_k, col in bool_map.items():
+                    if js_k in b:
+                        updates.append(f"{col}=%s"); vals.append(bool(b[js_k]))
+                if "starsBotUsername" in b:
+                    updates.append("stars_bot_username=%s"); vals.append(str(b["starsBotUsername"] or "").strip().lstrip("@"))
+                if "stars10dPrice" in b:
+                    updates.append("stars_10d_price=%s"); vals.append(max(1, int(b["stars10dPrice"])))
+                if "stars30dPrice" in b:
+                    updates.append("stars_30d_price=%s"); vals.append(max(1, int(b["stars30dPrice"])))
+                if "starsPerRub" in b:
+                    updates.append("stars_per_rub=%s"); vals.append(max(0.1, float(b["starsPerRub"])))
+                if "starsPerXtr" in b:
+                    updates.append("stars_per_xtr=%s"); vals.append(max(0.1, float(b["starsPerXtr"])))
+                if "gramRubRate" in b:
+                    updates.append("gram_rub_rate=%s"); vals.append(max(0.0001, float(b["gramRubRate"])))
+                if "tonWalletAddress" in b:
+                    updates.append("ton_wallet_addr=%s"); vals.append(str(b["tonWalletAddress"] or "").strip())
+                if updates:
+                    cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
+                    cache_del("sys_config")
+                return _json_ok({"settings": serialize_settings(get_sys_config(cur))})
+
+    return await run_db(_work)
 
 
 async def api_ma_reset_superadmin(request: web.Request) -> web.Response:
@@ -4536,18 +5110,22 @@ async def api_ma_reset_superadmin(request: web.Request) -> web.Response:
     pw = str(b.get("password") or "").strip()
     if len(uname) < 3 or len(pw) < 4:
         return _json_err("Логин от 3 символов, пароль от 4 символов")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u)
-            if str(u.get("rank_badge") or "").upper() != "ADMIN":
-                return _json_err("Только для Администратора", 403)
-            cur.execute("DELETE FROM carbonup_bot_web_admins WHERE role='SUPERADMIN'")
-            cur.execute(
-                "INSERT INTO carbonup_bot_web_admins (username, password_hash, role, perms_json, created_at) VALUES (%s,%s,'SUPERADMIN',%s,%s)",
-                (uname, hash_password(pw), json.dumps(ALL_WEB_PERMS), now_ms()),
-            )
-            return _json_ok({"ok": True})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u)
+                if str(u.get("rank_badge") or "").upper() != "ADMIN":
+                    return _json_err("Только для Администратора", 403)
+                cur.execute("DELETE FROM carbonup_bot_web_admins WHERE role='SUPERADMIN'")
+                cur.execute(
+                    "INSERT INTO carbonup_bot_web_admins (username, password_hash, role, perms_json, created_at) VALUES (%s,%s,'SUPERADMIN',%s,%s)",
+                    (uname, hash_password(pw), json.dumps(ALL_WEB_PERMS), now_ms()),
+                )
+                return _json_ok({"ok": True})
+
+    return await run_db(_work)
 
 
 _DEFAULT_AD_STYLE: dict[str, Any] = {
@@ -4645,20 +5223,27 @@ def _serialize_ad_slot(r: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_ad_slots(cur, include_inactive: bool = False) -> list[dict[str, Any]]:
-    if include_inactive:
+    cached = cache_get("ad_slots_all")
+    if cached is None:
         cur.execute("SELECT * FROM carbonup_ad_slots ORDER BY page_key ASC, slot_pos ASC, sort_order ASC, id ASC")
-    else:
-        cur.execute("SELECT * FROM carbonup_ad_slots WHERE is_active=TRUE ORDER BY sort_order ASC, id ASC")
-    return [_serialize_ad_slot(r) for r in cur.fetchall()]
+        cached = [_serialize_ad_slot(r) for r in cur.fetchall()]
+        cache_set("ad_slots_all", cached, 30.0)
+    if include_inactive:
+        return list(cached)
+    return sorted((s for s in cached if s["isActive"]), key=lambda s: (s["sortOrder"], s["id"]))
 
 
 async def api_ads_list(request: web.Request) -> web.Response:
     inc_all = str(request.query.get("all") or "") in ("1", "true")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            is_priv = str(u.get("rank_badge") or "").upper() == "ADMIN" or bool(parse_user_perms(u).get("manageAds"))
-            return _json_ok({"ads": get_ad_slots(cur, include_inactive=(inc_all and is_priv))})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                is_priv = str(u.get("rank_badge") or "").upper() == "ADMIN" or bool(parse_user_perms(u).get("manageAds"))
+                return _json_ok({"ads": get_ad_slots(cur, include_inactive=(inc_all and is_priv))})
+
+    return await run_db(_work)
 
 
 async def api_ma_ad_save(request: web.Request) -> web.Response:
@@ -4680,41 +5265,51 @@ async def api_ma_ad_save(request: web.Request) -> web.Response:
     ad_url = str(b.get("adTargetUrl") or "").strip()[:400]
     style = _clean_ad_style(b.get("style"))
     ts = now_ms()
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageAds")
-            if aid > 0:
-                cur.execute(
-                    """UPDATE carbonup_ad_slots
-                    SET page_key=%s, slot_pos=%s, sort_order=%s, is_active=%s, has_ad=%s,
-                        ad_title=%s, ad_text=%s, ad_cta=%s, ad_image_url=%s, ad_target_url=%s,
-                        style_json=%s, updated_at=%s
-                    WHERE id=%s RETURNING *""",
-                    (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_img, ad_url, json.dumps(style), ts, aid),
-                )
-                row = cur.fetchone()
-                if not row:
-                    return _json_err("Рекламный блок не найден", 404)
-            else:
-                cur.execute(
-                    """INSERT INTO carbonup_ad_slots
-                    (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_image_url, ad_target_url, style_json, created_at, updated_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
-                    (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_img, ad_url, json.dumps(style), ts, ts),
-                )
-                row = cur.fetchone()
-            return _json_ok({"ad": _serialize_ad_slot(row), "ads": get_ad_slots(cur, True)})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageAds")
+                if aid > 0:
+                    cur.execute(
+                        """UPDATE carbonup_ad_slots
+                        SET page_key=%s, slot_pos=%s, sort_order=%s, is_active=%s, has_ad=%s,
+                            ad_title=%s, ad_text=%s, ad_cta=%s, ad_image_url=%s, ad_target_url=%s,
+                            style_json=%s, updated_at=%s
+                        WHERE id=%s RETURNING *""",
+                        (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_img, ad_url, json.dumps(style), ts, aid),
+                    )
+                    row = cur.fetchone()
+                    if not row:
+                        return _json_err("Рекламный блок не найден", 404)
+                else:
+                    cur.execute(
+                        """INSERT INTO carbonup_ad_slots
+                        (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_image_url, ad_target_url, style_json, created_at, updated_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                        (page_key, slot_pos, sort_order, is_active, has_ad, ad_title, ad_text, ad_cta, ad_img, ad_url, json.dumps(style), ts, ts),
+                    )
+                    row = cur.fetchone()
+                cache_del("ad_slots_all")
+                return _json_ok({"ad": _serialize_ad_slot(row), "ads": get_ad_slots(cur, True)})
+
+    return await run_db(_work)
 
 
 async def api_ma_ad_delete(request: web.Request) -> web.Response:
     aid = int(request.match_info.get("ad_id", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            u = _require_auth(request, cur)
-            _require_admin_perm(u, "manageAds")
-            cur.execute("DELETE FROM carbonup_ad_slots WHERE id=%s", (aid,))
-            return _json_ok({"ok": True, "ads": get_ad_slots(cur, True)})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageAds")
+                cur.execute("DELETE FROM carbonup_ad_slots WHERE id=%s", (aid,))
+                cache_del("ad_slots_all")
+                return _json_ok({"ok": True, "ads": get_ad_slots(cur, True)})
+
+    return await run_db(_work)
 
 
 # ==============================================================================
@@ -4724,11 +5319,12 @@ def get_web_admin(request: web.Request, cur) -> Optional[dict[str, Any]]:
     tok = request.cookies.get("carbonup_adm_tok", "").strip() or request.headers.get("X-Admin-Token", "").strip()
     if not tok:
         return None
-    cur.execute("SELECT admin_id, expires_at FROM carbonup_bot_web_sessions WHERE token=%s", (tok,))
-    s = cur.fetchone()
-    if not s or int(s["expires_at"]) <= now_ms():
-        return None
-    cur.execute("SELECT * FROM carbonup_bot_web_admins WHERE id=%s", (s["admin_id"],))
+    cur.execute(
+        """SELECT a.* FROM carbonup_bot_web_sessions s
+        JOIN carbonup_bot_web_admins a ON a.id = s.admin_id
+        WHERE s.token=%s AND s.expires_at > %s""",
+        (tok, now_ms()),
+    )
     return cur.fetchone()
 
 
@@ -4736,57 +5332,64 @@ async def api_web_adm_login(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     uname = str(b.get("username") or "").strip()
     pw = str(b.get("password") or "")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM carbonup_bot_web_admins WHERE LOWER(username)=LOWER(%s)", (uname,))
-            adm = cur.fetchone()
-            if not adm or not verify_password(pw, adm["password_hash"]):
-                return _json_err("Неверный логин или пароль", 401)
-            tok = secrets.token_urlsafe(32)
-            ts = now_ms()
-            cur.execute("INSERT INTO carbonup_bot_web_sessions (token, admin_id, expires_at, created_at) VALUES (%s,%s,%s,%s)", (tok, adm["id"], ts + ADMIN_SESSION_TTL_SEC * 1000, ts))
-            resp = _json_ok({"token": tok, "admin": {"id": adm["id"], "username": adm["username"], "role": adm["role"], "perms": safe_json_loads(adm["perms_json"], [])}})
-            resp.set_cookie("carbonup_adm_tok", tok, max_age=ADMIN_SESSION_TTL_SEC, httponly=True, samesite="Lax")
-            return resp
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM carbonup_bot_web_admins WHERE LOWER(username)=LOWER(%s)", (uname,))
+                adm = cur.fetchone()
+                if not adm or not verify_password(pw, adm["password_hash"]):
+                    return _json_err("Неверный логин или пароль", 401)
+                tok = secrets.token_urlsafe(32)
+                ts = now_ms()
+                cur.execute("INSERT INTO carbonup_bot_web_sessions (token, admin_id, expires_at, created_at) VALUES (%s,%s,%s,%s)", (tok, adm["id"], ts + ADMIN_SESSION_TTL_SEC * 1000, ts))
+                resp = _json_ok({"token": tok, "admin": {"id": adm["id"], "username": adm["username"], "role": adm["role"], "perms": safe_json_loads(adm["perms_json"], [])}})
+                resp.set_cookie("carbonup_adm_tok", tok, max_age=ADMIN_SESSION_TTL_SEC, httponly=True, samesite="Lax")
+                return resp
+
+    return await run_db(_work)
 
 
 async def api_web_adm_dashboard(request: web.Request) -> web.Response:
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            adm = get_web_admin(request, cur)
-            if not adm:
-                return _json_err("Не авторизован", 401)
-            cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(stars_balance),0) AS tot_stars FROM carbonup_profiles")
-            pr = cur.fetchone() or {}
-            cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_withdrawals WHERE status='PENDING'")
-            pend_w = int((cur.fetchone() or {}).get("cnt") or 0)
-            cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(opened_count),0) AS tot_open FROM carbonup_cases")
-            cr = cur.fetchone() or {}
-            cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(bet_stars),0) AS tot_bet, COALESCE(SUM(payout_stars),0) AS tot_pay FROM carbonup_game_rounds WHERE status='FINISHED'")
-            gr = cur.fetchone() or {}
-            cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(stars_amount),0) AS xtr_sum FROM carbonup_stars_orders WHERE status='PAID'")
-            sr = cur.fetchone() or {}
-            sc = get_sys_config(cur)
-            cur.execute("SELECT w.*, p.entry_tag FROM carbonup_withdrawals w LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY CASE WHEN w.status='PENDING' THEN 0 ELSE 1 END, w.created_at DESC LIMIT 30")
-            wds = [{"id": w["id"], "login": w.get("entry_tag") or "", "kind": w["kind"], "giftTitle": w["gift_title"], "starsAmount": float(w["stars_amount"]), "targetAddress": w["target_address"], "status": w["status"], "createdAt": w["created_at"]} for w in cur.fetchall()]
-            cur.execute("SELECT tg_user_id, username, first_name, linked_uid, last_seen_at FROM carbonup_bot_users ORDER BY last_seen_at DESC LIMIT 40")
-            bu = cur.fetchall()
-            return _json_ok({
-                "admin": {"id": adm["id"], "username": adm["username"], "role": adm["role"]},
-                "kpis": {
-                    "usersCount": int(pr.get("cnt") or 0),
-                    "usersStarsSum": round(float(pr.get("tot_stars") or 0), 2),
-                    "pendingWithdrawals": pend_w,
-                    "casesOpened": int(cr.get("tot_open") or 0),
-                    "gamesPlayed": int(gr.get("cnt") or 0),
-                    "gamesVolume": round(float(gr.get("tot_bet") or 0), 2),
-                    "starsPaidCount": int(sr.get("cnt") or 0),
-                    "xtrTotal": int(sr.get("xtr_sum") or 0),
-                },
-                "settings": serialize_settings(sc),
-                "withdrawals": wds,
-                "botUsers": bu,
-            })
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401)
+                cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(stars_balance),0) AS tot_stars FROM carbonup_profiles")
+                pr = cur.fetchone() or {}
+                cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_withdrawals WHERE status='PENDING'")
+                pend_w = int((cur.fetchone() or {}).get("cnt") or 0)
+                cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(opened_count),0) AS tot_open FROM carbonup_cases")
+                cr = cur.fetchone() or {}
+                cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(bet_stars),0) AS tot_bet, COALESCE(SUM(payout_stars),0) AS tot_pay FROM carbonup_game_rounds WHERE status='FINISHED'")
+                gr = cur.fetchone() or {}
+                cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(stars_amount),0) AS xtr_sum FROM carbonup_stars_orders WHERE status='PAID'")
+                sr = cur.fetchone() or {}
+                sc = get_sys_config(cur)
+                cur.execute("SELECT w.id, w.kind, w.gift_title, w.stars_amount, w.target_address, w.status, w.created_at, p.entry_tag FROM carbonup_withdrawals w LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY CASE WHEN w.status='PENDING' THEN 0 ELSE 1 END, w.created_at DESC LIMIT 30")
+                wds = [{"id": w["id"], "login": w.get("entry_tag") or "", "kind": w["kind"], "giftTitle": w["gift_title"], "starsAmount": float(w["stars_amount"]), "targetAddress": w["target_address"], "status": w["status"], "createdAt": w["created_at"]} for w in cur.fetchall()]
+                cur.execute("SELECT tg_user_id, username, first_name, linked_uid, last_seen_at FROM carbonup_bot_users ORDER BY last_seen_at DESC LIMIT 40")
+                bu = cur.fetchall()
+                return _json_ok({
+                    "admin": {"id": adm["id"], "username": adm["username"], "role": adm["role"]},
+                    "kpis": {
+                        "usersCount": int(pr.get("cnt") or 0),
+                        "usersStarsSum": round(float(pr.get("tot_stars") or 0), 2),
+                        "pendingWithdrawals": pend_w,
+                        "casesOpened": int(cr.get("tot_open") or 0),
+                        "gamesPlayed": int(gr.get("cnt") or 0),
+                        "gamesVolume": round(float(gr.get("tot_bet") or 0), 2),
+                        "starsPaidCount": int(sr.get("cnt") or 0),
+                        "xtrTotal": int(sr.get("xtr_sum") or 0),
+                    },
+                    "settings": serialize_settings(sc),
+                    "withdrawals": wds,
+                    "botUsers": bu,
+                })
+
+    return await run_db(_work)
 
 
 async def api_web_adm_wd_resolve(request: web.Request) -> web.Response:
@@ -4794,39 +5397,43 @@ async def api_web_adm_wd_resolve(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     decision = str(b.get("decision") or "APPROVED").upper()
     note = str(b.get("adminNote") or "").strip()[:240]
-    tg_uid = None
-    tg_msg = ""
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            adm = get_web_admin(request, cur)
-            if not adm:
-                return _json_err("Не авторизован", 401)
-            cur.execute("SELECT * FROM carbonup_withdrawals WHERE id=%s FOR UPDATE", (wid,))
-            w = cur.fetchone()
-            if not w or w["status"] != "PENDING":
-                return _json_err("Заявка уже обработана")
-            uid = int(w["user_id"])
-            ts = now_ms()
-            cur.execute("UPDATE carbonup_withdrawals SET status=%s, admin_note=%s, processed_at=%s WHERE id=%s", (decision, note, ts, wid))
-            if decision == "APPROVED":
-                if w["inventory_id"]:
-                    cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
-                apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
-                create_notice(cur, uid, "Вывод одобрен", f"Заявка #{wid} одобрена! {note}".strip(), "SUCCESS")
-                tg_msg = f"<b>Вывод #{wid} одобрен!</b> {html_lib.escape(note)}"
-            else:
-                if w["inventory_id"]:
-                    cur.execute("UPDATE carbonup_user_inventory SET status='HELD', withdrawal_id=NULL, updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+
+    def _work() -> tuple[Optional[web.Response], Optional[int], str]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401), None, ""
+                cur.execute("SELECT id, user_id, status, inventory_id, stars_amount FROM carbonup_withdrawals WHERE id=%s FOR UPDATE", (wid,))
+                w = cur.fetchone()
+                if not w or w["status"] != "PENDING":
+                    return _json_err("Заявка уже обработана"), None, ""
+                uid = int(w["user_id"])
+                ts = now_ms()
+                cur.execute("UPDATE carbonup_withdrawals SET status=%s, admin_note=%s, processed_at=%s WHERE id=%s", (decision, note, ts, wid))
+                if decision == "APPROVED":
+                    if w["inventory_id"]:
+                        cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                    apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                    create_notice(cur, uid, "Вывод одобрен", f"Заявка #{wid} одобрена! {note}".strip(), "SUCCESS")
+                    tg_msg = f"<b>Вывод #{wid} одобрен!</b> {html_lib.escape(note)}"
                 else:
-                    cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (float(w["stars_amount"] or 0.0), uid))
-                create_notice(cur, uid, "Вывод отклонён", f"Заявка #{wid} отклонена, баланс возвращён. {note}".strip(), "WARN")
-                tg_msg = f"<b>Вывод #{wid} отклонён</b>, средства возвращены. {html_lib.escape(note)}"
-            cur.execute("SELECT tg_user_id, notify_withdrawals_tg FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            pr = cur.fetchone()
-            if pr and pr.get("tg_user_id") and pr.get("notify_withdrawals_tg", True):
-                tg_uid = int(pr["tg_user_id"])
+                    if w["inventory_id"]:
+                        cur.execute("UPDATE carbonup_user_inventory SET status='HELD', withdrawal_id=NULL, updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                    else:
+                        cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (float(w["stars_amount"] or 0.0), uid))
+                    create_notice(cur, uid, "Вывод отклонён", f"Заявка #{wid} отклонена, баланс возвращён. {note}".strip(), "WARN")
+                    tg_msg = f"<b>Вывод #{wid} отклонён</b>, средства возвращены. {html_lib.escape(note)}"
+                cur.execute("SELECT tg_user_id, notify_withdrawals_tg FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                pr = cur.fetchone()
+                tg_uid = int(pr["tg_user_id"]) if (pr and pr.get("tg_user_id") and pr.get("notify_withdrawals_tg", True)) else None
+                return None, tg_uid, tg_msg
+
+    err_resp, tg_uid, tg_msg = await run_db(_work)
+    if err_resp is not None:
+        return err_resp
     if tg_uid:
-        _tg_bg_notify_sync(tg_uid, tg_msg)
+        _schedule_tg_notify(tg_uid, tg_msg)
     return _json_ok({"ok": True})
 
 
@@ -4835,13 +5442,19 @@ async def api_web_adm_broadcast(request: web.Request) -> web.Response:
     txt = str(b.get("text") or "").strip()
     if not txt:
         return _json_err("Введите текст рассылки")
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            adm = get_web_admin(request, cur)
-            if not adm:
-                return _json_err("Не авторизован", 401)
-            cur.execute("SELECT tg_user_id FROM carbonup_bot_users")
-            targets = [int(r["tg_user_id"]) for r in cur.fetchall()]
+
+    def _load_targets() -> tuple[Optional[web.Response], str, list[int]]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401), "", []
+                cur.execute("SELECT tg_user_id FROM carbonup_bot_users")
+                return None, str(adm["username"]), [int(r["tg_user_id"]) for r in cur.fetchall()]
+
+    err_resp, adm_uname, targets = await run_db(_load_targets)
+    if err_resp is not None:
+        return err_resp
     sent, fail = 0, 0
     for tid in targets:
         res = await tg_send_message(tid, txt)
@@ -4850,12 +5463,16 @@ async def api_web_adm_broadcast(request: web.Request) -> web.Response:
         else:
             fail += 1
         await asyncio.sleep(0.04)
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO carbonup_bot_broadcasts (admin_username, text, sent_count, failed_count, created_at) VALUES (%s,%s,%s,%s,%s)",
-                (adm["username"], txt[:2000], sent, fail, now_ms()),
-            )
+
+    def _log_bc() -> None:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO carbonup_bot_broadcasts (admin_username, text, sent_count, failed_count, created_at) VALUES (%s,%s,%s,%s,%s)",
+                    (adm_uname, txt[:2000], sent, fail, now_ms()),
+                )
+
+    await run_db(_log_bc)
     return _json_ok({"sent": sent, "failed": fail})
 
 
@@ -5021,12 +5638,12 @@ body.light-theme .aurora-bg{opacity:.45}
   will-change:transform,opacity;
 }
 body.glass-on .floating-user-banner{
-  background:linear-gradient(155deg,rgba(26,35,58,.78),rgba(13,18,31,.88));
-  backdrop-filter:blur(24px) saturate(175%);-webkit-backdrop-filter:blur(24px) saturate(175%);
+  background:linear-gradient(155deg,rgba(26,35,58,.82),rgba(13,18,31,.9));
+  backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);
   border:1px solid rgba(255,255,255,.2);
-  box-shadow:0 14px 36px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.22);
+  box-shadow:0 12px 30px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2);
 }
-body.light-theme.glass-on .floating-user-banner{background:rgba(255,255,255,.88);border:1px solid rgba(15,23,42,.12)}
+body.light-theme.glass-on .floating-user-banner{background:rgba(255,255,255,.9);border:1px solid rgba(15,23,42,.12)}
 .floating-user-banner.banner-hidden{
   transform:translateY(calc(-165% - var(--safe-t)));
   opacity:0;visibility:hidden;pointer-events:none;
@@ -5034,12 +5651,12 @@ body.light-theme.glass-on .floating-user-banner{background:rgba(255,255,255,.88)
 .banner-stars-val{font-size:18px;font-weight:900;color:var(--gold2);letter-spacing:-.2px;display:inline-flex;align-items:center;gap:4px}
 
 .gcard{position:relative;border-radius:var(--radius);background:var(--card);border:1px solid var(--border);
-  padding:14px;max-width:100%;transition:transform .18s cubic-bezier(.34,1.5,.64,1),border-color .2s,box-shadow .2s}
-body.glass-on .gcard{background:linear-gradient(155deg,rgba(26,35,58,.72),rgba(13,18,31,.82));
-  backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%);
-  border:1px solid rgba(255,255,255,.17);box-shadow:0 10px 28px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.2),inset 0 -1px 0 rgba(0,0,0,.22)}
-body.light-theme.glass-on .gcard{background:rgba(255,255,255,.78);border:1px solid rgba(15,23,42,.1);
-  box-shadow:0 8px 24px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.85)}
+  padding:14px;max-width:100%;contain:layout style;transition:transform .18s cubic-bezier(.34,1.5,.64,1),border-color .2s,box-shadow .2s}
+body.glass-on .gcard{background:linear-gradient(155deg,rgba(26,35,58,.78),rgba(13,18,31,.88));
+  backdrop-filter:blur(10px) saturate(130%);-webkit-backdrop-filter:blur(10px) saturate(130%);
+  border:1px solid rgba(255,255,255,.17);box-shadow:0 8px 22px rgba(0,0,0,.34),inset 0 1px 0 rgba(255,255,255,.18)}
+body.light-theme.glass-on .gcard{background:rgba(255,255,255,.84);border:1px solid rgba(15,23,42,.1);
+  box-shadow:0 6px 20px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.85)}
 .gcard.pressable:active{transform:scale(.972)}
 
 .h1{font-size:21px;font-weight:800;letter-spacing:-.3px}
@@ -5090,9 +5707,9 @@ body.light-theme.glass-on .gcard{background:rgba(255,255,255,.78);border:1px sol
 .bottom-bar-wrap{position:fixed;left:12px;right:12px;bottom:calc(10px + var(--safe-b));z-index:40;pointer-events:none}
 .bottom-bar{pointer-events:auto;position:relative;display:flex;align-items:center;height:62px;padding:5px;
   border-radius:30px;background:rgba(13,18,31,.94);border:1px solid var(--border);box-shadow:0 12px 34px rgba(0,0,0,.55)}
-body.glass-on .bottom-bar{background:linear-gradient(180deg,rgba(26,35,58,.78),rgba(10,14,26,.86));
-  backdrop-filter:blur(26px) saturate(185%);-webkit-backdrop-filter:blur(26px) saturate(185%);
-  border:1px solid rgba(255,255,255,.22);box-shadow:0 14px 38px rgba(0,0,0,.58),inset 0 1px 0 rgba(255,255,255,.25)}
+body.glass-on .bottom-bar{background:linear-gradient(180deg,rgba(26,35,58,.84),rgba(10,14,26,.92));
+  backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);
+  border:1px solid rgba(255,255,255,.22);box-shadow:0 12px 32px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.22)}
 body.light-theme .bottom-bar{background:rgba(255,255,255,.92);border-color:#CBD5E1;box-shadow:0 10px 28px rgba(15,23,42,.12)}
 .nav-pill{position:absolute;top:5px;bottom:5px;left:5px;border-radius:25px;
   background:linear-gradient(135deg,rgba(34,211,238,.28),rgba(56,189,248,.18));
@@ -5127,11 +5744,10 @@ body.light-theme .bottom-bar{background:rgba(255,255,255,.92);border-color:#CBD5
 .float-plus{position:fixed;font-weight:900;font-size:16px;color:#FFD54F;pointer-events:none;z-index:241;text-shadow:0 2px 10px rgba(0,0,0,.75);animation:floatUp .88s ease-out forwards}
 @keyframes floatUp{0%{transform:translateY(0) scale(.85);opacity:1}100%{transform:translateY(-48px) scale(1.18);opacity:0}}
 
-.modal-backdrop{position:fixed;inset:0;z-index:90;background:rgba(3,6,14,.74);display:flex;align-items:flex-end;justify-content:center;animation:fadeIn .2s ease forwards}
+.modal-backdrop{position:fixed;inset:0;z-index:90;background:rgba(3,6,14,.78);display:flex;align-items:flex-end;justify-content:center;animation:fadeIn .2s ease forwards}
 .modal-backdrop.closing{animation:fadeOut .18s ease forwards;pointer-events:none}
 .modal-backdrop.closing .modal-sheet{animation:sheetDown .18s ease forwards}
 .modal-backdrop.closing .modal-dialog{animation:popOut .16s ease forwards}
-body.glass-on .modal-backdrop{backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .modal-sheet{width:100%;max-width:640px;max-height:92vh;background:var(--obsidian);border:1px solid var(--border);
   border-radius:26px 26px 0 0;display:flex;flex-direction:column;overflow:hidden;
   padding-bottom:calc(12px + var(--safe-b));box-shadow:0 -12px 44px rgba(0,0,0,.6);animation:sheetUp .26s cubic-bezier(.22,1,.36,1) forwards}
@@ -5152,7 +5768,7 @@ body.glass-on .modal-backdrop{backdrop-filter:blur(10px);-webkit-backdrop-filter
 .support-fs{position:fixed;inset:0;z-index:115;display:flex;flex-direction:column;padding-top:var(--safe-t);padding-bottom:var(--safe-b);overflow:hidden;color:#F8FAFC;animation:sheetUp .22s cubic-bezier(.22,1,.36,1)}
 .support-aurora{display:none;position:absolute;inset:0;pointer-events:none;z-index:0;overflow:hidden}
 body.glass-on .support-aurora{display:block}
-.support-aurora .sup-orb{position:absolute;border-radius:50%;filter:blur(48px);opacity:.56}
+.support-aurora .sup-orb{position:absolute;border-radius:50%;filter:blur(28px);opacity:.48}
 .support-aurora .sup-orb.o1{width:76vw;height:76vw;max-width:420px;max-height:420px;left:-14vw;top:-8vh;background:radial-gradient(circle,var(--st-c1),transparent 70%)}
 .support-aurora .sup-orb.o2{width:82vw;height:82vw;max-width:460px;max-height:460px;right:-16vw;bottom:-10vh;background:radial-gradient(circle,var(--st-c2),transparent 70%)}
 .support-fs > :not(.support-aurora){position:relative;z-index:1}
@@ -5196,15 +5812,15 @@ body.floating-on input[type=range]:active::-webkit-slider-thumb{transform:scale(
 
 /* Cases Grid, Fullscreen Case Theater & Synchronized Roulette Reels */
 .cases-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.case-card{display:flex;flex-direction:column;gap:8px;padding:11px;border-radius:20px;background:var(--card);border:1px solid var(--border);position:relative;overflow:hidden;cursor:pointer;transition:transform .16s}
+.case-card{display:flex;flex-direction:column;gap:8px;padding:11px;border-radius:20px;background:var(--card);border:1px solid var(--border);position:relative;overflow:hidden;contain:layout style paint;cursor:pointer;transition:transform .16s}
 .case-card:active{transform:scale(.97)}
-body.glass-on .case-card{background:linear-gradient(155deg,rgba(26,35,58,.72),rgba(13,18,31,.82));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-color:rgba(255,255,255,.16)}
+body.glass-on .case-card{background:linear-gradient(155deg,rgba(26,35,58,.78),rgba(13,18,31,.88));backdrop-filter:blur(10px) saturate(130%);-webkit-backdrop-filter:blur(10px) saturate(130%);border-color:rgba(255,255,255,.16)}
 .case-art{width:100%;height:106px;object-fit:cover;border-radius:14px;background:#080D19}
-.case-theater{position:fixed;inset:0;z-index:215;background:radial-gradient(circle at 50% 25%,rgba(34,211,238,.2),rgba(5,8,16,.96) 70%);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+.case-theater{position:fixed;inset:0;z-index:215;background:radial-gradient(circle at 50% 25%,rgba(34,211,238,.18),rgba(5,8,16,.97) 72%);
   display:flex;flex-direction:column;padding:calc(16px + var(--safe-t)) 14px calc(18px + var(--safe-b)) 14px;overflow-y:auto;animation:fadeIn .2s ease}
 .roulette-reel{position:relative;height:86px;overflow:hidden;border-radius:16px;background:var(--obsidian);border:1px solid var(--border);box-shadow:inset 0 0 18px rgba(0,0,0,.6)}
 .roulette-reel::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:2.5px;background:var(--cyan);box-shadow:0 0 14px var(--cyan);transform:translateX(-50%);z-index:4}
-.roulette-track{display:flex;align-items:center;height:100%;gap:6px;will-change:transform}
+.roulette-track{display:flex;align-items:center;height:100%;gap:6px;will-change:transform;transform:translate3d(0,0,0)}
 .reel-item{width:76px;height:74px;flex-shrink:0;border-radius:12px;background:var(--card);border:1px solid var(--border);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;text-align:center}
 .reel-item img{width:42px;height:42px;border-radius:9px;object-fit:cover}
 @keyframes dropPopIn{from{opacity:0;transform:scale(.82) translateY(14px)}to{opacity:1;transform:none}}
@@ -5296,6 +5912,7 @@ const S = {
   activeCaseId: 0,
   caseQty: 1,
   caseOpening: false,
+  _preSpinRaf: 0,
   caseSpinResult: null,
   inventory: [],
   withdrawals: [],
@@ -6408,6 +7025,22 @@ function openAdEditorModal(idOrObj){
 // ============================================================================
 // TAB 1: CASES, FULLSCREEN CASE THEATER (1..6), INSTANT INVENTORY & WITHDRAWALS
 // ============================================================================
+const _prefetchedArt = new Set();
+function prefetchCaseImages(c){
+  if (!c) return;
+  const urls = [];
+  if (c.imageUrl) urls.push(c.imageUrl);
+  (c.prizes || []).forEach(p=>{ if (p && p.imageUrl) urls.push(p.imageUrl); });
+  urls.slice(0, 22).forEach(u=>{
+    const nu = blobUrl(u);
+    if (!nu || _prefetchedArt.has(nu)) return;
+    _prefetchedArt.add(nu);
+    const im = new Image();
+    im.decoding = 'async';
+    im.src = nu;
+  });
+}
+
 async function loadCasesData(){
   S._invLoading = true;
   try{
@@ -6415,6 +7048,7 @@ async function loadCasesData(){
     S.cases = cr.cases || [];
     S.inventory = ir.items || [];
     S.withdrawals = wr.withdrawals || [];
+    S.cases.slice(0, 6).forEach(prefetchCaseImages);
     saveUserCache();
   }finally{ S._invLoading = false; }
 }
@@ -6485,6 +7119,8 @@ function openCaseDetail(cid){
   S.caseQty = 1;
   S.caseSpinResult = null;
   S.caseOpening = false;
+  const c = (S.cases||[]).find(x=>x.id===cid);
+  if (c) prefetchCaseImages(c);
   render();
 }
 
@@ -6545,8 +7181,15 @@ function renderCaseDetailView(stage){
   </div>`;
 }
 function roundStars(v){ return Math.round(Number(v||0)*100)/100; }
+function _stopPreSpin(){
+  if (S._preSpinRaf){
+    cancelAnimationFrame(S._preSpinRaf);
+    S._preSpinRaf = 0;
+  }
+}
 function closeCaseTheater(){
   if (S.caseOpening) return;
+  _stopPreSpin();
   const ov = document.getElementById('caseOpenOverlay');
   if (ov) ov.remove();
   syncTgBackButton();
@@ -6555,27 +7198,30 @@ function closeCaseTheater(){
 function _buildPlaceholderReelItems(prizes){
   const pool = (prizes && prizes.length) ? prizes : [{ title:'Звёзды', rarity:'COMMON', imageUrl:'' }];
   const out = [];
-  for (let i=0;i<26;i++) out.push(pool[(i * 7 + Math.floor(Math.random()*pool.length)) % pool.length]);
+  for (let i=0;i<20;i++) out.push(pool[(i * 7 + Math.floor(Math.random()*pool.length)) % pool.length]);
   return out;
 }
 async function spinSelectedCase(){
   if (S.caseOpening) return;
   const c = (S.cases||[]).find(x=>x.id===S.activeCaseId);
   if (!c) return;
+  prefetchCaseImages(c);
   const qty = Math.max(1, Math.min(6, Number(S.caseQty)||1));
   S.caseOpening = true;
   S.caseSpinResult = null;
+  _stopPreSpin();
   const or = document.getElementById('overlayRoot');
   const dummyReels = Array.from({length:qty}, ()=>_buildPlaceholderReelItems(c.prizes));
+  const loopReels = dummyReels.map(items => items.concat(items));
   or.innerHTML = `<div class="case-theater" id="caseOpenOverlay">
     <div class="between" style="margin-bottom:12px">
       <div class="row" style="gap:8px">${ic('gift',20,'#22D3EE')}<b>${esc(c.title)} (${qty}x)</b></div>
       <span id="theaterBalancePill" class="badge b-gold">${fmtStars(S.user.stars)} зв.</span>
     </div>
     <div id="theaterReels" class="col" style="gap:8px;flex:1;justify-content:center">
-      ${dummyReels.map((items, idx)=>`
+      ${loopReels.map((items, idx)=>`
         <div class="roulette-reel" id="thReel_${idx}">
-          <div class="roulette-track" id="thTrack_${idx}" style="transform:translateX(0px)">
+          <div class="roulette-track" id="thTrack_${idx}" style="transform:translate3d(0,0,0)">
             ${items.map(it=>`<div class="reel-item rar-${esc(it.rarity||'COMMON')}">
               ${it.imageUrl?`<img src="${blobUrl(it.imageUrl)}" alt="it"/>`:ic('star',24,'#FFD54F')}
               <div style="font-size:10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:68px">${esc(it.title)}</div>
@@ -6588,28 +7234,44 @@ async function spinSelectedCase(){
   </div>`;
   syncTgBackButton();
 
-  // Start immediate 0ms smooth pre-spin while request is in flight
-  requestAnimationFrame(()=>{
-    dummyReels.forEach((_, idx)=>{
-      const tr = document.getElementById(`thTrack_${idx}`);
-      if (tr){ tr.style.transition = 'transform 1.15s linear'; tr.style.transform = `translateX(${-(1050 + idx*60)}px)`; }
-    });
-  });
+  // Seamless infinite GPU pre-spin loop while API is in flight (zero freezes)
+  const itemW = 82;
+  const loopWidth = (dummyReels[0]?.length || 20) * itemW;
+  const trackEls = loopReels.map((_, idx)=>document.getElementById(`thTrack_${idx}`));
+  const preSpinOffsets = loopReels.map((_, idx)=>(idx * 96) % loopWidth);
+  let lastTs = performance.now();
+  const tickPreSpin = (now)=>{
+    if (!S.caseOpening || !document.getElementById('caseOpenOverlay')){
+      S._preSpinRaf = 0;
+      return;
+    }
+    const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+    lastTs = now;
+    for (let i=0; i<trackEls.length; i++){
+      const tr = trackEls[i];
+      if (!tr) continue;
+      preSpinOffsets[i] = (preSpinOffsets[i] + (880 + i * 45) * dt) % loopWidth;
+      tr.style.transform = `translate3d(${-preSpinOffsets[i].toFixed(1)}px,0,0)`;
+    }
+    S._preSpinRaf = requestAnimationFrame(tickPreSpin);
+  };
+  S._preSpinRaf = requestAnimationFrame(tickPreSpin);
 
   try{
     const r = await api(`/api/cases/${c.id}/open`, { method:'POST', body:JSON.stringify({ qty }) });
+    _stopPreSpin();
     S.user = r.user;
     S.caseSpinResult = { caseId: c.id, drops: r.drops || [], reels: r.reels || [], done: false };
     syncTopGreetingBanner();
     const pb = document.getElementById('theaterBalancePill');
     if (pb) pb.textContent = `${fmtStars(S.user.stars)} зв.`;
 
-    // Replace reels seamlessly with real server outcome reels & glide to winIndex in ~1.25s
+    // Replace reels seamlessly with real server outcome reels & glide to winIndex
     const host = document.getElementById('theaterReels');
     if (host){
       host.innerHTML = (r.reels||[]).map((rl, idx)=>`
         <div class="roulette-reel" id="thReel_${idx}">
-          <div class="roulette-track" id="thTrack_${idx}" style="transform:translateX(0px)">
+          <div class="roulette-track" id="thTrack_${idx}" style="transform:translate3d(0,0,0)">
             ${rl.items.map(it=>`<div class="reel-item rar-${esc(it.rarity||'COMMON')}">
               <img src="${blobUrl(it.imageUrl)}" alt="it"/>
               <div style="font-size:10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:68px">${esc(it.title)}</div>
@@ -6617,7 +7279,6 @@ async function spinSelectedCase(){
           </div>
         </div>
       `).join('');
-      const itemW = 82;
       (r.reels||[]).forEach((rl, idx)=>{
         const reelEl = document.getElementById(`thReel_${idx}`);
         const trackEl = document.getElementById(`thTrack_${idx}`);
@@ -6627,11 +7288,11 @@ async function spinSelectedCase(){
         const jitter = (Math.random() - 0.5) * 20;
         const targetX = -(rl.winIndex * itemW - centerOff + jitter);
         trackEl.style.transition = 'none';
-        trackEl.style.transform = `translateX(${startOffset}px)`;
+        trackEl.style.transform = `translate3d(${startOffset}px,0,0)`;
         requestAnimationFrame(()=>{
           requestAnimationFrame(()=>{
             trackEl.style.transition = `transform ${1.18 + idx*0.1}s cubic-bezier(.12,.86,.18,1)`;
-            trackEl.style.transform = `translateX(${targetX}px)`;
+            trackEl.style.transform = `translate3d(${targetX}px,0,0)`;
           });
         });
       });
@@ -6640,7 +7301,6 @@ async function spinSelectedCase(){
     setTimeout(()=>{
       S.caseOpening = false;
       if (S.caseSpinResult) S.caseSpinResult.done = true;
-      // Merge newly dropped held items into local inventory immediately for 0ms responsiveness
       (r.drops||[]).forEach(d=>{
         if (d.inventoryId && d.prize){
           const exists = (S.inventory||[]).some(x=>x.id===d.inventoryId);
@@ -6659,6 +7319,7 @@ async function spinSelectedCase(){
       api('/api/inventory').then(ir=>{ if(ir && Array.isArray(ir.items)){ S.inventory=ir.items; saveUserCache(); } }).catch(()=>{});
     }, landMs);
   }catch(e){
+    _stopPreSpin();
     S.caseOpening = false;
     const ov = document.getElementById('caseOpenOverlay');
     if (ov) ov.remove();
@@ -8653,7 +9314,7 @@ async function onUserReady(bundle=null){
   S.activePollTimer = setInterval(async ()=>{
     if (!S.user || Date.now() < (S._pickingFileUntil||0)) return;
     try{
-      const r = await api('/api/heartbeat', { method:'POST', body:JSON.stringify({ deltaSec:12, device:{ model:navigator.platform, os:'Mini App' } }) });
+      const r = await api('/api/heartbeat', { method:'POST', body:JSON.stringify({ deltaSec:25, device:{ model:navigator.platform, os:'Mini App' } }) });
       S.user = r.user; S.settings = r.settings || S.settings;
       S.unseenNoticeCount = r.unseenNoticeCount || 0;
       if (Array.isArray(r.notices)) S.noticesCache = r.notices;
@@ -8662,7 +9323,7 @@ async function onUserReady(bundle=null){
       if (r.newMilestone) showStreakMilestoneOverlay(r.newMilestone);
       if (r.celebrateOrder) _handleOrderCelebration(r.celebrateOrder);
     }catch(_){}
-  }, 12000);
+  }, 25000);
 }
 
 async function bootstrapApp(){
@@ -8694,11 +9355,15 @@ bootstrapApp();
 # 11. MEDIA, WEBHOOK & SERVER STARTUP
 # ==============================================================================
 async def handle_index(_request: web.Request) -> web.Response:
-    return web.Response(text=MINI_APP_HTML, content_type="text/html", charset="utf-8")
+    resp = web.Response(text=MINI_APP_HTML, content_type="text/html", charset="utf-8")
+    resp.enable_compression()
+    return resp
 
 
 async def handle_admin_portal(_request: web.Request) -> web.Response:
-    return web.Response(text=ADMIN_PORTAL_HTML, content_type="text/html", charset="utf-8")
+    resp = web.Response(text=ADMIN_PORTAL_HTML, content_type="text/html", charset="utf-8")
+    resp.enable_compression()
+    return resp
 
 
 async def handle_gift_art(request: web.Request) -> web.Response:
@@ -8708,8 +9373,8 @@ async def handle_gift_art(request: web.Request) -> web.Response:
     if cached:
         body, ctype, etag = cached
         if inm == etag:
-            return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=86400, immutable"})
-        return web.Response(body=body, content_type=ctype, headers={"ETag": etag, "Cache-Control": "public, max-age=86400, immutable"})
+            return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=604800, immutable"})
+        return web.Response(body=body, content_type=ctype, headers={"ETag": etag, "Cache-Control": "public, max-age=604800, immutable"})
     raw, etag = get_cached_svg_art(slug)
     if inm == etag:
         return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=86400"})
@@ -8718,17 +9383,33 @@ async def handle_gift_art(request: web.Request) -> web.Response:
 
 async def handle_avatar_media(request: web.Request) -> web.Response:
     uid = int(request.match_info.get("uid", 0))
-    with db_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT avatar_b64 FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
-            r = cur.fetchone()
-    raw = str((r or {}).get("avatar_b64") or "")
+    now_ts = time.monotonic()
+    inm = request.headers.get("If-None-Match", "")
+    cached = AVATAR_CACHE.get(uid)
+    if cached and (now_ts - cached[3]) < 300.0:
+        body, ctype, etag, _ = cached
+        if inm == etag:
+            return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "private, max-age=300"})
+        return web.Response(body=body, content_type=ctype, headers={"ETag": etag, "Cache-Control": "private, max-age=300"})
+
+    def _fetch_avatar(target_uid: int) -> str:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT avatar_b64 FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
+                row = cur.fetchone()
+                return str((row or {}).get("avatar_b64") or "")
+
+    raw = await run_db(_fetch_avatar, uid)
     if raw.startswith("data:"):
         m = re.match(r"data:([^;]+);base64,(.*)", raw, re.S)
         if m:
             body = base64.b64decode(m.group(2))
             etag = f'"cu-av-{uid}-{hashlib.sha1(body[:256]).hexdigest()[:10]}"'
-            if request.headers.get("If-None-Match", "") == etag:
+            if len(AVATAR_CACHE) >= 64:
+                oldest_uid = min(AVATAR_CACHE.items(), key=lambda kv: kv[1][3])[0]
+                AVATAR_CACHE.pop(oldest_uid, None)
+            AVATAR_CACHE[uid] = (body, m.group(1), etag, now_ts)
+            if inm == etag:
                 return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "private, max-age=300"})
             return web.Response(body=body, content_type=m.group(1), headers={"ETag": etag, "Cache-Control": "private, max-age=300"})
     return web.Response(body=MINI_PNG_ICON, content_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
@@ -8774,7 +9455,8 @@ async def error_middleware(request: web.Request, handler: Callable) -> web.Strea
 async def on_startup(_app: web.Application) -> None:
     global HTTP_SESSION, BOT_POLL_TASK, LOGIN_ALERTS_TASK, RATES_SYNC_TASK
     HTTP_SESSION = aiohttp.ClientSession()
-    init_db()
+    get_db_executor()
+    await run_db(init_db)
     pub = get_public_url()
     if USE_WEBHOOK and pub and BOT_TOKEN:
         await tg_api("setWebhook", {"url": f"{pub}/webhook", "secret_token": WEBHOOK_SECRET})
@@ -8793,6 +9475,8 @@ async def on_cleanup(_app: web.Application) -> None:
         await HTTP_SESSION.close()
     if DB_POOL:
         DB_POOL.close()
+    if DB_EXECUTOR:
+        DB_EXECUTOR.shutdown(wait=False)
 
 
 def create_app() -> web.Application:
