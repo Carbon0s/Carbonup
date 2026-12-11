@@ -41,7 +41,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
-log = logging.getLogger("carbonup")
+log = logging.getLogger("UrbanGifts")
 
 # ==============================================================================
 # 1. CONFIGURATION & CONSTANTS
@@ -53,7 +53,7 @@ DATABASE_URL = (
 )
 BOT_TOKEN = (
     os.environ.get("BOT_TOKEN", "").strip()
-    or "9129984532:AAGlpNBt9-Ows5S78j-5vJ-W3DnAdqAghe4"
+    or "9185483599:AAGmPMVx82W6N9_WWvW5awiw5Mcn5xw5YmQ"
 )
 BOT_USERNAME = os.environ.get("BOT_USERNAME", "").strip().lstrip("@")
 ENV_PUBLIC_URL = (
