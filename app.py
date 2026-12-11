@@ -2309,7 +2309,7 @@ def bot_main_keyboard(linked_uid: Optional[int] = None) -> dict[str, Any]:
     rows: list[list[dict[str, Any]]] = []
     pub = get_public_url()
     if pub:
-        rows.append([{"text": "Открыть CarbonUp Mini App", "web_app": {"url": f"{pub}/"}}])
+        rows.append([{"text": "Открыть URBAN GIFTS Mini App", "web_app": {"url": f"{pub}/"}}])
     rows.append([
         {"text": "Магазин ⭐", "callback_data": "menu_shop"},
         {"text": "Пополнение TON", "callback_data": "menu_gram"},
@@ -2533,11 +2533,11 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
                             return False, "", "", 0
                         spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
                         packs = {
-                            "xtr50": ("STARS", 0, 50, stars_from_xtr(50, spx), f"{stars_from_xtr(50, spx)} ⭐ CarbonUp"),
-                            "xtr150": ("STARS", 0, 150, stars_from_xtr(150, spx), f"{stars_from_xtr(150, spx)} ⭐ CarbonUp"),
-                            "xtr500": ("STARS", 0, 500, stars_from_xtr(500, spx), f"{stars_from_xtr(500, spx)} ⭐ CarbonUp"),
-                            "prem10": ("PREMIUM", 10, int(sc.get("stars_10d_price") or DEFAULT_10D_STARS), 0, "CarbonUp Premium 10 дн."),
-                            "prem30": ("PREMIUM", 30, int(sc.get("stars_30d_price") or DEFAULT_30D_STARS), 0, "CarbonUp Premium 30 дн."),
+                            "xtr50": ("STARS", 0, 50, stars_from_xtr(50, spx), f"{stars_from_xtr(50, spx)} ⭐ URBAN GIFTS"),
+                            "xtr150": ("STARS", 0, 150, stars_from_xtr(150, spx), f"{stars_from_xtr(150, spx)} ⭐ URBAN GIFTS"),
+                            "xtr500": ("STARS", 0, 500, stars_from_xtr(500, spx), f"{stars_from_xtr(500, spx)} ⭐ URBAN GIFTS"),
+                            "prem10": ("PREMIUM", 10, int(sc.get("stars_10d_price") or DEFAULT_10D_STARS), 0, "URBAN GIFTS Premium 10 дн."),
+                            "prem30": ("PREMIUM", 30, int(sc.get("stars_30d_price") or DEFAULT_30D_STARS), 0, "URBAN GIFTS Premium 30 дн."),
                         }
                         kind, pdays, xtr_amt, cred, title = packs.get(pack, packs["xtr50"])
                         pcode = gen_pay_code()
@@ -2622,7 +2622,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
             if not ar or ar["status"] != "PENDING" or int(ar["expires_at"]) < now_ms():
                 await tg_send_message(chat_id, "Срок действия запроса истёк. Запросите новый код в приложении.", bot_main_keyboard(linked_uid))
                 return
-            action_label = "привязать этот Telegram к аккаунту" if ar["action_kind"] == "LINK" else "войти в свой аккаунт CarbonUp"
+            action_label = "привязать этот Telegram к аккаунту" if ar["action_kind"] == "LINK" else "войти в свой аккаунт URBAN GIFTS"
             kb = {"inline_keyboard": [[
                 {"text": "Подтвердить", "callback_data": f"tgauth_ok_{req_code}"},
                 {"text": "Отклонить", "callback_data": f"tgauth_no_{req_code}"},
@@ -2640,12 +2640,12 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
 
             ord_r = await run_db(_get_pay_ord)
             if ord_r and ord_r["status"] == "PENDING":
-                await tg_send_stars_invoice(chat_id, f"Заказ {pcode}", "Пополнение / покупка в CarbonUp", f"carbonup_stars_{pcode}", int(ord_r["stars_amount"]))
+                await tg_send_stars_invoice(chat_id, f"Заказ {pcode}", "Пополнение / покупка в URBAN GIFTS", f"carbonup_stars_{pcode}", int(ord_r["stars_amount"]))
                 return
         kb = bot_main_keyboard(linked_uid)
         await tg_send_message(
             chat_id,
-            "<b>CarbonUp</b> — кейсы, Telegram-подарки, мини-игры и звёзды.\n\n"
+            "<b>URBAN GIFTS</b> — кейсы, Telegram-подарки, мини-игры и звёзды.\n\n"
             "• Открывайте кейсы и выбивайте редкие NFT-подарки\n"
             "• Играйте в Ракетку, Мины, Орёл и Решку, Кости и Колесо\n"
             "• Выводите подарки и звёзды через ручную модерацию\n\n"
@@ -2667,7 +2667,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         await cmd_notify(chat_id, tg_id)
         return
     if text.startswith("/link"):
-        await tg_send_message(chat_id, "Чтобы привязать или авторизоваться, нажмите «Открыть CarbonUp Mini App» → Настройки → Привязать Telegram.", bot_main_keyboard(linked_uid))
+        await tg_send_message(chat_id, "Чтобы привязать или авторизоваться, нажмите «Открыть URBAN GIFTS Mini App» → Настройки → Привязать Telegram.", bot_main_keyboard(linked_uid))
         return
     if text.startswith("/unlink"):
         if linked_uid:
@@ -2739,7 +2739,7 @@ async def cmd_shop(chat_id: int, tg_id: int) -> None:
             {"text": f"Premium 30д ({int(sc.get('stars_30d_price') or 100)} XTR)", "callback_data": "buy_stars_prem30"},
         ],
     ]}
-    await tg_send_message(chat_id, "<b>Магазин CarbonUp (Telegram Stars)</b>\nВыберите пакет для мгновенного зачисления:", kb)
+    await tg_send_message(chat_id, "<b>Магазин URBAN GIFTS (Telegram Stars)</b>\nВыберите пакет для мгновенного зачисления:", kb)
 
 
 async def cmd_gram(chat_id: int, tg_id: int) -> None:
@@ -2872,7 +2872,7 @@ async def login_alerts_loop() -> None:
                 for a in alerts:
                     await tg_send_message(
                         int(a["tg_user_id"]),
-                        f"<b>Вход в аккаунт CarbonUp</b>\nУстройство: {html_lib.escape(a['device_info'] or 'Mini App')}\nIP: <code>{html_lib.escape(a['ip_addr'] or '-')}</code>",
+                        f"<b>Вход в аккаунт URBAN GIFTS</b>\nУстройство: {html_lib.escape(a['device_info'] or 'Mini App')}\nIP: <code>{html_lib.escape(a['ip_addr'] or '-')}</code>",
                     )
         except asyncio.CancelledError:
             break
@@ -3529,7 +3529,7 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
                 if kind == "PREMIUM":
                     xtr = int(sc.get("stars_30d_price") or DEFAULT_30D_STARS) if plan_days >= 30 else int(sc.get("stars_10d_price") or DEFAULT_10D_STARS)
                     cred = 0.0
-                    title = f"CarbonUp Premium {30 if plan_days >= 30 else 10} дн."
+                    title = f"URBAN GIFTS Premium {30 if plan_days >= 30 else 10} дн."
                 else:
                     kind = "STARS"
                     xtr = max(5, min(100000, xtr_custom))
@@ -3550,7 +3550,7 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
         return err_resp
     inv_url = ""
     try:
-        inv_url = await tg_create_stars_invoice_link(title, f"Заказ {pcode} • CarbonUp", f"carbonup_stars_{pcode}", xtr)
+        inv_url = await tg_create_stars_invoice_link(title, f"Заказ {pcode} • URBAN GIFTS", f"carbonup_stars_{pcode}", xtr)
 
         def _save_url() -> None:
             with db_conn() as conn:
@@ -3979,7 +3979,7 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
         res = await tg_api("sendGift", {
             "user_id": recv_tg_id,
             "gift_id": tg_gift_id,
-            "text": f"CarbonUp Вывод #{wid}",
+            "text": f"URBAN GIFTS Вывод #{wid}",
         })
         if res.get("ok"):
             return True, f"tg_sendgift_{tg_gift_id}", "Подарок отправлен автоматически через Telegram Bot API"
@@ -5894,7 +5894,7 @@ ADMIN_PORTAL_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>CarbonUp — Админ-панель</title>
+<title>URBAN GIFTS — Админ-панель</title>
 <style>
 :root{--bg:#070A11;--card:#131B2E;--border:#2E3B59;--cyan:#22D3EE;--gold:#FFC107;--green:#00E676;--red:#EF4444;--txt:#F8FAFC;--muted:#94A3B8}
 *{box-sizing:border-box}
@@ -5929,7 +5929,7 @@ async function loadPortal(){
     const k = d.kpis, s = d.settings;
     root.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-        <div><h2 style="margin:0">CarbonUp — Веб-консоль</h2><div style="color:var(--muted)">Оператор: ${esc(d.admin.username)} (${esc(d.admin.role)})</div></div>
+        <div><h2 style="margin:0">URBAN GIFTS — Веб-консоль</h2><div style="color:var(--muted)">Оператор: ${esc(d.admin.username)} (${esc(d.admin.role)})</div></div>
         <button class="btn btn-cyan" onclick="loadPortal()">Обновить</button>
       </div>
       <div class="grid">
@@ -5964,7 +5964,7 @@ async function loadPortal(){
     `;
   }catch(_){
     root.innerHTML = `<div class="card" style="max-width:400px;margin:60px auto">
-      <h2 style="margin-top:0">Вход в CarbonUp /admin</h2>
+      <h2 style="margin-top:0">Вход в URBAN GIFTS /admin</h2>
       <input id="al" class="inp" placeholder="Логин" value="admin"/>
       <input id="ap" type="password" class="inp" placeholder="Пароль"/>
       <button class="btn btn-cyan" style="width:100%" onclick="doAdmLogin()">Войти</button>
@@ -5996,14 +5996,14 @@ loadPortal();
 
 
 # ==============================================================================
-# 10. MINI APP HTML / CSS / JS (CARBONUP — RUBUP STYLE)
+# 10. MINI APP HTML / CSS / JS (URBAN GIFTS — RUBUP STYLE)
 # ==============================================================================
 MINI_APP_HTML = r"""<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
-<title>CarbonUp</title>
+<title>URBAN GIFTS</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://unpkg.com/@tonconnect/ui@2.0.9/dist/tonconnect-ui.min.js" async></script>
 <style>
@@ -6984,7 +6984,7 @@ function renderAuthGate(){
     : '';
   root.innerHTML = `<div class="screen-scroll" style="display:flex;flex-direction:column;justify-content:center;align-items:center">
     <div class="gcard col" style="width:100%;max-width:400px;gap:12px">
-      <div class="row" style="gap:12px">${heroArt('logo')}<div><div class="h1">CarbonUp</div><div class="muted">Кейсы, Telegram-подарки и мини-игры</div></div></div>
+      <div class="row" style="gap:12px">${heroArt('logo')}<div><div class="h1">URBAN GIFTS</div><div class="muted">Кейсы, Telegram-подарки и мини-игры</div></div></div>
       ${admHint}
       <div class="seg-box" id="authSeg">
         <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(0)"></div>
@@ -8453,7 +8453,7 @@ function renderSettingsScreen(stage){
         <div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.5)">
           <div class="between">
             <div class="row" style="gap:8px">${ic('crown',20,'#FFD54F')}<div>
-              <div class="row" style="gap:6px"><b>CarbonUp Premium</b>${disc>0?`<span class="badge b-gold">-${disc}%</span>`:''}<button type="button" class="icon-circle" style="width:24px;height:24px;font-size:12px;font-weight:900" onclick="openPremiumHelpModal()">?</button></div>
+              <div class="row" style="gap:6px"><b>URBAN GIFTS Premium</b>${disc>0?`<span class="badge b-gold">-${disc}%</span>`:''}<button type="button" class="icon-circle" style="width:24px;height:24px;font-size:12px;font-weight:900" onclick="openPremiumHelpModal()">?</button></div>
               <div class="muted">${u.isPremium?'Подписка активна • продлить':'Бонус +3 зв./день, цветной ник и приоритет'}</div>
             </div></div>
           </div>
@@ -8723,7 +8723,7 @@ function openReferralHelpModal(){
 }
 function openPremiumHelpModal(){
   openModal(`<div class="modal-dialog">
-    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('crown',15,'#FFD54F')}<span>Что даёт CarbonUp Premium</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('crown',15,'#FFD54F')}<span>Что даёт URBAN GIFTS Premium</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:9px;line-height:1.45">
       <div class="gcard col" style="gap:4px;border-color:rgba(255,193,7,.4)"><b style="color:var(--gold)">1. +3 зв. каждый день</b><div class="muted">Каждый день забирайте +3 зв. кнопкой в верхнем плавающем баннере.</div></div>
       <div class="gcard col" style="gap:4px;border-color:rgba(255,193,7,.4)"><b style="color:var(--gold)">2. Градиентный ник и VIP-значок</b><div class="muted">Настраивайте 2-цветный перелив ника в профиле.</div></div>
@@ -9790,7 +9790,7 @@ async def handle_ton_open(request: web.Request) -> web.Response:
     ton_uri = f"ton://transfer/{urllib.parse.quote(w)}?amount={urllib.parse.quote(amt)}&text={urllib.parse.quote(com)}"
     tk_uri = f"https://app.tonkeeper.com/transfer/{urllib.parse.quote(w)}?amount={urllib.parse.quote(amt)}&text={urllib.parse.quote(com)}"
     html_page = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Оплата {ton_val} TON — CarbonUp</title>
+<title>Оплата {ton_val} TON — URBAN GIFTS</title>
 <style>body{{margin:0;background:#070A11;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
 .box{{max-width:420px;width:100%;background:#131B2E;border:1px solid #2E3B59;border-radius:22px;padding:20px;text-align:center}}
 .btn{{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:10px}}
@@ -9811,7 +9811,7 @@ async def handle_tg_wallet_pay(request: web.Request) -> web.Response:
     com = html_lib.escape(str(request.query.get("comment") or ""))
     ton_val = html_lib.escape(str(request.query.get("ton") or "1"))
     html_page = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Telegram Wallet (@wallet) — CarbonUp</title>
+<title>Telegram Wallet (@wallet) — URBAN GIFTS</title>
 <style>body{{margin:0;background:#070A11;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
 .box{{max-width:420px;width:100%;background:#131B2E;border:1px solid #2E3B59;border-radius:22px;padding:20px;text-align:center}}
 .btn{{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:12px}}
