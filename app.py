@@ -88,8 +88,18 @@ REQUIRED_DAILY_ACTIVE_SEC = 180
 PREM_DAILY_STARS = 3.0
 PREM_STARS_PRICE_10D = 120.0
 PREM_STARS_PRICE_30D = 240.0
-MIN_WITHDRAW_STARS = 50.0
+MIN_WITHDRAW_STARS = 100.0
+MIN_WITHDRAW_TON_RUB = 100.0
+MIN_WITHDRAW_NFT_STARS = 300.0
+DEFAULT_GIFT_CASE_DISCOUNT_PCT = 15.0
 PREM_LIFETIME_MS = 9_999_999_999_999
+
+# Optional automated payout credentials (loaded from env / Secrets only)
+TON_PAYOUT_WEBHOOK = os.environ.get("TON_PAYOUT_WEBHOOK", "").strip()
+NFT_PAYOUT_WEBHOOK = os.environ.get("NFT_PAYOUT_WEBHOOK", "").strip()
+AUTO_PAYOUT_WEBHOOK = os.environ.get("AUTO_PAYOUT_WEBHOOK", "").strip()
+AUTO_PAYOUT_SECRET = os.environ.get("AUTO_PAYOUT_SECRET", "").strip()
+TELEGRAM_SENDGIFT_ENABLED = os.environ.get("TELEGRAM_SENDGIFT_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 
 ALL_WEB_PERMS = ["view_dashboard", "view_users", "view_withdrawals", "send_dm", "broadcast"]
 
@@ -104,6 +114,8 @@ BOT_ME_USERNAME: str = BOT_USERNAME
 GIFT_BYTES_CACHE: dict[str, tuple[bytes, str, str]] = {}
 SVG_ART_CACHE: dict[str, tuple[bytes, str]] = {}
 AVATAR_CACHE: dict[int, tuple[bytes, str, str, float]] = {}
+LIVE_GIFT_MARKET_STARS: dict[str, float] = {}
+LIVE_GIFT_MARKET_TON: dict[str, float] = {}
 CACHE_LOCK = threading.RLock()
 MEM_CACHE: dict[str, tuple[float, Any]] = {}
 
@@ -133,41 +145,42 @@ DEFAULT_PERMS: dict[str, Any] = {
     "maxBanHours": 168,
 }
 
-# 20 Official-style Telegram NFT Gifts (withdrawable manually)
+# 20 Official Telegram NFT Collectible Gifts (withdrawable when >= 300 stars; prices synced with Fragment/MRKT)
 TG_NFT_GIFTS = [
-    {"slug": "plush_pepe", "title": "Plush Pepe", "rarity": "MYTHIC", "stars": 4200, "c1": "#10B981", "c2": "#34D399", "shape": "crown_orb"},
-    {"slug": "durovs_cap", "title": "Durov's Cap", "rarity": "MYTHIC", "stars": 3500, "c1": "#2563EB", "c2": "#38BDF8", "shape": "cap"},
-    {"slug": "precious_peach", "title": "Precious Peach", "rarity": "LEGENDARY", "stars": 1850, "c1": "#FB923C", "c2": "#F472B6", "shape": "orb"},
-    {"slug": "loot_bag", "title": "Loot Bag", "rarity": "LEGENDARY", "stars": 1600, "c1": "#F59E0B", "c2": "#FACC15", "shape": "bag"},
-    {"slug": "astral_shard", "title": "Astral Shard", "rarity": "LEGENDARY", "stars": 1450, "c1": "#7C3AED", "c2": "#22D3EE", "shape": "shard"},
-    {"slug": "scared_cat", "title": "Scared Cat", "rarity": "EPIC", "stars": 920, "c1": "#EC4899", "c2": "#A855F7", "shape": "cat"},
-    {"slug": "mini_oscar", "title": "Mini Oscar", "rarity": "EPIC", "stars": 840, "c1": "#EAB308", "c2": "#FDE047", "shape": "trophy"},
-    {"slug": "ion_gem", "title": "Ion Gem", "rarity": "EPIC", "stars": 780, "c1": "#06B6D4", "c2": "#3B82F6", "shape": "gem"},
-    {"slug": "swiss_watch", "title": "Swiss Watch", "rarity": "EPIC", "stars": 720, "c1": "#64748B", "c2": "#FACC15", "shape": "watch"},
-    {"slug": "eternal_rose", "title": "Eternal Rose", "rarity": "RARE", "stars": 480, "c1": "#E11D48", "c2": "#FB7185", "shape": "rose"},
-    {"slug": "signet_ring", "title": "Signet Ring", "rarity": "RARE", "stars": 430, "c1": "#D97706", "c2": "#FCD34D", "shape": "ring"},
-    {"slug": "vintage_cigar", "title": "Vintage Cigar", "rarity": "RARE", "stars": 390, "c1": "#92400E", "c2": "#F59E0B", "shape": "shard"},
-    {"slug": "crystal_ball", "title": "Crystal Ball", "rarity": "RARE", "stars": 350, "c1": "#6366F1", "c2": "#22D3EE", "shape": "orb"},
-    {"slug": "magic_potion", "title": "Magic Potion", "rarity": "RARE", "stars": 310, "c1": "#A855F7", "c2": "#F472B6", "shape": "potion"},
-    {"slug": "spy_agaric", "title": "Spy Agaric", "rarity": "UNCOMMON", "stars": 240, "c1": "#EF4444", "c2": "#FCA5A5", "shape": "orb"},
-    {"slug": "perfumed_bottle", "title": "Perfumed Bottle", "rarity": "UNCOMMON", "stars": 210, "c1": "#0EA5E9", "c2": "#67E8F9", "shape": "potion"},
-    {"slug": "toy_bear", "title": "Toy Bear", "rarity": "UNCOMMON", "stars": 180, "c1": "#B45309", "c2": "#FBBF24", "shape": "bear"},
-    {"slug": "diamond_ring", "title": "Diamond Ring", "rarity": "UNCOMMON", "stars": 165, "c1": "#38BDF8", "c2": "#E0F2FE", "shape": "ring"},
-    {"slug": "electric_skull", "title": "Electric Skull", "rarity": "UNCOMMON", "stars": 145, "c1": "#22D3EE", "c2": "#818CF8", "shape": "shard"},
-    {"slug": "kissed_frog", "title": "Kissed Frog", "rarity": "UNCOMMON", "stars": 130, "c1": "#22C55E", "c2": "#A3E635", "shape": "crown_orb"},
+    {"slug": "plush_pepe", "title": "Plush Pepe", "rarity": "MYTHIC", "stars": 4800, "c1": "#10B981", "c2": "#34D399", "shape": "crown_orb"},
+    {"slug": "durovs_cap", "title": "Durov's Cap", "rarity": "MYTHIC", "stars": 3900, "c1": "#2563EB", "c2": "#38BDF8", "shape": "cap"},
+    {"slug": "precious_peach", "title": "Precious Peach", "rarity": "LEGENDARY", "stars": 2100, "c1": "#FB923C", "c2": "#F472B6", "shape": "orb"},
+    {"slug": "loot_bag", "title": "Loot Bag", "rarity": "LEGENDARY", "stars": 1750, "c1": "#F59E0B", "c2": "#FACC15", "shape": "bag"},
+    {"slug": "astral_shard", "title": "Astral Shard", "rarity": "LEGENDARY", "stars": 1550, "c1": "#7C3AED", "c2": "#22D3EE", "shape": "shard"},
+    {"slug": "scared_cat", "title": "Scared Cat", "rarity": "EPIC", "stars": 980, "c1": "#EC4899", "c2": "#A855F7", "shape": "cat"},
+    {"slug": "mini_oscar", "title": "Mini Oscar", "rarity": "EPIC", "stars": 890, "c1": "#EAB308", "c2": "#FDE047", "shape": "trophy"},
+    {"slug": "ion_gem", "title": "Ion Gem", "rarity": "EPIC", "stars": 820, "c1": "#06B6D4", "c2": "#3B82F6", "shape": "gem"},
+    {"slug": "swiss_watch", "title": "Swiss Watch", "rarity": "EPIC", "stars": 760, "c1": "#64748B", "c2": "#FACC15", "shape": "watch"},
+    {"slug": "eternal_rose", "title": "Eternal Rose", "rarity": "RARE", "stars": 520, "c1": "#E11D48", "c2": "#FB7185", "shape": "rose"},
+    {"slug": "signet_ring", "title": "Signet Ring", "rarity": "RARE", "stars": 460, "c1": "#D97706", "c2": "#FCD34D", "shape": "ring"},
+    {"slug": "vintage_cigar", "title": "Vintage Cigar", "rarity": "RARE", "stars": 410, "c1": "#92400E", "c2": "#F59E0B", "shape": "shard"},
+    {"slug": "crystal_ball", "title": "Crystal Ball", "rarity": "RARE", "stars": 360, "c1": "#6366F1", "c2": "#22D3EE", "shape": "orb"},
+    {"slug": "magic_potion", "title": "Magic Potion", "rarity": "RARE", "stars": 330, "c1": "#A855F7", "c2": "#F472B6", "shape": "potion"},
+    {"slug": "spy_agaric", "title": "Spy Agaric", "rarity": "UNCOMMON", "stars": 260, "c1": "#EF4444", "c2": "#FCA5A5", "shape": "orb"},
+    {"slug": "perfumed_bottle", "title": "Perfumed Bottle", "rarity": "UNCOMMON", "stars": 230, "c1": "#0EA5E9", "c2": "#67E8F9", "shape": "potion"},
+    {"slug": "toy_bear", "title": "Toy Bear", "rarity": "UNCOMMON", "stars": 195, "c1": "#B45309", "c2": "#FBBF24", "shape": "bear"},
+    {"slug": "diamond_ring", "title": "Diamond Ring", "rarity": "UNCOMMON", "stars": 175, "c1": "#38BDF8", "c2": "#E0F2FE", "shape": "ring"},
+    {"slug": "electric_skull", "title": "Electric Skull", "rarity": "UNCOMMON", "stars": 160, "c1": "#22D3EE", "c2": "#818CF8", "shape": "shard"},
+    {"slug": "kissed_frog", "title": "Kissed Frog", "rarity": "UNCOMMON", "stars": 145, "c1": "#22C55E", "c2": "#A3E635", "shape": "crown_orb"},
 ]
 
-# 9 Regular Telegram Gifts (sellable inside the app for ⭐)
+# 10 Regular Telegram Shop Gifts (exact official TG Star shop prices & gift IDs)
 TG_REGULAR_GIFTS = [
-    {"slug": "reg_bear", "title": "Мишка", "rarity": "COMMON", "stars": 15, "c1": "#D97706", "c2": "#FCD34D", "shape": "bear"},
-    {"slug": "reg_heart", "title": "Сердечко", "rarity": "COMMON", "stars": 15, "c1": "#EF4444", "c2": "#FB7185", "shape": "heart"},
-    {"slug": "reg_rose", "title": "Роза", "rarity": "COMMON", "stars": 25, "c1": "#E11D48", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "reg_giftbox", "title": "Подарок", "rarity": "COMMON", "stars": 25, "c1": "#3B82F6", "c2": "#22D3EE", "shape": "bag"},
-    {"slug": "reg_cake", "title": "Тортик", "rarity": "UNCOMMON", "stars": 50, "c1": "#F59E0B", "c2": "#F472B6", "shape": "orb"},
-    {"slug": "reg_bouquet", "title": "Букет", "rarity": "UNCOMMON", "stars": 50, "c1": "#10B981", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "reg_champagne", "title": "Шампанское", "rarity": "UNCOMMON", "stars": 50, "c1": "#EAB308", "c2": "#22D3EE", "shape": "potion"},
-    {"slug": "reg_ring", "title": "Кольцо", "rarity": "RARE", "stars": 100, "c1": "#38BDF8", "c2": "#A78BFA", "shape": "ring"},
-    {"slug": "reg_trophy", "title": "Кубок", "rarity": "RARE", "stars": 100, "c1": "#FACC15", "c2": "#FB923C", "shape": "trophy"},
+    {"slug": "reg_bear", "title": "Мишка", "rarity": "COMMON", "stars": 15, "tg_gift_id": "5170233102089322756", "c1": "#D97706", "c2": "#FCD34D", "shape": "bear"},
+    {"slug": "reg_heart", "title": "Сердечко", "rarity": "COMMON", "stars": 15, "tg_gift_id": "5170145012310081615", "c1": "#EF4444", "c2": "#FB7185", "shape": "heart"},
+    {"slug": "reg_rose", "title": "Роза", "rarity": "COMMON", "stars": 25, "tg_gift_id": "5168103777563050263", "c1": "#E11D48", "c2": "#F472B6", "shape": "rose"},
+    {"slug": "reg_giftbox", "title": "Подарок", "rarity": "COMMON", "stars": 25, "tg_gift_id": "5170250947678437525", "c1": "#3B82F6", "c2": "#22D3EE", "shape": "bag"},
+    {"slug": "reg_cake", "title": "Тортик", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170144170496491616", "c1": "#F59E0B", "c2": "#F472B6", "shape": "orb"},
+    {"slug": "reg_bouquet", "title": "Букет", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170314324215857265", "c1": "#10B981", "c2": "#F472B6", "shape": "rose"},
+    {"slug": "reg_rocket", "title": "Ракета", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170564780938756245", "c1": "#38BDF8", "c2": "#F97316", "shape": "rocket"},
+    {"slug": "reg_champagne", "title": "Шампанское", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "6028601630662853006", "c1": "#EAB308", "c2": "#22D3EE", "shape": "potion"},
+    {"slug": "reg_ring", "title": "Кольцо", "rarity": "RARE", "stars": 100, "tg_gift_id": "5170690322832818290", "c1": "#38BDF8", "c2": "#A78BFA", "shape": "ring"},
+    {"slug": "reg_trophy", "title": "Кубок", "rarity": "RARE", "stars": 100, "tg_gift_id": "5170521118301225164", "c1": "#FACC15", "c2": "#FB923C", "shape": "trophy"},
 ]
 
 ALL_GIFT_PRESETS = {g["slug"]: g for g in (TG_NFT_GIFTS + TG_REGULAR_GIFTS)}
@@ -350,6 +363,10 @@ FRAGMENT_GIFT_SLUGS = {
     g["slug"]: f"https://nft.fragment.com/gift/{g['slug'].replace('_', '')}-1.medium.jpg"
     for g in TG_NFT_GIFTS
 }
+FRAGMENT_PRICE_NAMES = {
+    g["slug"]: g["title"].lower()
+    for g in TG_NFT_GIFTS
+}
 CHANGES_GIFT_URLS = {
     "reg_bear": "https://cdn.changes.tg/gifts/id/5170233102089322756/Original.png",
     "reg_heart": "https://cdn.changes.tg/gifts/id/5170145012310081615/Original.png",
@@ -357,10 +374,26 @@ CHANGES_GIFT_URLS = {
     "reg_giftbox": "https://cdn.changes.tg/gifts/id/5170250947678437525/Original.png",
     "reg_cake": "https://cdn.changes.tg/gifts/id/5170144170496491616/Original.png",
     "reg_bouquet": "https://cdn.changes.tg/gifts/id/5170314324215857265/Original.png",
+    "reg_rocket": "https://cdn.changes.tg/gifts/id/5170564780938756245/Original.png",
     "reg_champagne": "https://cdn.changes.tg/gifts/id/6028601630662853006/Original.png",
     "reg_ring": "https://cdn.changes.tg/gifts/id/5170690322832818290/Original.png",
     "reg_trophy": "https://cdn.changes.tg/gifts/id/5170521118301225164/Original.png",
 }
+GIFT_IMAGE_CANDIDATES: dict[str, list[str]] = {}
+for _ng in TG_NFT_GIFTS:
+    _slug_clean = _ng["slug"].replace("_", "")
+    GIFT_IMAGE_CANDIDATES[_ng["slug"]] = [
+        f"https://nft.fragment.com/gift/{_slug_clean}-1.medium.jpg",
+        f"https://nft.fragment.com/gift/{_slug_clean}-1.large.jpg",
+        f"https://cdn.changes.tg/gifts/originals/{_slug_clean}/Original.png",
+    ]
+for _rg in TG_REGULAR_GIFTS:
+    _gid = _rg["tg_gift_id"]
+    GIFT_IMAGE_CANDIDATES[_rg["slug"]] = [
+        f"https://cdn.changes.tg/gifts/id/{_gid}/Original.png",
+        f"https://cdn.changes.tg/gifts/id/{_gid}/512.png",
+        f"https://cdn.changes.tg/gifts/id/{_gid}/128.png",
+    ]
 
 
 def build_gift_art_svg(slug: str) -> str:
@@ -449,6 +482,8 @@ def build_gift_art_svg(slug: str) -> str:
         inner = f'<circle cx="70" cy="78" r="28" fill="url(#mg_{s})" stroke="{c2}" stroke-width="3"/><path d="M46 44l11 9 13-14 13 14 11-9-4 16H50l-4-16z" fill="#FFD54F" stroke="#FEF08A" stroke-width="2"/><circle cx="60" cy="74" r="4" fill="#FFF"/><circle cx="80" cy="74" r="4" fill="#FFF"/>'
     elif shape_kind == "shard":
         inner = f'<polygon points="70,20 104,60 70,116 36,60" fill="url(#mg_{s})" stroke="{c2}" stroke-width="3"/><path d="M70 20v96M36 60h68" stroke="#FFF" stroke-opacity=".4" stroke-width="2"/>'
+    elif shape_kind == "rocket":
+        inner = f'<path d="M70 20c14 14 20 34 20 56H50c0-22 6-42 20-56z" fill="url(#mg_{s})" stroke="{c2}" stroke-width="3"/><path d="M50 64l-14 16h14M90 64l14 16H90" fill="{c2}"/><circle cx="70" cy="48" r="8" fill="#E0F2FE"/><path d="M62 82l8 22 8-22z" fill="#FFD54F"/>'
     else:
         inner = f'<circle cx="70" cy="70" r="35" fill="url(#mg_{s})" stroke="{c2}" stroke-width="3"/><circle cx="56" cy="56" r="9" fill="#FFF" fill-opacity=".28"/>'
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" fill="none">
@@ -473,36 +508,46 @@ def get_cached_svg_art(slug: str) -> tuple[bytes, str]:
     return raw, etag
 
 
+async def fetch_gift_image_to_cache(slug: str) -> Optional[tuple[bytes, str, str]]:
+    if HTTP_SESSION is None:
+        return None
+    cached = GIFT_BYTES_CACHE.get(slug)
+    if cached:
+        return cached
+    urls = GIFT_IMAGE_CANDIDATES.get(slug) or []
+    for url in urls:
+        try:
+            async with HTTP_SESSION.get(
+                url,
+                timeout=aiohttp.ClientTimeout(total=8),
+                headers={"User-Agent": "Mozilla/5.0"},
+            ) as resp:
+                if resp.status == 200:
+                    ct = str(resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                    if ct.startswith("image/"):
+                        body = await resp.read()
+                        if len(body) > 512:
+                            etag = f'"cu-img-{hashlib.sha1(body).hexdigest()[:12]}"'
+                            val = (body, ct, etag)
+                            GIFT_BYTES_CACHE[slug] = val
+                            return val
+        except Exception:
+            pass
+    return None
+
+
 async def prewarm_gift_art() -> None:
     if HTTP_SESSION is None:
         return
-    targets: list[tuple[str, str]] = []
-    for k, u in FRAGMENT_GIFT_SLUGS.items():
-        targets.append((k, u))
-    for k, u in CHANGES_GIFT_URLS.items():
-        targets.append((k, u))
+    slugs = list(GIFT_IMAGE_CANDIDATES.keys())
     sem = asyncio.Semaphore(10)
 
-    async def _fetch_one(slug: str, url: str) -> None:
+    async def _fetch_one(slug: str) -> None:
         async with sem:
-            try:
-                async with HTTP_SESSION.get(
-                    url,
-                    timeout=aiohttp.ClientTimeout(total=8),
-                    headers={"User-Agent": "Mozilla/5.0"},
-                ) as resp:
-                    if resp.status == 200:
-                        ct = str(resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                        if ct.startswith("image/"):
-                            body = await resp.read()
-                            if len(body) > 512:
-                                etag = f'"cu-img-{hashlib.sha1(body).hexdigest()[:12]}"'
-                                GIFT_BYTES_CACHE[slug] = (body, ct, etag)
-            except Exception:
-                pass
+            await fetch_gift_image_to_cache(slug)
 
-    await asyncio.gather(*(_fetch_one(k, u) for k, u in targets), return_exceptions=True)
-    log.info("Gift art cache prewarmed: %d/%d real collectibles", len(GIFT_BYTES_CACHE), len(targets))
+    await asyncio.gather(*(_fetch_one(s) for s in slugs), return_exceptions=True)
+    log.info("Gift art cache prewarmed: %d/%d real collectibles", len(GIFT_BYTES_CACHE), len(slugs))
 
 # ==============================================================================
 # 3. GENERAL HELPERS, AUTH, SECURITY & ECONOMY MATH
@@ -712,9 +757,10 @@ PROFILE_COLS = (
     "referral_code, referred_by_uid, referred_at, referral_4d_prem_paid, referral_earned_stars, "
     "streak_days, last_streak_date, today_active_sec, today_active_date, streak_milestones_json, "
     "last_streak_bonus_date, has_avatar_flag, warnings_count, avatar_accent, nick_color_1, "
-    "nick_color_2, active_bg_id, bg_crops_json, tg_user_id, ban_flag, ban_reason, ban_until_ms, "
+    "nick_color_2, tg_user_id, ban_flag, ban_reason, ban_until_ms, "
     "device_model, device_os, device_shell, last_wifi_ssid, wifi_history_json, privacy_online, "
-    "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, joined_stamp"
+    "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, joined_stamp, "
+    "net_profit_stars, bait_debt_stars"
 )
 PROFILE_COLS_AUTH = f"{PROFILE_COLS}, cipher_key"
 PROFILE_COLS_P = ", ".join(f"p.{c.strip()}" for c in PROFILE_COLS.split(","))
@@ -1207,14 +1253,28 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS ton_rub_rate DOUBLE PRECISION NOT NULL DEFAULT 250.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS rates_updated_at BIGINT NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS rates_source TEXT NOT NULL DEFAULT '';
-            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS min_withdraw_stars DOUBLE PRECISION NOT NULL DEFAULT 50.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS min_withdraw_stars DOUBLE PRECISION NOT NULL DEFAULT 100.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS prem_stars_10d DOUBLE PRECISION NOT NULL DEFAULT 120.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS prem_stars_30d DOUBLE PRECISION NOT NULL DEFAULT 240.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS smart_economy_flag BOOLEAN NOT NULL DEFAULT TRUE;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS smart_house_margin_pct DOUBLE PRECISION NOT NULL DEFAULT 25.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS smart_pool_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS smart_bait_chance_pct DOUBLE PRECISION NOT NULL DEFAULT 20.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS auto_withdrawals_flag BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS gift_market_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS price_discount_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
+            ALTER TABLE carbonup_withdrawals ADD COLUMN IF NOT EXISTS auto_tx_ref TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_b64 TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_name TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS has_media_flag BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS has_avatar_flag BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS warnings_count INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS net_profit_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS bait_debt_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
+
+            UPDATE carbonup_system_config
+            SET min_withdraw_stars = 100.0
+            WHERE cfg_uid = 1 AND min_withdraw_stars < 100.0;
 
             UPDATE carbonup_system_config
             SET gram_rub_rate = 0.45
@@ -1244,6 +1304,19 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_cu_notices_u_c ON carbonup_user_notices(user_id, created_at DESC);
             """)
 
+            cur.execute("SELECT gift_market_json FROM carbonup_system_config WHERE cfg_uid=1")
+            gm_row = cur.fetchone() or {}
+            gm_parsed = safe_json_loads(gm_row.get("gift_market_json"), {})
+            if isinstance(gm_parsed, dict):
+                stars_map = gm_parsed.get("stars") if isinstance(gm_parsed.get("stars"), dict) else {}
+                ton_map = gm_parsed.get("ton") if isinstance(gm_parsed.get("ton"), dict) else {}
+                for k, v in stars_map.items():
+                    if float(v or 0) > 0:
+                        LIVE_GIFT_MARKET_STARS[str(k)] = round(float(v), 2)
+                for k, v in ton_map.items():
+                    if float(v or 0) > 0:
+                        LIVE_GIFT_MARKET_TON[str(k)] = round(float(v), 4)
+
             if not RUNTIME_PUBLIC_URL:
                 cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='runtime_public_url'")
                 rpu = cur.fetchone()
@@ -1257,9 +1330,9 @@ def init_db() -> None:
                 for c in STARTER_CASES:
                     cur.execute(
                         """INSERT INTO carbonup_cases
-                        (title, subtitle, badge_text, price_stars, accent_color, image_url, is_active, sort_order, created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING id""",
-                        (c["title"], c["subtitle"], c["badge_text"], c["price_stars"], c["accent_color"], c["image_url"], c["sort_order"], ts),
+                        (title, subtitle, badge_text, price_stars, accent_color, image_url, price_discount_pct, is_active, sort_order, created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING id""",
+                        (c["title"], c["subtitle"], c["badge_text"], c["price_stars"], c["accent_color"], c["image_url"], DEFAULT_GIFT_CASE_DISCOUNT_PCT, c["sort_order"], ts),
                     )
                     cid = cur.fetchone()["id"]
                     for p in c["prizes"]:
@@ -1328,14 +1401,124 @@ def is_admin_claimable(cur) -> bool:
     return claimable
 
 
-def get_shop_bgs_cached(cur) -> tuple[list[dict[str, Any]], dict[int, str]]:
-    cached = cache_get("shop_bgs")
-    if cached is not None:
-        return cached
-    cur.execute("SELECT * FROM carbonup_shop_backgrounds ORDER BY id DESC")
-    rows = cur.fetchall()
-    url_map = {int(r["id"]): str(r.get("image_url") or "") for r in rows}
-    return cache_set("shop_bgs", (rows, url_map), 60.0)
+def get_gift_market_stars(slug: str, fallback: float = 25.0) -> float:
+    if slug and slug in LIVE_GIFT_MARKET_STARS:
+        v = float(LIVE_GIFT_MARKET_STARS[slug])
+        if v > 0:
+            return round(v, 2)
+    preset = ALL_GIFT_PRESETS.get(slug)
+    if preset and float(preset.get("stars") or 0) > 0:
+        return float(preset["stars"])
+    return max(1.0, float(fallback or 25.0))
+
+
+def get_gift_market_ton(slug: str) -> float:
+    if slug and slug in LIVE_GIFT_MARKET_TON:
+        return round(float(LIVE_GIFT_MARKET_TON[slug]), 3)
+    return 0.0
+
+
+def compute_case_prize_stars(prize_type: str, gift_slug: str, manual_val: float, discount_pct: float = DEFAULT_GIFT_CASE_DISCOUNT_PCT) -> float:
+    pt = str(prize_type or "REGULAR_GIFT").upper()
+    if pt in ("NFT_GIFT", "REGULAR_GIFT") and gift_slug:
+        market = get_gift_market_stars(gift_slug, manual_val)
+        disc = max(0.0, min(60.0, float(discount_pct if discount_pct is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT)))
+        return max(1.0, round(market * (1.0 - disc / 100.0), 2))
+    return max(1.0, round(float(manual_val or 0.0), 2))
+
+
+async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
+    if HTTP_SESSION is None or not DATABASE_URL:
+        return {"ok": False}
+
+    def _load_cfg() -> tuple[float, float, int]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                sc = get_sys_config(cur)
+                gm = safe_json_loads(sc.get("gift_market_json"), {})
+                upd = int(gm.get("updatedAt") or 0) if isinstance(gm, dict) else 0
+                return (
+                    max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE)),
+                    max(0.1, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)),
+                    upd,
+                )
+
+    ton_rub, spr, last_upd = await run_db(_load_cfg)
+    if not force and last_upd and (now_ms() - last_upd) < 900_000 and len(LIVE_GIFT_MARKET_STARS) >= 10:
+        return {"ok": True, "cached": True}
+
+    new_ton: dict[str, float] = {}
+    new_stars: dict[str, float] = {}
+
+    # 1. Fetch Fragment gift market floor prices in TON
+    try:
+        async with HTTP_SESSION.get(
+            "https://nft.fragment.com/gifts",
+            timeout=aiohttp.ClientTimeout(total=10),
+            headers={"User-Agent": "Mozilla/5.0"},
+        ) as resp:
+            if resp.status == 200:
+                html_txt = await resp.text()
+                for slug, frag_name in FRAGMENT_PRICE_NAMES.items():
+                    pat = rf'href="/gifts/{re.escape(frag_name)}[^"]*"[\s\S]{{0,900}}?icon-ton[^>]*>[\s\S]{{0,60}}?([0-9]+(?:[.,][0-9]+)?)'
+                    m = re.search(pat, html_txt, re.I)
+                    if not m:
+                        pat2 = rf'/{re.escape(frag_name)}[\s\S]{{0,600}}?([0-9]+(?:[.,][0-9]+)?)\s*TON'
+                        m = re.search(pat2, html_txt, re.I)
+                    if m:
+                        tval = float(m.group(1).replace(",", "."))
+                        if 0.1 <= tval <= 5000:
+                            new_ton[slug] = round(tval, 3)
+                            st_eq = round(max(15.0, tval * ton_rub * spr), 2)
+                            new_stars[slug] = st_eq
+    except Exception as e:
+        log.debug("Fragment gift prices fetch skipped: %s", e)
+
+    # 2. Fetch Telegram Bot gift star counts / changes.tg regular catalog
+    try:
+        async with HTTP_SESSION.get(
+            "https://api.changes.tg/gifts",
+            timeout=aiohttp.ClientTimeout(total=10),
+            headers={"User-Agent": "Mozilla/5.0"},
+        ) as resp:
+            if resp.status == 200:
+                js = await resp.json(content_type=None)
+                if isinstance(js, list):
+                    title_to_reg = {g["title"].lower(): g["slug"] for g in TG_REGULAR_GIFTS}
+                    for item in js:
+                        if not isinstance(item, dict):
+                            continue
+                        nm = str(item.get("name") or item.get("title") or "").strip().lower()
+                        sc_val = float(item.get("star_count") or item.get("stars") or 0)
+                        if sc_val > 0 and nm in title_to_reg:
+                            new_stars[title_to_reg[nm]] = round(sc_val, 2)
+    except Exception:
+        pass
+
+    # Fallback/seed defaults for any gifts missing from remote scrape using realistic TON/Stars table
+    for g in TG_NFT_GIFTS + TG_REGULAR_GIFTS:
+        sl = g["slug"]
+        if sl not in new_stars:
+            new_stars[sl] = float(g["stars"])
+        if sl.startswith("reg_") is False and sl not in new_ton:
+            new_ton[sl] = round(new_stars[sl] / max(1.0, ton_rub * spr), 2)
+
+    LIVE_GIFT_MARKET_STARS.update(new_stars)
+    LIVE_GIFT_MARKET_TON.update(new_ton)
+    ts = now_ms()
+    payload = {"stars": new_stars, "ton": new_ton, "updatedAt": ts, "source": "Fragment/TG Market"}
+
+    def _save_gm() -> None:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE carbonup_system_config SET gift_market_json=%s WHERE cfg_uid=1",
+                    (json.dumps(payload, ensure_ascii=False),),
+                )
+                cache_del("sys_config", "cases_bundle")
+
+    await run_db(_save_gm)
+    return {"ok": True, "count": len(new_stars)}
 
 
 def get_cases_cached(cur) -> tuple[list[dict[str, Any]], dict[int, list[dict[str, Any]]], dict[int, dict[str, Any]], dict[int, list[dict[str, Any]]]]:
@@ -1344,19 +1527,34 @@ def get_cases_cached(cur) -> tuple[list[dict[str, Any]], dict[int, list[dict[str
         return cached
     cur.execute("SELECT * FROM carbonup_cases ORDER BY sort_order ASC, id ASC")
     cases_rows = cur.fetchall()
+    disc_by_case = {int(c["id"]): float(c.get("price_discount_pct") if c.get("price_discount_pct") is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT) for c in cases_rows}
     cur.execute("SELECT * FROM carbonup_case_prizes ORDER BY stars_value ASC, id ASC")
     all_prizes = cur.fetchall()
     ser_by_case: dict[int, list[dict[str, Any]]] = {}
     raw_by_case: dict[int, list[dict[str, Any]]] = {}
     for p in all_prizes:
         cid = int(p["case_id"])
-        raw_by_case.setdefault(cid, []).append(p)
+        disc = disc_by_case.get(cid, DEFAULT_GIFT_CASE_DISCOUNT_PCT)
+        gslug = p.get("gift_slug") or ""
+        ptype = str(p.get("prize_type") or "REGULAR_GIFT").upper()
+        manual_val = float(p.get("stars_value") or 0.0)
+        eff_stars = compute_case_prize_stars(ptype, gslug, manual_val, disc)
+        market_stars = get_gift_market_stars(gslug, eff_stars) if ptype in ("NFT_GIFT", "REGULAR_GIFT") and gslug else eff_stars
+        p_copy = dict(p)
+        p_copy["stars_value"] = eff_stars
+        p_copy["market_stars"] = market_stars
+        raw_by_case.setdefault(cid, []).append(p_copy)
         ser_by_case.setdefault(cid, []).append({
-            "id": int(p["id"]), "caseId": cid, "prizeType": p["prize_type"],
-            "giftSlug": p.get("gift_slug") or "", "title": p["title"], "rarity": p.get("rarity") or "COMMON",
-            "starsValue": round(float(p.get("stars_value") or 0.0), 2), "premDays": int(p.get("prem_days") or 0),
+            "id": int(p["id"]), "caseId": cid, "prizeType": ptype,
+            "giftSlug": gslug, "title": p["title"], "rarity": p.get("rarity") or "COMMON",
+            "starsValue": eff_stars, "marketStars": market_stars,
+            "priceDiscountPct": disc if ptype in ("NFT_GIFT", "REGULAR_GIFT") else 0.0,
+            "premDays": int(p.get("prem_days") or 0),
             "weight": int(p.get("weight") or 100), "imageUrl": p.get("image_url") or "/api/gift-art/stars_pack",
         })
+    for cid_k in ser_by_case:
+        ser_by_case[cid_k].sort(key=lambda x: (float(x["starsValue"]), int(x["id"])))
+        raw_by_case[cid_k].sort(key=lambda x: (float(x["stars_value"]), int(x["id"])))
     cases_map = {int(c["id"]): c for c in cases_rows}
     return cache_set("cases_bundle", (cases_rows, ser_by_case, cases_map, raw_by_case), 30.0)
 
@@ -1412,28 +1610,29 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
     except Exception:
         pass
 
-    if not gram_rub:
+    if not ton_rub or not gram_rub:
         try:
             async with HTTP_SESSION.get(
-                f"https://api.geckoterminal.com/api/v2/simple/networks/ton/token_price/{gram_addr}",
-                timeout=aiohttp.ClientTimeout(total=8),
-            ) as resp:
-                if resp.status == 200:
-                    gd = await resp.json(content_type=None)
-                    usd_str = (((gd.get("data") or {}).get("attributes") or {}).get("token_prices") or {}).get(gram_addr)
-                    if usd_str and float(usd_str) > 0:
-                        usd_rate = 85.0
+                "https://api.coingecko.com/api/v3/simple/price?ids=tether,the-open-network&vs_currencies=rub",
+                timeout=aiohttp.ClientTimeout(total=6),
+            ) as cr:
+                if cr.status == 200:
+                    cd = await cr.json(content_type=None)
+                    if not ton_rub and ((cd.get("the-open-network") or {}).get("rub")):
+                        ton_rub = float(cd["the-open-network"]["rub"])
+                        source = source or "CoinGecko"
+                    usd_rate = float(((cd.get("tether") or {}).get("rub")) or 85.0)
+                    if not gram_rub:
                         async with HTTP_SESSION.get(
-                            "https://api.coingecko.com/api/v3/simple/price?ids=tether,the-open-network&vs_currencies=rub",
-                            timeout=aiohttp.ClientTimeout(total=6),
-                        ) as cr:
-                            if cr.status == 200:
-                                cd = await cr.json(content_type=None)
-                                usd_rate = float(((cd.get("tether") or {}).get("rub")) or 85.0)
-                                if not ton_rub and ((cd.get("the-open-network") or {}).get("rub")):
-                                    ton_rub = float(cd["the-open-network"]["rub"])
-                        gram_rub = float(usd_str) * usd_rate
-                        source = "GeckoTerminal"
+                            f"https://api.geckoterminal.com/api/v2/simple/networks/ton/token_price/{gram_addr}",
+                            timeout=aiohttp.ClientTimeout(total=8),
+                        ) as gr_resp:
+                            if gr_resp.status == 200:
+                                gd = await gr_resp.json(content_type=None)
+                                usd_str = (((gd.get("data") or {}).get("attributes") or {}).get("token_prices") or {}).get(gram_addr)
+                                if usd_str and float(usd_str) > 0:
+                                    gram_rub = float(usd_str) * usd_rate
+                                    source = source or "GeckoTerminal"
         except Exception:
             pass
 
@@ -1454,8 +1653,16 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
                     sc_new = get_sys_config(cur)
                     return {"ok": True, "settings": serialize_settings(sc_new)}
 
-        return await run_db(_save_rates)
-    return {"ok": False}
+        res = await run_db(_save_rates)
+        try:
+            await fetch_live_gift_prices(force)
+        except Exception:
+            pass
+        return res
+    try:
+        await fetch_live_gift_prices(force)
+    except Exception:
+        pass
     return {"ok": False}
 
 
@@ -1463,12 +1670,15 @@ async def live_rates_loop() -> None:
     while True:
         try:
             await fetch_live_crypto_rates(False)
+            await fetch_live_gift_prices(False)
         except Exception:
             pass
         await asyncio.sleep(300)
 
 
 def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
+    gm = safe_json_loads(row.get("gift_market_json"), {})
+    gm_upd = int(gm.get("updatedAt") or 0) if isinstance(gm, dict) else 0
     return {
         "maintenanceEnabled": bool(row.get("maint_flag")),
         "maintenanceAllowModerators": bool(row.get("maint_mod_flag")),
@@ -1501,14 +1711,25 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "premDailyStars": PREM_DAILY_STARS,
         "premStars10d": float(row.get("prem_stars_10d") or PREM_STARS_PRICE_10D),
         "premStars30d": float(row.get("prem_stars_30d") or PREM_STARS_PRICE_30D),
-        "minWithdrawStars": float(row.get("min_withdraw_stars") or MIN_WITHDRAW_STARS),
+        "minWithdrawStars": max(MIN_WITHDRAW_STARS, float(row.get("min_withdraw_stars") or MIN_WITHDRAW_STARS)),
+        "minWithdrawTonRub": MIN_WITHDRAW_TON_RUB,
+        "minWithdrawNftStars": MIN_WITHDRAW_NFT_STARS,
+        "defaultCaseDiscountPct": DEFAULT_GIFT_CASE_DISCOUNT_PCT,
         "houseEdgePct": float(row.get("house_edge_pct") or 12.0),
         "maxPayoutRatio": float(row.get("max_payout_ratio") or 0.40),
         "minReserveStars": float(row.get("min_reserve_stars") or 250.0),
-        "luckyWinBoostPct": float(row.get("lucky_win_boost_pct") or 15.0),
+        "luckyWinBoostPct": float(row.get("lucky_win_boost_pct") or 0.0),
         "economyTotalIn": round(float(row.get("economy_total_in_stars") or 0.0), 2),
         "economyTotalOut": round(float(row.get("economy_total_out_stars") or 0.0), 2),
         "economyReserve": round(float(row.get("economy_reserve_stars") or 0.0), 2),
+        "smartEconomyEnabled": bool(row.get("smart_economy_flag", True)),
+        "smartHouseMarginPct": round(float(row.get("smart_house_margin_pct") or 25.0), 2),
+        "smartPoolStars": round(float(row.get("smart_pool_stars") or 0.0), 2),
+        "smartBaitChancePct": round(float(row.get("smart_bait_chance_pct") or 20.0), 2),
+        "autoWithdrawalsEnabled": bool(row.get("auto_withdrawals_flag", False)),
+        "giftPricesUpdatedAt": gm_upd,
+        "giftMarketStars": {k: v for k, v in LIVE_GIFT_MARKET_STARS.items()},
+        "giftMarketTon": {k: v for k, v in LIVE_GIFT_MARKET_TON.items()},
     }
 
 
@@ -1568,11 +1789,6 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         )
     ))
     warns = int(row.get("warnings_count") or 0)
-    bg_id = row.get("active_bg_id")
-    bg_url = ""
-    if bg_id:
-        _, url_map = get_shop_bgs_cached(cur)
-        bg_url = url_map.get(int(bg_id), "")
     has_av = bool(row.get("has_avatar_flag") or row.get("avatar_b64"))
     stars_bal = round(float(row.get("stars_balance") or 0.0), 2)
     return {
@@ -1606,9 +1822,6 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "avatarAccent": row.get("avatar_accent") or "cyan",
         "nickColor1": row.get("nick_color_1") or "",
         "nickColor2": row.get("nick_color_2") or "",
-        "activeBgId": bg_id,
-        "activeBgUrl": bg_url,
-        "bgCrops": safe_json_loads(row.get("bg_crops_json"), {}),
         "tgUserId": row.get("tg_user_id"),
         "isBanned": is_banned,
         "banReason": row.get("ban_reason") or "",
@@ -1622,6 +1835,8 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "online": bool(row.get("online_flag")) and (now_ms() - int(row.get("last_seen_at") or 0) < 90_000),
         "lastSeenAt": int(row.get("last_seen_at") or 0),
         "createdAt": int(row.get("joined_stamp") or 0),
+        "netProfitStars": round(float(row.get("net_profit_stars") or 0.0), 2),
+        "baitDebtStars": round(float(row.get("bait_debt_stars") or 0.0), 2),
     }
 
 
@@ -1640,6 +1855,7 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
             "id": cid, "title": c["title"], "subtitle": c["subtitle"], "badgeText": c["badge_text"],
             "priceStars": round(float(c["price_stars"]), 2), "accentColor": c["accent_color"],
             "imageUrl": c["image_url"] or "/api/gift-art/case_neon_start", "isActive": bool(c["is_active"]),
+            "priceDiscountPct": round(float(c.get("price_discount_pct") if c.get("price_discount_pct") is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT), 1),
             "sortOrder": int(c["sort_order"] or 0), "openedCount": int(c["opened_count"] or 0),
             "prizes": ser_by_case.get(cid, []),
         })
@@ -1689,20 +1905,6 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
         for r in cur.fetchall()
     ]
 
-    # Shop backgrounds (cached list)
-    cur.execute("SELECT bg_id FROM carbonup_user_backgrounds WHERE user_id=%s", (uid,))
-    owned = {int(r["bg_id"]) for r in cur.fetchall()}
-    bg_rows, _ = get_shop_bgs_cached(cur)
-    active_bg = u_row.get("active_bg_id")
-    bgs_out = [
-        {
-            "id": int(r["id"]), "title": r["title"], "priceStars": float(r["price_stars"]),
-            "priceRub": float(r["price_rub"]), "imageUrl": r["image_url"],
-            "previewAccent": r["preview_accent"], "owned": int(r["id"]) in owned, "active": int(r["id"]) == active_bg,
-        }
-        for r in bg_rows
-    ]
-
     # Referrals
     cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_profiles WHERE referred_by_uid=%s", (uid,))
     invited = int((cur.fetchone() or {}).get("cnt") or 0)
@@ -1744,7 +1946,6 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
         "gameHistory": hist_out,
         "inventory": inv_out,
         "withdrawals": wd_out,
-        "shopBgs": bgs_out,
         "referrals": ref_out,
         "starsOrders": stars_ords,
         "notices": notices,
@@ -1754,7 +1955,7 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _bump_cached_economy(inflow: float, outflow: float) -> None:
+def _bump_cached_economy(inflow: float, outflow: float, pool_delta: float = 0.0) -> None:
     with CACHE_LOCK:
         item = MEM_CACHE.get("sys_config")
         if item and isinstance(item[1], dict):
@@ -1762,6 +1963,7 @@ def _bump_cached_economy(inflow: float, outflow: float) -> None:
             sc["economy_total_in_stars"] = float(sc.get("economy_total_in_stars") or 0.0) + inflow
             sc["economy_total_out_stars"] = float(sc.get("economy_total_out_stars") or 0.0) + outflow
             sc["economy_reserve_stars"] = max(0.0, float(sc.get("economy_reserve_stars") or 0.0) + inflow - outflow)
+            sc["smart_pool_stars"] = max(0.0, float(sc.get("smart_pool_stars") or 0.0) + pool_delta)
 
 
 def apply_economy_net(cur, inflow: float, outflow: float) -> None:
@@ -1777,7 +1979,7 @@ def apply_economy_net(cur, inflow: float, outflow: float) -> None:
         WHERE cfg_uid = 1""",
         (inf, outf, inf, outf),
     )
-    _bump_cached_economy(inf, outf)
+    _bump_cached_economy(inf, outf, 0.0)
 
 
 def apply_economy_inflow(cur, stars_amount: float) -> None:
@@ -1788,33 +1990,139 @@ def apply_economy_outflow(cur, stars_amount: float) -> None:
     apply_economy_net(cur, 0.0, stars_amount)
 
 
-def select_case_prize_with_economy(prizes: list[dict[str, Any]], case_price: float, sys_cfg: dict[str, Any]) -> dict[str, Any]:
-    """Selects a drop with dynamic house-edge & reserve safety scaling."""
+def smart_record_round(cur, uid: int, bet: float, payout: float, sys_cfg: dict[str, Any], bait_added: float = 0.0) -> None:
+    """Updates player net_profit, bait_debt, smart_pool_stars and overall reserve."""
+    bet_f = max(0.0, float(bet or 0.0))
+    pay_f = max(0.0, float(payout or 0.0))
+    apply_economy_net(cur, bet_f, pay_f)
+    net = round(pay_f - bet_f, 2)
+    margin_pct = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
+    smart_on = bool(sys_cfg.get("smart_economy_flag", True))
+    pool_delta = 0.0
+    if smart_on:
+        if net < 0:
+            loss = abs(net)
+            pool_delta = round(loss * ((100.0 - margin_pct) / 100.0), 2)
+        elif net > 0:
+            pool_delta = -round(net, 2)
+    if pool_delta != 0.0:
+        cur.execute(
+            "UPDATE carbonup_system_config SET smart_pool_stars = GREATEST(0, smart_pool_stars + %s) WHERE cfg_uid = 1",
+            (pool_delta,),
+        )
+        _bump_cached_economy(0.0, 0.0, pool_delta)
+    cur.execute(
+        """UPDATE carbonup_profiles
+        SET net_profit_stars = net_profit_stars + %s,
+            bait_debt_stars = GREATEST(0, bait_debt_stars + %s - %s)
+        WHERE rec_uid = %s""",
+        (net, max(0.0, float(bait_added or 0.0)), max(0.0, -net) if net < 0 else 0.0, uid),
+    )
+
+
+def smart_compute_game_adjust(
+    u_row: Optional[dict[str, Any]],
+    bet: float,
+    base_prob: float,
+    raw_mult: float,
+    sys_cfg: dict[str, Any],
+) -> tuple[float, float]:
+    """Adjusts win probability using lucky_win_boost_pct (-50..+50) and Smart Economy + Bait up to ~70 RUB."""
+    boost_pct = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
+    p = float(base_prob) * max(0.15, 1.0 + (boost_pct / 100.0))
+    bait_excess = 0.0
+    if bool(sys_cfg.get("smart_economy_flag", True)) and u_row is not None:
+        spr = max(0.1, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+        bal = float(u_row.get("stars_balance") or 0.0)
+        net_p = float(u_row.get("net_profit_stars") or 0.0)
+        debt = float(u_row.get("bait_debt_stars") or 0.0)
+        smart_pool = float(sys_cfg.get("smart_pool_stars") or 0.0)
+        bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
+        pot_win = float(bet) * float(raw_mult)
+        cap_100 = float(stars_from_rub(100.0, spr))
+        cap_70 = float(stars_from_rub(70.0, spr))
+        if debt > 1.0:
+            # Recover prior bait slowly while giving occasional tiny keepsakes
+            if pot_win <= max(bet * 1.4, stars_from_rub(25.0, spr)):
+                p *= 0.85
+            else:
+                p *= 0.42
+        else:
+            if net_p < -bet and smart_pool > bet * max(1.5, raw_mult):
+                p *= 1.18
+            elif net_p > bet * 3.0:
+                p *= 0.72
+            if bal + pot_win <= cap_100 and pot_win <= cap_70 and (secrets.randbelow(1000) / 10.0) < bait_chance:
+                p = min(0.92, max(p, base_prob * 1.45))
+                bait_excess = round(max(0.0, pot_win - bet), 2)
+    return max(0.02, min(0.94, p)), bait_excess
+
+
+def select_case_prize_with_economy(
+    prizes: list[dict[str, Any]],
+    case_price: float,
+    sys_cfg: dict[str, Any],
+    u_row: Optional[dict[str, Any]] = None,
+) -> tuple[dict[str, Any], float]:
+    """Selects drop with rank-stepped -50..+50 boost, house-edge, reserve protection, and Smart Economy."""
     if not prizes:
         raise ValueError("Case has no prizes")
     reserve = float(sys_cfg.get("economy_reserve_stars") or 0.0)
     min_res = float(sys_cfg.get("min_reserve_stars") or 250.0)
     max_ratio = max(0.15, min(0.95, float(sys_cfg.get("max_payout_ratio") or 0.40)))
     house_edge = max(0.0, min(60.0, float(sys_cfg.get("house_edge_pct") or 12.0)))
-    lucky_boost = max(0.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 15.0)))
+    lucky_boost = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
+    smart_on = bool(sys_cfg.get("smart_economy_flag", True))
+    spr = max(0.1, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
 
     avail_headroom = max(0.0, (reserve + case_price) - min_res)
     strict_cap = max(case_price * 1.6, avail_headroom * max_ratio)
+
+    sorted_by_val = sorted(prizes, key=lambda x: float(x.get("stars_value") or 0.0))
+    n_p = len(sorted_by_val)
+    rank_by_id = {id(p): idx for idx, p in enumerate(sorted_by_val)}
+
+    bal = float((u_row or {}).get("stars_balance") or 0.0) if u_row else 0.0
+    net_p = float((u_row or {}).get("net_profit_stars") or 0.0) if u_row else 0.0
+    debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
+    smart_pool = float(sys_cfg.get("smart_pool_stars") or 0.0)
+    bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
+    bait_trigger = bool(
+        smart_on and u_row is not None and debt <= 1.0
+        and bal <= float(stars_from_rub(30.0, spr))
+        and (secrets.randbelow(1000) / 10.0) < bait_chance
+    )
+    cap_100 = float(stars_from_rub(100.0, spr))
+    cap_70 = float(stars_from_rub(70.0, spr))
 
     weights = []
     for p in prizes:
         w = max(1.0, float(p.get("weight") or 100))
         val = float(p.get("stars_value") or 0.0)
+        rank = rank_by_id.get(id(p), 0)
+        # Rank ratio 0.0 (cheapest) -> 1.0 (most expensive); cheapest almost untouched, top gets full lucky_boost%
+        rank_ratio = (rank / max(1, n_p - 1)) if n_p > 1 else 1.0
+        if lucky_boost < 0:
+            # e.g. at -50%: top item gets 0.50x weight, 2nd gets ~0.55x, cheapest gets ~1.0x
+            w *= max(0.05, 1.0 + (lucky_boost / 100.0) * rank_ratio)
+        elif lucky_boost > 0:
+            w *= 1.0 + (lucky_boost / 100.0) * (0.25 + 0.75 * rank_ratio)
+
         if val > strict_cap and reserve < (min_res + val * 1.5):
-            # Strong dampen if dropping this item would hurt reserve safety
             w = max(0.05, w * 0.04)
         elif val > case_price * 2.5:
-            # Apply house edge dampener to high-multiple items
-            w = max(0.2, w * max(0.25, 1.0 - (house_edge / 100.0) * 1.6))
-        elif case_price * 0.8 <= val <= case_price * 2.5 and reserve > min_res * 1.25:
-            # Healthy reserve -> slight boost to satisfying mid wins
-            w = w * (1.0 + lucky_boost / 100.0)
-        weights.append(w)
+            w = max(0.15, w * max(0.22, 1.0 - (house_edge / 100.0) * 1.6))
+
+        if smart_on and u_row is not None:
+            if debt > 1.0 and val > case_price * 1.1:
+                w = max(0.05, w * 0.25)
+            elif bait_trigger and val > case_price and val <= cap_70 and (bal + val) <= cap_100:
+                w *= 2.8
+            elif net_p < -case_price and smart_pool > val and val >= case_price and val <= case_price * 2.5:
+                w *= 1.35
+            elif net_p > case_price * 3.0 and val > case_price * 1.5:
+                w *= 0.55
+        weights.append(max(0.01, w))
 
     total_w = sum(weights)
     pick = secrets.randbelow(1_000_000) / 1_000_000.0 * total_w
@@ -1825,7 +2133,9 @@ def select_case_prize_with_economy(prizes: list[dict[str, Any]], case_price: flo
         if pick <= acc:
             chosen = p
             break
-    return chosen
+    chosen_val = float(chosen.get("stars_value") or 0.0)
+    bait_excess = round(max(0.0, chosen_val - case_price), 2) if (bait_trigger and chosen_val > case_price) else 0.0
+    return chosen, bait_excess
 
 
 def grant_premium_days(cur, uid: int, days: int) -> None:
@@ -1884,17 +2194,6 @@ def fulfill_order_item(
         apply_economy_inflow(cur, amt)
         credit_referrer_commission(cur, uid, amt, source_label)
         return f"+{fmt_stars(amt)} ⭐ зачислено на баланс!"
-    if item_kind == "BACKGROUND" and bg_id > 0:
-        cur.execute(
-            "INSERT INTO carbonup_user_backgrounds (user_id, bg_id, unlocked_at) VALUES (%s,%s,%s) ON CONFLICT (user_id, bg_id) DO NOTHING",
-            (uid, bg_id, now_ms()),
-        )
-        cur.execute("UPDATE carbonup_profiles SET active_bg_id=%s WHERE rec_uid=%s", (bg_id, uid))
-        cur.execute("SELECT title, price_stars FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-        b = cur.fetchone() or {}
-        apply_economy_inflow(cur, float(b.get("price_stars") or 50.0))
-        credit_referrer_commission(cur, uid, float(b.get("price_stars") or 50.0), source_label)
-        return f"Фон «{b.get('title') or 'Фон'}» открыт и применён!"
     days = -1 if plan_days < 0 else (30 if plan_days >= 30 else 10)
     grant_premium_days(cur, uid, days)
     est_stars = stars_from_rub(rub_equiv_for_ref or (DEFAULT_30D_RUB if days >= 30 else DEFAULT_10D_RUB), spr)
@@ -2013,7 +2312,7 @@ def bot_main_keyboard(linked_uid: Optional[int] = None) -> dict[str, Any]:
         rows.append([{"text": "Открыть CarbonUp Mini App", "web_app": {"url": f"{pub}/"}}])
     rows.append([
         {"text": "Магазин ⭐", "callback_data": "menu_shop"},
-        {"text": "Пополнение GRAM", "callback_data": "menu_gram"},
+        {"text": "Пополнение TON", "callback_data": "menu_gram"},
     ])
     rows.append([
         {"text": "Инвентарь и Вывод", "callback_data": "menu_inv"},
@@ -2358,7 +2657,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
     if text.startswith("/shop"):
         await cmd_shop(chat_id, tg_id)
         return
-    if text.startswith("/gram"):
+    if text.startswith("/ton") or text.startswith("/gram"):
         await cmd_gram(chat_id, tg_id)
         return
     if text.startswith("/inventory") or text.startswith("/withdraw"):
@@ -2456,10 +2755,10 @@ async def cmd_gram(chat_id: int, tg_id: int) -> None:
         return
     await tg_send_message(
         chat_id,
-        f"<b>Пополнение через GRAM / TON</b>\n"
+        f"<b>Пополнение через TON</b>\n"
         f"Ваш баланс: <b>{fmt_stars(p['stars_balance'])} ⭐</b>\n"
-        f"Курс: 1 GRAM ≈ {sc.get('gram_rub_rate') or DEFAULT_GRAM_RUB_RATE} ₽\n"
-        f"Создайте счёт в Mini App → Настройки → Магазин (Tonkeeper, @wallet или TonConnect).",
+        f"Курс: 1 TON ≈ {round(float(sc.get('ton_rub_rate') or DEFAULT_TON_RUB_RATE), 2)} ₽\n"
+        f"Создайте счёт в Mini App → Настройки → Магазин (Tonkeeper, @wallet или TON Wallet).",
         bot_main_keyboard(int(p["rec_uid"])),
     )
 
@@ -2672,7 +2971,7 @@ async def verify_gram_order_id(order_id: int) -> tuple[bool, str]:
                     int(ord_lock["plan_days"] or 0),
                     int(ord_lock["bg_id"] or 0),
                     float(ord_lock["credited_stars"] or 0.0),
-                    "GRAM / TON",
+                    "TON",
                     float(ord_lock["rub_amount"] or 0.0),
                 )
                 return True, msg
@@ -3167,106 +3466,7 @@ async def api_referrals_apply(request: web.Request) -> web.Response:
     return await run_db(_work)
 
 
-# ---- Shop, Backgrounds, Stars & GRAM Payments ----
-async def api_shop_backgrounds(request: web.Request) -> web.Response:
-    def _work() -> web.Response:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                u = _require_auth(request, cur)
-                uid = int(u["rec_uid"])
-                cur.execute("SELECT bg_id FROM carbonup_user_backgrounds WHERE user_id=%s", (uid,))
-                owned = {int(r["bg_id"]) for r in cur.fetchall()}
-                bg_rows, _ = get_shop_bgs_cached(cur)
-                bgs = [
-                    {
-                        "id": r["id"],
-                        "title": r["title"],
-                        "priceStars": float(r["price_stars"]),
-                        "priceRub": float(r["price_rub"]),
-                        "imageUrl": r["image_url"],
-                        "previewAccent": r["preview_accent"],
-                        "owned": int(r["id"]) in owned,
-                        "active": u.get("active_bg_id") == r["id"],
-                    }
-                    for r in bg_rows
-                ]
-                return _json_ok({"backgrounds": bgs})
-
-    return await run_db(_work)
-
-
-async def api_shop_buy_bg_stars(request: web.Request) -> web.Response:
-    bg_id = int(request.match_info.get("bg_id", 0))
-
-    def _work() -> web.Response:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                u = _require_auth(request, cur)
-                uid = int(u["rec_uid"])
-                cur.execute("SELECT id, price_stars FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-                bg = cur.fetchone()
-                if not bg:
-                    return _json_err("Фон не найден", 404)
-                cur.execute("SELECT 1 FROM carbonup_user_backgrounds WHERE user_id=%s AND bg_id=%s", (uid, bg_id))
-                cost = 0.0
-                if not cur.fetchone():
-                    cost = float(bg["price_stars"] or 50.0)
-                    if float(u.get("stars_balance") or 0.0) < cost:
-                        return _json_err("Недостаточно ⭐ на балансе")
-                    cur.execute("INSERT INTO carbonup_user_backgrounds (user_id, bg_id, unlocked_at) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (uid, bg_id, now_ms()))
-                cur.execute(
-                    f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s, active_bg_id=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
-                    (cost, bg_id, uid),
-                )
-                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
-
-    return await run_db(_work)
-
-
-async def api_shop_apply_bg(request: web.Request) -> web.Response:
-    b = safe_json_loads(await request.text(), {})
-    bg_id = b.get("bgId")
-
-    def _work() -> web.Response:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                u = _require_auth(request, cur)
-                uid = int(u["rec_uid"])
-                if bg_id:
-                    cur.execute("SELECT 1 FROM carbonup_user_backgrounds WHERE user_id=%s AND bg_id=%s", (uid, int(bg_id)))
-                    if not cur.fetchone():
-                        return _json_err("Фон ещё не куплен", 403)
-                    cur.execute(f"UPDATE carbonup_profiles SET active_bg_id=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (int(bg_id), uid))
-                else:
-                    cur.execute(f"UPDATE carbonup_profiles SET active_bg_id=NULL WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (uid,))
-                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
-
-    return await run_db(_work)
-
-
-async def api_shop_save_crops(request: web.Request) -> web.Response:
-    b = safe_json_loads(await request.text(), {})
-    crops = b.get("crops") if isinstance(b.get("crops"), dict) else {}
-    clean: dict[str, dict[str, float]] = {}
-    for slot in ("SETTINGS_CARD", "GREETING_BANNER", "PROFILE_PREVIEW", "CASES_HEADER"):
-        if slot in crops and isinstance(crops[slot], dict):
-            clean[slot] = {
-                "cx": max(0.0, min(1.0, float(crops[slot].get("cx", 0.5)))),
-                "cy": max(0.0, min(1.0, float(crops[slot].get("cy", 0.5)))),
-                "z": max(1.0, min(4.0, float(crops[slot].get("z", 1.0)))),
-            }
-
-    def _work() -> web.Response:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                u = _require_auth(request, cur)
-                uid = int(u["rec_uid"])
-                cur.execute(f"UPDATE carbonup_profiles SET bg_crops_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (json.dumps(clean), uid))
-                return _json_ok({"user": serialize_user(cur, cur.fetchone())})
-
-    return await run_db(_work)
-
-
+# ---- Shop, Stars & TON Payments ----
 async def api_shop_claim_daily(request: web.Request) -> web.Response:
     def _work() -> web.Response:
         with db_conn() as conn:
@@ -3314,7 +3514,6 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     kind = str(b.get("itemKind") or "STARS").upper()
     plan_days = int(b.get("planDays") or 30)
-    bg_id = int(b.get("bgId") or 0)
     xtr_custom = int(b.get("starsAmount") or 50)
 
     def _create_ord() -> tuple[Optional[web.Response], int, str, int, float, str]:
@@ -3331,14 +3530,6 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
                     xtr = int(sc.get("stars_30d_price") or DEFAULT_30D_STARS) if plan_days >= 30 else int(sc.get("stars_10d_price") or DEFAULT_10D_STARS)
                     cred = 0.0
                     title = f"CarbonUp Premium {30 if plan_days >= 30 else 10} дн."
-                elif kind == "BACKGROUND":
-                    cur.execute("SELECT title, price_stars FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-                    bg = cur.fetchone()
-                    if not bg:
-                        return _json_err("Фон не найден", 404), 0, "", 0, 0.0, ""
-                    xtr = max(1, int(round(float(bg["price_stars"] or 50.0) / spx)))
-                    cred = 0.0
-                    title = f"Фон «{bg['title']}»"
                 else:
                     kind = "STARS"
                     xtr = max(5, min(100000, xtr_custom))
@@ -3348,8 +3539,8 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
                 cur.execute(
                     """INSERT INTO carbonup_stars_orders
                     (user_id, pay_code, item_kind, plan_days, bg_id, stars_amount, credited_stars, status, created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                    (uid, pcode, kind, plan_days, bg_id, xtr, cred, now_ms()),
+                    VALUES (%s,%s,%s,%s,0,%s,%s,'PENDING',%s) RETURNING id""",
+                    (uid, pcode, kind, plan_days, xtr, cred, now_ms()),
                 )
                 oid = int(cur.fetchone()["id"])
                 return None, oid, pcode, xtr, cred, title
@@ -3409,7 +3600,6 @@ async def api_crypto_create_order(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     kind = str(b.get("itemKind") or "STARS").upper()
     plan_days = int(b.get("planDays") or 30)
-    bg_id = int(b.get("bgId") or 0)
     rub_custom = max(10.0, min(500000.0, float(b.get("rubAmount") or 100.0)))
 
     def _work() -> web.Response:
@@ -3420,38 +3610,36 @@ async def api_crypto_create_order(request: web.Request) -> web.Response:
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 if sc.get("pay_gram_disabled_tg"):
-                    return _json_err("Оплата GRAM временно отключена")
+                    return _json_err("Оплата TON временно отключена")
                 spr = float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
-                gram_rub = max(0.0001, float(sc.get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE))
+                ton_rub = max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
                 wallet = str(sc.get("ton_wallet_addr") or DEFAULT_ADMIN_WALLET)
                 if kind == "PREMIUM":
                     rub = float(sc.get("prem_30d_rub") or DEFAULT_30D_RUB) if plan_days >= 30 else float(sc.get("prem_10d_rub") or DEFAULT_10D_RUB)
-                    cred = 0.0
-                elif kind == "BACKGROUND":
-                    cur.execute("SELECT price_rub, price_stars FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-                    bg = cur.fetchone()
-                    if not bg:
-                        return _json_err("Фон не найден", 404)
-                    rub = float(bg.get("price_rub") or rub_from_stars(float(bg.get("price_stars") or 50.0), spr))
                     cred = 0.0
                 else:
                     kind = "STARS"
                     rub = rub_custom
                     cred = float(stars_from_rub(rub, spr))
-                gram_amt = round(max(0.01, rub / gram_rub), 4)
+                ton_amt = round(max(0.01, rub / ton_rub), 4)
                 comment = gen_ton_comment(uid)
                 cur.execute(
                     """INSERT INTO carbonup_crypto_orders
                     (user_id, item_kind, plan_days, bg_id, rub_amount, gram_amount, credited_stars, comment_code, wallet_addr, status, created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                    (uid, kind, plan_days, bg_id, rub, gram_amt, cred, comment, wallet, now_ms()),
+                    VALUES (%s,%s,%s,0,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
+                    (uid, kind, plan_days, rub, ton_amt, cred, comment, wallet, now_ms()),
                 )
                 cid = int(cur.fetchone()["id"])
-                tk_url = f"https://app.tonkeeper.com/transfer/{urllib.parse.quote(wallet)}?amount={int(round(gram_amt * 1e9))}&text={urllib.parse.quote(comment)}"
+                nano = int(round(ton_amt * 1e9))
+                pub = get_public_url()
+                tk_url = f"https://app.tonkeeper.com/transfer/{urllib.parse.quote(wallet)}?amount={nano}&text={urllib.parse.quote(comment)}"
+                open_url = f"{pub}/pay/ton-open?wallet={urllib.parse.quote(wallet)}&amount={nano}&comment={urllib.parse.quote(comment)}&ton={ton_amt}" if pub else f"/pay/ton-open?wallet={urllib.parse.quote(wallet)}&amount={nano}&comment={urllib.parse.quote(comment)}&ton={ton_amt}"
+                tg_w_url = f"{pub}/tg-wallet-pay?wallet={urllib.parse.quote(wallet)}&amount={nano}&comment={urllib.parse.quote(comment)}&ton={ton_amt}" if pub else f"/tg-wallet-pay?wallet={urllib.parse.quote(wallet)}&amount={nano}&comment={urllib.parse.quote(comment)}&ton={ton_amt}"
                 return _json_ok({
-                    "orderId": cid, "itemKind": kind, "rubAmount": rub, "gramAmount": gram_amt,
+                    "orderId": cid, "itemKind": kind, "rubAmount": rub, "tonAmount": ton_amt, "gramAmount": ton_amt,
                     "creditedStars": cred, "comment": comment, "walletAddress": wallet,
-                    "tonkeeperUrl": tk_url, "sandbox": bool(sc.get("payment_sandbox_flag")),
+                    "tonkeeperUrl": tk_url, "gramOpenUrl": open_url, "tgWalletUrl": tg_w_url,
+                    "sandbox": bool(sc.get("payment_sandbox_flag")),
                 })
 
     return await run_db(_work)
@@ -3590,9 +3778,11 @@ async def api_cases_open(request: web.Request) -> web.Response:
                 prem_days_acc = 0
                 prem_lifetime = False
                 outflow_total = 0.0
+                bait_total = 0.0
 
                 for _ in range(qty):
-                    won = select_case_prize_with_economy(prizes, unit_price, sc_sim)
+                    won, bait_ex = select_case_prize_with_economy(prizes, unit_price, sc_sim, u)
+                    bait_total += bait_ex
                     ptype = won["prize_type"]
                     sval = float(won.get("stars_value") or 0.0)
                     won_list.append(won)
@@ -3632,7 +3822,7 @@ async def api_cases_open(request: web.Request) -> web.Response:
 
                 cur.execute("UPDATE carbonup_cases SET opened_count=opened_count+%s WHERE id=%s", (qty, cid))
                 c["opened_count"] = int(c.get("opened_count") or 0) + qty
-                apply_economy_net(cur, total_cost, outflow_total)
+                smart_record_round(cur, uid, total_cost, outflow_total, sc_sim, bait_total)
 
                 if prem_lifetime or prem_days_acc > 0:
                     grant_premium_days(cur, uid, -1 if prem_lifetime else prem_days_acc)
@@ -3775,16 +3965,77 @@ async def api_withdrawals_my(request: web.Request) -> web.Response:
     return await run_db(_work)
 
 
+async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: Optional[int]) -> tuple[bool, str, str]:
+    """Attempts real automated withdrawal via Bot API (sendGift) or signed payout webhook."""
+    kind = str(w_row.get("kind") or "").upper()
+    slug = str(w_row.get("gift_slug") or "").strip()
+    target = str(w_row.get("target_address") or "").strip()
+
+    # 1. Direct Bot API sendGift for regular TG gifts when tg_gift_id + numeric TG ID exist
+    preset = ALL_GIFT_PRESETS.get(slug) or {}
+    tg_gift_id = str(preset.get("tg_gift_id") or "").strip()
+    recv_tg_id = int(target) if target.isdigit() else (int(u_tg_id) if u_tg_id else 0)
+    if TELEGRAM_SENDGIFT_ENABLED and BOT_TOKEN and tg_gift_id and recv_tg_id > 0:
+        res = await tg_api("sendGift", {
+            "user_id": recv_tg_id,
+            "gift_id": tg_gift_id,
+            "text": f"CarbonUp Вывод #{wid}",
+        })
+        if res.get("ok"):
+            return True, f"tg_sendgift_{tg_gift_id}", "Подарок отправлен автоматически через Telegram Bot API"
+        return False, "", str(res.get("description") or "sendGift error")
+
+    # 2. Signed Webhook for NFT_GIFT / TON / STARS (userbot transferStarGift, TON hot wallet, Stars payout)
+    hook_url = ""
+    if kind == "NFT_GIFT":
+        hook_url = NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK
+    elif kind in ("TON", "GRAM"):
+        hook_url = TON_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK
+    elif kind == "STARS":
+        hook_url = AUTO_PAYOUT_WEBHOOK
+
+    if not hook_url or HTTP_SESSION is None:
+        return False, "", "Авто-шлюз не настроен (ожидает ручной модерации)"
+
+    payload = {
+        "withdrawalId": wid,
+        "kind": kind,
+        "giftSlug": slug,
+        "giftTitle": str(w_row.get("gift_title") or ""),
+        "starsAmount": float(w_row.get("stars_amount") or 0.0),
+        "rubEquiv": float(w_row.get("rub_equiv") or 0.0),
+        "tonEquiv": float(w_row.get("gram_equiv") or 0.0),
+        "targetAddress": target,
+        "tgUserId": u_tg_id,
+    }
+    raw_body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    headers = {"Content-Type": "application/json"}
+    if AUTO_PAYOUT_SECRET:
+        sig = hmac.new(AUTO_PAYOUT_SECRET.encode("utf-8"), raw_body.encode("utf-8"), hashlib.sha256).hexdigest()
+        headers["X-CarbonUp-Signature"] = sig
+    try:
+        async with HTTP_SESSION.post(hook_url, data=raw_body.encode("utf-8"), headers=headers, timeout=aiohttp.ClientTimeout(total=15)) as r:
+            js = await r.json(content_type=None)
+            if r.status in (200, 201) and (js.get("ok") or js.get("txHash") or js.get("status") == "OK"):
+                tx_ref = str(js.get("txHash") or js.get("ref") or f"auto_{wid}")
+                return True, tx_ref, str(js.get("message") or "Автоматически отправлено через шлюз")
+            return False, "", str(js.get("error") or js.get("message") or f"HTTP {r.status}")
+    except Exception as e:
+        return False, "", str(e)
+
+
 async def api_withdrawals_create(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     kind = str(b.get("kind") or "NFT_GIFT").upper()
+    if kind == "GRAM":
+        kind = "TON"
     inv_id = int(b.get("inventoryId") or 0)
     target = str(b.get("targetAddress") or "").strip()[:120]
     note = str(b.get("note") or "").strip()[:240]
     if not target:
         return _json_err("Укажите Telegram @username или TON-кошелёк для вывода")
 
-    def _work() -> web.Response:
+    def _work() -> tuple[Optional[web.Response], int, Optional[dict[str, Any]], Optional[int], bool]:
         nonlocal kind
         with db_conn() as conn:
             with conn.cursor() as cur:
@@ -3793,54 +4044,105 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 spr = float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
-                gram_rub = max(0.0001, float(sc.get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE))
-                min_wd = max(1.0, float(sc.get("min_withdraw_stars") or MIN_WITHDRAW_STARS))
+                ton_rub = max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                min_wd = max(MIN_WITHDRAW_STARS, float(sc.get("min_withdraw_stars") or MIN_WITHDRAW_STARS))
+                auto_flag = bool(sc.get("auto_withdrawals_flag", False))
                 ts = now_ms()
 
                 if kind == "NFT_GIFT":
                     cur.execute("SELECT id, status, prize_type, stars_value, gift_slug, title FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
                     it = cur.fetchone()
                     if not it or it["status"] != "HELD":
-                        return _json_err("Предмет недоступен для вывода")
+                        return _json_err("Предмет недоступен для вывода"), 0, None, None, False
                     if it["prize_type"] != "NFT_GIFT":
-                        return _json_err("Обычные подарки продаются за ⭐ — вывод в Telegram доступен только для NFT-подарков")
+                        return _json_err("Обычные подарки продаются за ⭐ — вывод доступен для NFT от 300 ⭐"), 0, None, None, False
                     sval = float(it["stars_value"] or 0.0)
+                    if sval < MIN_WITHDRAW_NFT_STARS:
+                        return _json_err(f"Вывод NFT-подарка возможен от {int(MIN_WITHDRAW_NFT_STARS)} ⭐. Подарки дешевле можно продать за ⭐."), 0, None, None, False
                     rub_eq = rub_from_stars(sval, spr)
-                    gram_eq = round(rub_eq / gram_rub, 4)
+                    ton_eq = round(rub_eq / ton_rub, 6)
                     cur.execute(
                         """INSERT INTO carbonup_withdrawals
                         (user_id, kind, inventory_id, gift_slug, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
-                        VALUES (%s,'NFT_GIFT',%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                        (uid, inv_id, it["gift_slug"], it["title"], sval, rub_eq, gram_eq, target, note, ts),
+                        VALUES (%s,'NFT_GIFT',%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING *""",
+                        (uid, inv_id, it["gift_slug"], it["title"], sval, rub_eq, ton_eq, target, note, ts),
                     )
-                    wid = int(cur.fetchone()["id"])
+                    w_row = cur.fetchone()
+                    wid = int(w_row["id"])
                     cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAW_PENDING', withdrawal_id=%s, updated_at=%s WHERE id=%s", (wid, ts, inv_id))
                     u_fresh = u
                 else:
-                    if kind not in ("STARS", "GRAM"):
+                    if kind not in ("STARS", "TON"):
                         kind = "STARS"
                     amt = round(float(b.get("starsAmount") or 0.0), 2)
-                    if amt < min_wd:
-                        return _json_err(f"Минимальная сумма вывода — {fmt_stars(min_wd)} ⭐")
+                    rub_eq = rub_from_stars(amt, spr)
+                    if kind == "TON":
+                        if rub_eq < MIN_WITHDRAW_TON_RUB:
+                            min_ton_stars = stars_from_rub(MIN_WITHDRAW_TON_RUB, spr)
+                            return _json_err(f"Минимальный вывод TON — от {int(MIN_WITHDRAW_TON_RUB)} ₽ (~{min_ton_stars} ⭐)"), 0, None, None, False
+                    elif amt < min_wd:
+                        return _json_err(f"Минимальная сумма вывода Stars — {fmt_stars(min_wd)} ⭐"), 0, None, None, False
                     cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
                     bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
                     if bal < amt:
-                        return _json_err("Недостаточно ⭐ на балансе")
-                    rub_eq = rub_from_stars(amt, spr)
-                    gram_eq = round(rub_eq / gram_rub, 4)
+                        return _json_err("Недостаточно ⭐ на балансе"), 0, None, None, False
+                    ton_eq = round(rub_eq / ton_rub, 6)
                     cur.execute(
                         """INSERT INTO carbonup_withdrawals
                         (user_id, kind, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING id""",
-                        (uid, kind, amt, rub_eq, gram_eq, target, note, ts),
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING *""",
+                        (uid, kind, amt, rub_eq, ton_eq, target, note, ts),
                     )
-                    wid = int(cur.fetchone()["id"])
+                    w_row = cur.fetchone()
+                    wid = int(w_row["id"])
                     cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (amt, uid))
                     u_fresh = cur.fetchone()
 
-                return _json_ok({"withdrawalId": wid, "user": serialize_user(cur, u_fresh)})
+                u_tg = int(u_fresh["tg_user_id"]) if u_fresh.get("tg_user_id") else None
+                return None, wid, dict(w_row), u_tg, auto_flag
 
-    return await run_db(_work)
+    err_resp, wid, w_row, u_tg, auto_flag = await run_db(_work)
+    if err_resp is not None:
+        return err_resp
+
+    auto_done = False
+    auto_note = ""
+    if auto_flag and w_row is not None:
+        ok_auto, tx_ref, msg_auto = await try_auto_execute_withdrawal(wid, w_row, u_tg)
+        if ok_auto:
+            auto_done = True
+            auto_note = msg_auto
+
+            def _mark_auto() -> dict[str, Any]:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        ts2 = now_ms()
+                        cur.execute(
+                            "UPDATE carbonup_withdrawals SET status='APPROVED', admin_note=%s, auto_tx_ref=%s, processed_at=%s WHERE id=%s AND status='PENDING'",
+                            (msg_auto[:240], tx_ref[:160], ts2, wid),
+                        )
+                        if w_row.get("inventory_id"):
+                            cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts2, w_row["inventory_id"]))
+                        apply_economy_outflow(cur, float(w_row.get("stars_amount") or 0.0))
+                        uid2 = int(w_row["user_id"])
+                        create_notice(cur, uid2, f"Авто-вывод #{wid}", msg_auto, "SUCCESS")
+                        cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid2,))
+                        return serialize_user(cur, cur.fetchone())
+
+            u_ser = await run_db(_mark_auto)
+            if u_tg:
+                _schedule_tg_notify(u_tg, f"<b>Авто-вывод #{wid} выполнен!</b>\n{html_lib.escape(msg_auto)}")
+            return _json_ok({"withdrawalId": wid, "autoExecuted": True, "autoNote": auto_note, "user": u_ser})
+        else:
+            auto_note = msg_auto
+
+    def _reload_u() -> dict[str, Any]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                return serialize_user(cur, u)
+
+    return _json_ok({"withdrawalId": wid, "autoExecuted": auto_done, "autoNote": auto_note, "user": await run_db(_reload_u)})
 
 
 # ---- 5 Server-Backed Mini-Games ----
@@ -3927,15 +4229,17 @@ async def api_game_coinflip_play(request: web.Request) -> web.Response:
                     g, bet = _check_game_bet(cur, u, "coinflip", float(b.get("bet") or 0))
                 except ValueError as e:
                     return _json_err(str(e))
+                sc = get_sys_config(cur)
                 edge = max(1.0, min(30.0, float(g["house_edge_pct"] or 5.0)))
-                win_prob = max(0.25, 0.50 * (1.0 - edge / 100.0))
+                base_prob = max(0.20, 0.50 * (1.0 - edge / 100.0))
+                win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, 1.90, sc)
                 roll = secrets.randbelow(10_000) / 10_000.0
                 won = roll < win_prob
                 outcome = choice if won else ("TAILS" if choice == "HEADS" else "HEADS")
                 mult = 1.90 if won else 0.0
                 payout = round(bet * mult, 2) if won else 0.0
 
-                apply_economy_net(cur, bet, payout)
+                smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
                 ts = now_ms()
                 summary = f"{'Выпал Орёл' if outcome=='HEADS' else 'Выпала Решка'} • {'Победа' if won else 'Проигрыш'}"
                 cur.execute(
@@ -3962,15 +4266,17 @@ async def api_game_dice_play(request: web.Request) -> web.Response:
                     g, bet = _check_game_bet(cur, u, "dice", float(b.get("bet") or 0))
                 except ValueError as e:
                     return _json_err(str(e))
+                sc = get_sys_config(cur)
                 edge = max(1.0, min(35.0, float(g["house_edge_pct"] or 6.0)))
                 if mode in ("LOW", "HIGH", "EVEN", "ODD", "EXACT"):
                     target = max(1, min(6, int(b.get("target") or 6)))
                     if mode == "EXACT":
-                        win_prob = max(0.08, (1.0 / 6.0) * (1.0 - edge / 100.0))
+                        base_prob = max(0.06, (1.0 / 6.0) * (1.0 - edge / 100.0))
                         mult = round(6.0 * (1.0 - edge / 100.0), 2)
                     else:
-                        win_prob = max(0.25, 0.50 * (1.0 - edge / 100.0))
+                        base_prob = max(0.20, 0.50 * (1.0 - edge / 100.0))
                         mult = round(2.0 * (1.0 - edge / 100.0), 2)
+                    win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc)
                     won = (secrets.randbelow(10_000) / 10_000.0) < win_prob
                     if mode == "LOW":
                         pool = [1, 2, 3] if won else [4, 5, 6]
@@ -4002,13 +4308,19 @@ async def api_game_dice_play(request: web.Request) -> web.Response:
                     direction = str(b.get("direction") or "UNDER").upper()
                     chance = max(15, min(85, int(b.get("chance") or 50)))
                     mult = round((100.0 / chance) * (1.0 - edge / 100.0), 2)
-                    roll = secrets.randbelow(100) + 1
-                    won = (roll <= chance) if direction == "UNDER" else (roll > (100 - chance))
+                    base_prob = chance / 100.0
+                    win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc)
+                    won = (secrets.randbelow(10_000) / 10_000.0) < win_prob
+                    if direction == "UNDER":
+                        roll = (secrets.randbelow(chance) + 1) if won else (chance + 1 + secrets.randbelow(max(1, 100 - chance)))
+                    else:
+                        thr = 100 - chance
+                        roll = (thr + 1 + secrets.randbelow(max(1, chance))) if won else (secrets.randbelow(max(1, thr)) + 1)
                     payout = round(bet * mult, 2) if won else 0.0
                     summary = f"Выпало {roll} ({'<' if direction=='UNDER' else '>'}{chance if direction=='UNDER' else (100-chance)})"
                     st_json = json.dumps({"roll": roll, "chance": chance, "direction": direction})
 
-                apply_economy_net(cur, bet, payout)
+                smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
                 ts = now_ms()
                 cur.execute(
                     """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
@@ -4048,16 +4360,44 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                 sc = get_sys_config(cur)
                 reserve = float(sc.get("economy_reserve_stars") or 0.0)
                 min_res = float(sc.get("min_reserve_stars") or 250.0)
+                lucky_boost = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
+                smart_on = bool(sc.get("smart_economy_flag", True))
+                spr = max(0.1, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                net_p = float(u.get("net_profit_stars") or 0.0)
+                debt = float(u.get("bait_debt_stars") or 0.0)
+                bal = float(u.get("stars_balance") or 0.0)
+                bait_chance = max(0.0, min(80.0, float(sc.get("smart_bait_chance_pct") or 20.0)))
+                bait_trigger = bool(
+                    smart_on and debt <= 1.0 and bal <= float(stars_from_rub(35.0, spr))
+                    and (secrets.randbelow(1000) / 10.0) < bait_chance
+                )
+                cap_70 = float(stars_from_rub(70.0, spr))
+                max_m = max(sectors) or 1.0
                 weights = []
                 for m in sectors:
                     w = 100.0
                     if m == 0.0:
                         w = 100.0 * (1.0 + edge / 80.0)
-                    elif m >= 4.0 and reserve < min_res + bet * m:
-                        w = 12.0
-                    elif m >= 3.0:
-                        w = 58.0
-                    weights.append(w)
+                        if lucky_boost < 0:
+                            w *= 1.0 + abs(lucky_boost) / 120.0
+                    else:
+                        ratio = m / max_m
+                        if lucky_boost < 0:
+                            w *= max(0.10, 1.0 + (lucky_boost / 100.0) * ratio)
+                        elif lucky_boost > 0:
+                            w *= 1.0 + (lucky_boost / 100.0) * ratio
+                        if m >= 4.0 and reserve < min_res + bet * m:
+                            w = 10.0
+                        elif m >= 3.0:
+                            w *= 0.58
+                        if smart_on:
+                            if debt > 1.0 and m > 1.3:
+                                w *= 0.35
+                            elif bait_trigger and m > 1.0 and (bet * m) <= cap_70:
+                                w *= 2.2
+                            elif net_p > bet * 3.0 and m > 1.5:
+                                w *= 0.60
+                    weights.append(max(0.5, w))
                 pick = (secrets.randbelow(1_000_000) / 1_000_000.0) * sum(weights)
                 acc = 0.0
                 s_idx = 0
@@ -4068,7 +4408,8 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                         break
                 mult = float(sectors[s_idx])
                 payout = round(bet * mult, 2)
-                apply_economy_net(cur, bet, payout)
+                bait_ex = round(max(0.0, payout - bet), 2) if (bait_trigger and payout > bet) else 0.0
+                smart_record_round(cur, uid, bet, payout, sc, bait_ex)
                 ts = now_ms()
                 cur.execute(
                     """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
@@ -4107,13 +4448,25 @@ async def api_game_mines_start(request: web.Request) -> web.Response:
                     g, bet = _check_game_bet(cur, u, "mines", float(b.get("bet") or 0))
                 except ValueError as e:
                     return _json_err(str(e))
-                apply_economy_inflow(cur, bet)
+                sc = get_sys_config(cur)
                 pool = list(range(25))
                 bombs = []
                 for _ in range(mines_cnt):
                     j = secrets.randbelow(len(pool))
                     bombs.append(pool.pop(j))
-                state = {"mines": sorted(bombs), "minesCount": mines_cnt, "revealed": [], "edge": float(g["house_edge_pct"] or 9.0)}
+                boost_pct = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
+                smart_on = bool(sc.get("smart_economy_flag", True))
+                debt = float(u.get("bait_debt_stars") or 0.0)
+                eff_edge = float(g["house_edge_pct"] or 9.0)
+                # Dynamic bomb-shift chance if negative boost or bait debt is active
+                trap_bias = 0.0
+                if boost_pct < 0:
+                    trap_bias += abs(boost_pct) * 0.006
+                elif boost_pct > 0:
+                    trap_bias -= boost_pct * 0.004
+                if smart_on and debt > 1.0:
+                    trap_bias += 0.14
+                state = {"mines": sorted(bombs), "minesCount": mines_cnt, "revealed": [], "edge": eff_edge, "trapBias": round(trap_bias, 3)}
                 ts = now_ms()
                 cur.execute(
                     """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at)
@@ -4139,6 +4492,7 @@ async def api_game_mines_reveal(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
                 cur.execute("SELECT id, status, state_json, bet_stars FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
                 r = cur.fetchone()
                 if not r or r["status"] != "ACTIVE":
@@ -4148,11 +4502,20 @@ async def api_game_mines_reveal(request: web.Request) -> web.Response:
                 rev = st.get("revealed") or []
                 if cell in rev:
                     return _json_err("Клетка уже открыта")
+                trap_bias = float(st.get("trapBias") or 0.0)
+                if trap_bias > 0 and cell not in bombs and len(bombs) < 25 - len(rev):
+                    if (secrets.randbelow(1000) / 1000.0) < trap_bias:
+                        # Swap nearest safe cell with a bomb respecting remaining count
+                        bombs.pop()
+                        bombs.append(cell)
+                        bombs.sort()
+                        st["mines"] = bombs
                 if cell in bombs:
                     ts = now_ms()
+                    smart_record_round(cur, uid, float(r["bet_stars"]), 0.0, sc, 0.0)
                     cur.execute(
-                        "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
-                        (f"Подрыв на мине (шаг {len(rev)+1})", ts, rid),
+                        "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, state_json=%s, result_summary=%s, finished_at=%s WHERE id=%s",
+                        (json.dumps(st), f"Подрыв на мине (шаг {len(rev)+1})", ts, rid),
                     )
                     return _json_ok({"hitBomb": True, "cell": cell, "bombs": bombs, "revealed": rev, "multiplier": 0, "payout": 0})
                 rev.append(cell)
@@ -4163,7 +4526,7 @@ async def api_game_mines_reveal(request: web.Request) -> web.Response:
                 payout = 0.0
                 if auto_win:
                     payout = round(float(r["bet_stars"]) * mult, 2)
-                    apply_economy_outflow(cur, payout)
+                    smart_record_round(cur, uid, float(r["bet_stars"]), payout, sc, 0.0)
                     cur.execute(
                         "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, state_json=%s, result_summary=%s, finished_at=%s WHERE id=%s",
                         (mult, payout, json.dumps(st), f"Все {len(rev)} кристаллов открыты!", now_ms(), rid),
@@ -4191,6 +4554,7 @@ async def api_game_mines_cashout(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
                 cur.execute("SELECT id, status, state_json, multiplier, bet_stars FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
                 r = cur.fetchone()
                 if not r or r["status"] != "ACTIVE":
@@ -4201,7 +4565,7 @@ async def api_game_mines_cashout(request: web.Request) -> web.Response:
                     return _json_err("Откройте хотя бы 1 клетку перед выводом")
                 mult = float(r["multiplier"] or 1.0)
                 payout = round(float(r["bet_stars"]) * mult, 2)
-                apply_economy_outflow(cur, payout)
+                smart_record_round(cur, uid, float(r["bet_stars"]), payout, sc, 0.0)
                 cur.execute(
                     "UPDATE carbonup_game_rounds SET status='FINISHED', payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
                     (payout, f"Мины: забрано x{mult} ({len(rev)} кл.)", now_ms(), rid),
@@ -4224,15 +4588,34 @@ async def api_game_crash_start(request: web.Request) -> web.Response:
                     g, bet = _check_game_bet(cur, u, "crash", float(b.get("bet") or 0))
                 except ValueError as e:
                     return _json_err(str(e))
+                sc = get_sys_config(cur)
                 edge = max(2.0, min(30.0, float(g["house_edge_pct"] or 8.0)))
+                boost_pct = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
+                smart_on = bool(sc.get("smart_economy_flag", True))
+                spr = max(0.1, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                debt = float(u.get("bait_debt_stars") or 0.0)
+                net_p = float(u.get("net_profit_stars") or 0.0)
+                bal = float(u.get("stars_balance") or 0.0)
+                bait_chance = max(0.0, min(80.0, float(sc.get("smart_bait_chance_pct") or 20.0)))
+                bait_trigger = bool(smart_on and debt <= 1.0 and bal <= float(stars_from_rub(30.0, spr)) and (secrets.randbelow(1000) / 10.0) < bait_chance)
+
                 u_rand = (secrets.randbelow(999_999) + 1) / 1_000_000.0
-                raw_pt = (1.0 - edge / 100.0) / max(0.03, u_rand)
+                scale = max(0.45, 1.0 + (boost_pct / 100.0) * 0.7)
+                raw_pt = ((1.0 - edge / 100.0) / max(0.03, u_rand)) * scale
                 crash_pt = round(max(1.02, min(25.0, _cap_game_multiplier(cur, g, bet, raw_pt))), 2)
-                if secrets.randbelow(100) < int(round(edge)):
+                instant_edge = int(round(max(2.0, edge - boost_pct * 0.25)))
+                if secrets.randbelow(100) < instant_edge:
                     crash_pt = round(1.01 + secrets.randbelow(12) / 100.0, 2)
-                apply_economy_inflow(cur, bet)
+                if smart_on:
+                    if debt > 1.0:
+                        crash_pt = round(min(crash_pt, 1.05 + secrets.randbelow(45) / 100.0), 2)
+                    elif bait_trigger:
+                        cap_mult = max(1.4, float(stars_from_rub(70.0, spr)) / max(1.0, bet))
+                        crash_pt = round(max(1.35, min(crash_pt, cap_mult)), 2)
+                    elif net_p > bet * 3.0:
+                        crash_pt = round(min(crash_pt, 1.65), 2)
                 ts = now_ms()
-                state = {"crashAt": crash_pt, "startedAt": ts}
+                state = {"crashAt": crash_pt, "startedAt": ts, "baitEligible": bait_trigger}
                 cur.execute(
                     """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at)
                     VALUES (%s,'crash',%s,1.0,0,'ACTIVE',%s,'Полёт...',%s) RETURNING id""",
@@ -4258,7 +4641,8 @@ async def api_game_crash_check(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
-                cur.execute("SELECT id, status, state_json, multiplier, payout_stars, created_at FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
+                sc = get_sys_config(cur)
+                cur.execute("SELECT id, status, state_json, bet_stars, multiplier, payout_stars, created_at FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
                 r = cur.fetchone()
                 if not r:
                     return _json_err("Раунд не найден", 404)
@@ -4269,6 +4653,7 @@ async def api_game_crash_check(request: web.Request) -> web.Response:
                 if r["status"] != "ACTIVE":
                     return _json_ok({"finished": True, "crashed": float(r["multiplier"] or 0) == 0, "crashAt": crash_at, "payout": float(r["payout_stars"] or 0)})
                 if cur_x >= crash_at:
+                    smart_record_round(cur, uid, float(r["bet_stars"]), 0.0, sc, 0.0)
                     cur.execute(
                         "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
                         (f"Краш на x{crash_at:.2f}", now_ms(), rid),
@@ -4288,6 +4673,7 @@ async def api_game_crash_cashout(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
                 cur.execute("SELECT id, status, state_json, bet_stars, created_at FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
                 r = cur.fetchone()
                 if not r or r["status"] != "ACTIVE":
@@ -4296,15 +4682,18 @@ async def api_game_crash_cashout(request: web.Request) -> web.Response:
                 crash_at = float(st.get("crashAt") or 1.5)
                 started_at = int(st.get("startedAt") or r["created_at"])
                 server_x = _crash_x_at_elapsed(now_ms() - started_at)
+                bet_f = float(r["bet_stars"])
                 if server_x >= crash_at:
+                    smart_record_round(cur, uid, bet_f, 0.0, sc, 0.0)
                     cur.execute(
                         "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
                         (f"Не успели! Краш на x{crash_at:.2f}", now_ms(), rid),
                     )
                     return _json_ok({"crashed": True, "crashAt": crash_at, "payout": 0, "user": serialize_user(cur, u)})
                 claim_x = max(1.01, min(server_x, float(b.get("claimX") or server_x)))
-                payout = round(float(r["bet_stars"]) * claim_x, 2)
-                apply_economy_outflow(cur, payout)
+                payout = round(bet_f * claim_x, 2)
+                bait_ex = round(max(0.0, payout - bet_f), 2) if (st.get("baitEligible") and payout > bet_f) else 0.0
+                smart_record_round(cur, uid, bet_f, payout, sc, bait_ex)
                 cur.execute(
                     "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
                     (claim_x, payout, f"Успешный выход на x{claim_x:.2f} (краш x{crash_at:.2f})", now_ms(), rid),
@@ -4642,6 +5031,7 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
     subtitle = str(b.get("subtitle") or "").strip()[:140]
     badge = str(b.get("badgeText") or "").strip()[:16]
     price = max(1.0, float(b.get("priceStars") or 25.0))
+    price_disc = max(0.0, min(60.0, float(b.get("priceDiscountPct") if b.get("priceDiscountPct") is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT)))
     accent = clean_hex(b.get("accentColor")) or "#22D3EE"
     img_url = str(b.get("imageUrl") or "").strip() or "/api/gift-art/case_neon_start"
     is_active = bool(b.get("isActive", True))
@@ -4658,15 +5048,15 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
                 _require_admin_perm(u, "manageCases")
                 if cid > 0:
                     cur.execute(
-                        """UPDATE carbonup_cases SET title=%s, subtitle=%s, badge_text=%s, price_stars=%s, accent_color=%s, image_url=%s, is_active=%s, sort_order=%s WHERE id=%s""",
-                        (title, subtitle, badge, price, accent, img_url, is_active, sort_order, cid),
+                        """UPDATE carbonup_cases SET title=%s, subtitle=%s, badge_text=%s, price_stars=%s, accent_color=%s, image_url=%s, price_discount_pct=%s, is_active=%s, sort_order=%s WHERE id=%s""",
+                        (title, subtitle, badge, price, accent, img_url, price_disc, is_active, sort_order, cid),
                     )
                     cur.execute("DELETE FROM carbonup_case_prizes WHERE case_id=%s", (cid,))
                 else:
                     cur.execute(
-                        """INSERT INTO carbonup_cases (title, subtitle, badge_text, price_stars, accent_color, image_url, is_active, sort_order, created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                        (title, subtitle, badge, price, accent, img_url, is_active, sort_order, now_ms()),
+                        """INSERT INTO carbonup_cases (title, subtitle, badge_text, price_stars, accent_color, image_url, price_discount_pct, is_active, sort_order, created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                        (title, subtitle, badge, price, accent, img_url, price_disc, is_active, sort_order, now_ms()),
                     )
                     cid = int(cur.fetchone()["id"])
                 for p in prizes:
@@ -4674,7 +5064,9 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
                     gslug = str(p.get("giftSlug") or "").strip()
                     ptitle = str(p.get("title") or "Приз").strip()[:80]
                     prarity = str(p.get("rarity") or "COMMON").upper()
-                    psval = max(0.0, float(p.get("starsValue") or 15.0))
+                    manual_val = max(0.0, float(p.get("starsValue") or 15.0))
+                    # Auto-price regular & NFT gifts from live TG/MRKT market - discount%
+                    psval = compute_case_prize_stars(pt, gslug, manual_val, price_disc)
                     pprem = int(p.get("premDays") or 0)
                     pw = max(1, int(p.get("weight") or 100))
                     pimg = str(p.get("imageUrl") or "").strip() or (f"/api/gift-art/{gslug}" if gslug else "/api/gift-art/stars_pack")
@@ -4744,10 +5136,18 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 _require_admin_perm(u, "manageWithdrawals")
+                cur.execute(
+                    """SELECT COUNT(*) AS cnt,
+                        COALESCE(SUM(stars_amount),0) AS tot_stars,
+                        COALESCE(SUM(rub_equiv),0) AS tot_rub,
+                        COALESCE(SUM(gram_equiv),0) AS tot_ton
+                    FROM carbonup_withdrawals WHERE status='PENDING'"""
+                )
+                pend_row = cur.fetchone() or {}
                 if status_filter == "ALL":
                     cur.execute(
                         """SELECT w.id, w.user_id, w.kind, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
-                            w.target_address, w.user_note, w.status, w.admin_note, w.created_at, w.processed_at,
+                            w.target_address, w.user_note, w.status, w.admin_note, w.auto_tx_ref, w.created_at, w.processed_at,
                             p.entry_tag, p.title_first
                         FROM carbonup_withdrawals w
                         LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY w.created_at DESC LIMIT 80"""
@@ -4755,7 +5155,7 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
                 else:
                     cur.execute(
                         """SELECT w.id, w.user_id, w.kind, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
-                            w.target_address, w.user_note, w.status, w.admin_note, w.created_at, w.processed_at,
+                            w.target_address, w.user_note, w.status, w.admin_note, w.auto_tx_ref, w.created_at, w.processed_at,
                             p.entry_tag, p.title_first
                         FROM carbonup_withdrawals w
                         LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id WHERE w.status=%s ORDER BY w.created_at ASC LIMIT 80""",
@@ -4766,14 +5166,22 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
                         "id": int(r["id"]), "userId": int(r["user_id"]), "userLogin": r.get("entry_tag") or "",
                         "userName": r.get("title_first") or "", "kind": r["kind"],
                         "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]),
-                        "rubEquiv": float(r["rub_equiv"]), "gramEquiv": float(r["gram_equiv"]),
+                        "rubEquiv": float(r["rub_equiv"]), "tonEquiv": float(r["gram_equiv"]), "gramEquiv": float(r["gram_equiv"]),
                         "targetAddress": r["target_address"], "userNote": r["user_note"],
-                        "status": r["status"], "adminNote": r["admin_note"],
+                        "status": r["status"], "adminNote": r["admin_note"], "autoTxRef": r.get("auto_tx_ref") or "",
                         "createdAt": r["created_at"], "processedAt": r["processed_at"],
                     }
                     for r in cur.fetchall()
                 ]
-                return _json_ok({"withdrawals": rows})
+                return _json_ok({
+                    "withdrawals": rows,
+                    "totals": {
+                        "pendingCount": int(pend_row.get("cnt") or 0),
+                        "pendingStars": round(float(pend_row.get("tot_stars") or 0.0), 2),
+                        "pendingRub": round(float(pend_row.get("tot_rub") or 0.0), 2),
+                        "pendingTon": round(float(pend_row.get("tot_ton") or 0.0), 4),
+                    },
+                })
 
     return await run_db(_work)
 
@@ -4783,8 +5191,31 @@ async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     decision = str(b.get("decision") or "APPROVED").upper()
     admin_note = str(b.get("adminNote") or "").strip()[:240]
-    if decision not in ("APPROVED", "REJECTED"):
+    if decision not in ("APPROVED", "REJECTED", "AUTO"):
         return _json_err("Неверное решение")
+
+    auto_tx_ref = ""
+    if decision == "AUTO":
+        def _load_w() -> tuple[Optional[web.Response], Optional[dict[str, Any]], Optional[int]]:
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    u = _require_auth(request, cur)
+                    _require_admin_perm(u, "manageWithdrawals")
+                    cur.execute("SELECT w.*, p.tg_user_id FROM carbonup_withdrawals w LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id WHERE w.id=%s", (wid,))
+                    w = cur.fetchone()
+                    if not w or w["status"] != "PENDING":
+                        return _json_err("Заявка уже обработана"), None, None
+                    return None, dict(w), int(w["tg_user_id"]) if w.get("tg_user_id") else None
+
+        err_l, w_obj, w_tg = await run_db(_load_w)
+        if err_l is not None:
+            return err_l
+        ok_a, ref_a, msg_a = await try_auto_execute_withdrawal(wid, w_obj or {}, w_tg)
+        if not ok_a:
+            return _json_err(f"Авто-выплата не выполнена: {msg_a}", 400)
+        decision = "APPROVED"
+        auto_tx_ref = ref_a
+        admin_note = admin_note or msg_a[:240]
 
     def _work() -> tuple[Optional[web.Response], Optional[int], str]:
         with db_conn() as conn:
@@ -4798,8 +5229,8 @@ async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
                 uid = int(w["user_id"])
                 ts = now_ms()
                 cur.execute(
-                    "UPDATE carbonup_withdrawals SET status=%s, admin_id=%s, admin_note=%s, processed_at=%s WHERE id=%s",
-                    (decision, u["rec_uid"], admin_note, ts, wid),
+                    "UPDATE carbonup_withdrawals SET status=%s, admin_id=%s, admin_note=%s, auto_tx_ref=%s, processed_at=%s WHERE id=%s",
+                    (decision, u["rec_uid"], admin_note, auto_tx_ref[:160], ts, wid),
                 )
                 if decision == "APPROVED":
                     if w["inventory_id"]:
@@ -4826,7 +5257,7 @@ async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
         return err_resp
     if tg_uid_notify:
         _schedule_tg_notify(tg_uid_notify, tg_msg)
-    return _json_ok({"ok": True})
+    return _json_ok({"ok": True, "autoTxRef": auto_tx_ref})
 
 
 async def api_ma_economy_update(request: web.Request) -> web.Response:
@@ -4839,26 +5270,29 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                 _require_admin_perm(u, "manageEconomy")
                 updates = []
                 vals: list[Any] = []
-                if "masterBiasPct" in b and "houseEdgePct" not in b:
+                if "masterBiasPct" in b and "luckyWinBoostPct" not in b:
                     bias = max(-50.0, min(50.0, float(b["masterBiasPct"])))
-                    b["houseEdgePct"] = round(max(1.0, min(35.0, 12.0 - bias * 0.22)), 2)
-                    b["luckyWinBoostPct"] = round(max(0.0, min(50.0, 15.0 + bias * 0.40)), 2)
-                    b["maxPayoutRatio"] = round(max(0.15, min(0.85, 0.40 + bias * 0.005)), 2)
+                    b["luckyWinBoostPct"] = round(bias, 2)
+                    b["houseEdgePct"] = round(max(1.0, min(35.0, 12.0 - bias * 0.18)), 2)
+                    b["maxPayoutRatio"] = round(max(0.15, min(0.85, 0.40 + bias * 0.004)), 2)
                 mapping = {
                     "houseEdgePct": ("house_edge_pct", 0.0, 60.0),
                     "maxPayoutRatio": ("max_payout_ratio", 0.10, 0.95),
                     "minReserveStars": ("min_reserve_stars", 0.0, 1_000_000.0),
-                    "luckyWinBoostPct": ("lucky_win_boost_pct", 0.0, 60.0),
+                    "luckyWinBoostPct": ("lucky_win_boost_pct", -50.0, 50.0),
                     "starsPerRub": ("stars_per_rub", 0.1, 100.0),
                     "starsPerXtr": ("stars_per_xtr", 0.1, 100.0),
                     "gramRubRate": ("gram_rub_rate", 0.0001, 100_000.0),
                     "tonRubRate": ("ton_rub_rate", 1.0, 100_000.0),
-                    "minWithdrawStars": ("min_withdraw_stars", 1.0, 100_000.0),
+                    "minWithdrawStars": ("min_withdraw_stars", 100.0, 100_000.0),
                     "premStars10d": ("prem_stars_10d", 1.0, 100_000.0),
                     "premStars30d": ("prem_stars_30d", 1.0, 100_000.0),
                     "prem10dRub": ("prem_10d_rub", 1.0, 100_000.0),
                     "prem30dRub": ("prem_30d_rub", 1.0, 100_000.0),
                     "economyReserve": ("economy_reserve_stars", 0.0, 100_000_000.0),
+                    "smartHouseMarginPct": ("smart_house_margin_pct", 1.0, 50.0),
+                    "smartPoolStars": ("smart_pool_stars", 0.0, 100_000_000.0),
+                    "smartBaitChancePct": ("smart_bait_chance_pct", 0.0, 80.0),
                 }
                 for js_k, (col, lo, hi) in mapping.items():
                     if js_k in b and b[js_k] is not None:
@@ -4872,7 +5306,11 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                     updates.append("prem_discount_pct=%s"); vals.append(max(0, min(90, int(b["premDiscountPct"]))))
                 if "gramAutoRate" in b:
                     updates.append("gram_auto_rate_flag=%s"); vals.append(bool(b["gramAutoRate"]))
-                if "gramRubRate" in b and not bool(b.get("gramAutoRate", False)):
+                if "smartEconomyEnabled" in b:
+                    updates.append("smart_economy_flag=%s"); vals.append(bool(b["smartEconomyEnabled"]))
+                if "autoWithdrawalsEnabled" in b:
+                    updates.append("auto_withdrawals_flag=%s"); vals.append(bool(b["autoWithdrawalsEnabled"]))
+                if ("tonRubRate" in b or "gramRubRate" in b) and not bool(b.get("gramAutoRate", False)):
                     updates.append("rates_source=%s"); vals.append("Вручную")
                     updates.append("rates_updated_at=%s"); vals.append(now_ms())
                 if updates:
@@ -4895,51 +5333,18 @@ async def api_ma_rates_refresh(request: web.Request) -> web.Response:
                 _require_admin_perm(u, "manageEconomy")
 
     await run_db(_auth)
-    res = await fetch_live_crypto_rates(True)
-    if not res.get("ok"):
-        return _json_err("Не удалось загрузить курс с биржи сейчас")
-    return _json_ok({"settings": res["settings"]})
+    res_c = await fetch_live_crypto_rates(True)
+    res_g = await fetch_live_gift_prices(True)
 
-
-async def api_ma_bg_create(request: web.Request) -> web.Response:
-    b = safe_json_loads(await request.text(), {})
-    title = str(b.get("title") or "Новый фон").strip()[:60]
-    p_stars = max(1.0, float(b.get("priceStars") or 50.0))
-    p_rub = max(1.0, float(b.get("priceRub") or 39.0))
-    img_url = str(b.get("imageUrl") or "").strip()
-    accent = clean_hex(b.get("previewAccent")) or "#22D3EE"
-    if not img_url:
-        return _json_err("Загрузите изображение или вставьте URL")
-
-    def _work() -> web.Response:
+    def _reload_cfg() -> dict[str, Any]:
         with db_conn() as conn:
             with conn.cursor() as cur:
-                u = _require_auth(request, cur)
-                _require_admin_perm(u, "manageShop")
-                cur.execute(
-                    "INSERT INTO carbonup_shop_backgrounds (title, price_stars, price_rub, image_url, preview_accent, created_at) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id",
-                    (title, p_stars, p_rub, img_url, accent, now_ms()),
-                )
-                cache_del("shop_bgs")
-                return _json_ok({"id": int(cur.fetchone()["id"])})
+                cache_del("sys_config", "cases_bundle")
+                return serialize_settings(get_sys_config(cur))
 
-    return await run_db(_work)
-
-
-async def api_ma_bg_delete(request: web.Request) -> web.Response:
-    bg_id = int(request.match_info.get("bg_id", 0))
-
-    def _work() -> web.Response:
-        with db_conn() as conn:
-            with conn.cursor() as cur:
-                u = _require_auth(request, cur)
-                _require_admin_perm(u, "manageShop")
-                cur.execute("UPDATE carbonup_profiles SET active_bg_id=NULL WHERE active_bg_id=%s", (bg_id,))
-                cur.execute("DELETE FROM carbonup_shop_backgrounds WHERE id=%s", (bg_id,))
-                cache_del("shop_bgs")
-                return _json_ok({"ok": True})
-
-    return await run_db(_work)
+    if not res_c.get("ok") and not res_g.get("ok"):
+        return _json_err("Не удалось обновить курсы и цены подарков")
+    return _json_ok({"settings": await run_db(_reload_cfg)})
 
 
 async def api_ma_support_list(request: web.Request) -> web.Response:
@@ -5076,6 +5481,8 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                     "payStarsDisabledTg": "pay_stars_disabled_tg",
                     "payGramDisabledTg": "pay_gram_disabled_tg",
                     "paymentSandbox": "payment_sandbox_flag",
+                    "smartEconomyEnabled": "smart_economy_flag",
+                    "autoWithdrawalsEnabled": "auto_withdrawals_flag",
                 }
                 updates = []
                 vals = []
@@ -5094,6 +5501,12 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                     updates.append("stars_per_xtr=%s"); vals.append(max(0.1, float(b["starsPerXtr"])))
                 if "gramRubRate" in b:
                     updates.append("gram_rub_rate=%s"); vals.append(max(0.0001, float(b["gramRubRate"])))
+                if "tonRubRate" in b:
+                    updates.append("ton_rub_rate=%s"); vals.append(max(1.0, float(b["tonRubRate"])))
+                if "smartHouseMarginPct" in b:
+                    updates.append("smart_house_margin_pct=%s"); vals.append(max(1.0, min(50.0, float(b["smartHouseMarginPct"]))))
+                if "smartBaitChancePct" in b:
+                    updates.append("smart_bait_chance_pct=%s"); vals.append(max(0.0, min(80.0, float(b["smartBaitChancePct"]))))
                 if "tonWalletAddress" in b:
                     updates.append("ton_wallet_addr=%s"); vals.append(str(b["tonWalletAddress"] or "").strip())
                 if updates:
@@ -5858,7 +6271,6 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(26,35,58,.78),rg
 .rar-EPIC{border-color:#F472B6!important}
 .rar-LEGENDARY{border-color:#FFC107!important}
 .rar-MYTHIC{border-color:#00E676!important;box-shadow:0 0 16px rgba(0,230,118,.28)}
-.crop-stage{position:relative;width:100%;overflow:hidden;border-radius:18px;border:2px solid var(--cyan);background:#050811;touch-action:none}
 .sec-box-inp{width:44px;height:48px;text-align:center;border-radius:14px;border:1.5px solid var(--border);background:var(--obsidian);font-size:19px;font-weight:900;color:var(--cyan);font-family:monospace;text-transform:uppercase;outline:none}
 .digit-boxes{display:flex;gap:6px;justify-content:center;width:100%}
 .digit-box{flex:1;max-width:44px;height:46px;border-radius:14px;border:1.5px solid var(--border);background:var(--navy);display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:900;color:var(--cyan);font-family:monospace}
@@ -5925,8 +6337,7 @@ const S = {
   crashRaf: 0,
   wheelAngle: 0,
   coinAngle: 0,
-  settingsTab: 'bgs', // bgs | appearance | shop
-  shopBgs: [],
+  settingsTab: 'appearance', // appearance | shop
   referrals: null,
   starsOrders: [],
   supportTickets: [],
@@ -5939,6 +6350,7 @@ const S = {
   adminAuditTab: 'info',
   adminAuditData: null,
   adminWithdrawals: [],
+  adminWithdrawalTotals: null,
   adminSupport: [],
   adminSupportTab: 'TICKETS',
   secBoxes: ['', '', '', '', ''],
@@ -5953,6 +6365,7 @@ const S = {
   _animateTab: false,
   _invLoading: false,
   _admLoading: false,
+  _tonAutoTimer: null,
   ads: [],
   layoutEditMode: false,
   _pendingSupportPrefill: null,
@@ -5970,7 +6383,6 @@ function saveUserCache(){
       gameHistory: S.gameHistory || [],
       inventory: S.inventory || [],
       withdrawals: S.withdrawals || [],
-      shopBgs: S.shopBgs || [],
       referrals: S.referrals || null,
       starsOrders: S.starsOrders || [],
       ads: S.ads || [],
@@ -5989,7 +6401,6 @@ function hydrateUserCache(){
     if (!S.gameHistory.length && Array.isArray(p.gameHistory)) S.gameHistory = p.gameHistory;
     if (!S.inventory.length && Array.isArray(p.inventory)) S.inventory = p.inventory;
     if (!S.withdrawals.length && Array.isArray(p.withdrawals)) S.withdrawals = p.withdrawals;
-    if (!S.shopBgs.length && Array.isArray(p.shopBgs)) S.shopBgs = p.shopBgs;
     if (!S.referrals && p.referrals) S.referrals = p.referrals;
     if (!S.starsOrders.length && Array.isArray(p.starsOrders)) S.starsOrders = p.starsOrders;
     if (!S.ads.length && Array.isArray(p.ads)) S.ads = p.ads;
@@ -6007,7 +6418,6 @@ function applyBundle(b){
   if (Array.isArray(b.gameHistory)) S.gameHistory = b.gameHistory;
   if (Array.isArray(b.inventory)) S.inventory = b.inventory;
   if (Array.isArray(b.withdrawals)) S.withdrawals = b.withdrawals;
-  if (Array.isArray(b.shopBgs)) S.shopBgs = b.shopBgs;
   if (b.referrals) S.referrals = b.referrals;
   if (Array.isArray(b.starsOrders)) S.starsOrders = b.starsOrders;
   if (Array.isArray(b.notices)) S.noticesCache = b.notices;
@@ -6018,12 +6428,6 @@ function applyBundle(b){
 const NICK_SWATCHES = [
   ['','Обычный'],['#22D3EE','Неон голубой'],['#FACC15','Золото'],['#34D399','Изумруд'],
   ['#F472B6','Розовый'],['#A78BFA','Фиолетовый'],['#FB923C','Оранжевый'],['#F87171','Алый']
-];
-const BG_SLOTS = [
-  { key:'SETTINGS_CARD', title:'Карточка профиля', desc:'Профиль в Настройках', ratio:1.6 },
-  { key:'GREETING_BANNER', title:'Плавающее приветствие', desc:'Верхний баннер «Привет, ...»', ratio:3.4 },
-  { key:'PROFILE_PREVIEW', title:'Превью профиля', desc:'Карточка просмотра аккаунта', ratio:1.35 },
-  { key:'CASES_HEADER', title:'Шапка Кейсов', desc:'Верхний блок раздела Кейсы', ratio:3.2 },
 ];
 const RARITY_RU = { COMMON:'Обычный', UNCOMMON:'Необычный', RARE:'Редкий', EPIC:'Эпический', LEGENDARY:'Легендарный', MYTHIC:'Мифический' };
 const GIFT_PRESETS = __GIFT_PRESETS_JSON__;
@@ -6132,6 +6536,7 @@ function openModal(html){
   bindFloatingInteractiveControls(mr);
 }
 function closeModal(immediate=false){
+  if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
   const mr = document.getElementById('modalRoot');
   if (!mr || !mr.innerHTML) return;
   if (immediate){ mr.innerHTML=''; syncTgBackButton(); return; }
@@ -6334,11 +6739,6 @@ function renderAvatarHtml(u, size=42, showOnline=false, showStreak=true){
     ${showStreak && sd>=3 ? `<div class="av-streak-badge" style="display:inline-flex;align-items:center;gap:2px">${ic('bolt',9,'#FACC15')}${sd}</div>` : (showOnline && u.online ? `<div class="online-dot"></div>` : '')}
   </div>`;
 }
-function bgCropStyle(bgUrl, slotKey, crops){
-  if (!bgUrl) return '';
-  const c = (crops && crops[slotKey]) ? crops[slotKey] : { cx:0.5, cy:0.5, z:1 };
-  return `background-image:url('${bgUrl}');background-size:${Math.max(1,Number(c.z||1))*100}%;background-position:${(Number(c.cx??0.5)*100)}% ${(Number(c.cy??0.5)*100)}%;background-repeat:no-repeat;`;
-}
 function renderToggleHtml(attrsStr, checked, disabled=false){
   return `<span class="tg-sw"><input type="checkbox" ${attrsStr||''} ${checked?'checked':''} ${disabled?'disabled':''}/><span class="tg-sw-track"><span class="tg-sw-knob"></span></span></span>`;
 }
@@ -6510,14 +6910,12 @@ function syncTopGreetingBanner(){
   const u = S.user;
   const hidden = (S.tab === 'settings') || (S.activeCaseId > 0) || !!S.activeGameKey || (S.tab === 'admin' && S.adminSection !== 'menu');
   const showDaily = u.isPremium && u.lastBonusDay !== mskTodayStr();
-  const bg = u.activeBgUrl ? bgCropStyle(u.activeBgUrl, 'GREETING_BANNER', u.bgCrops) : '';
   const premLabel = u.isPremium ? (u.isPremiumLifetime ? 'VIP Навсегда' : 'Premium') : '';
   const sig = `${u.id}|${u.avatarUrl||''}|${u.avatarAccent||''}|${u.streakDays||0}`;
 
   let banner = document.getElementById('floatingUserBanner');
   if (!banner){
-    host.innerHTML = `<div id="floatingUserBanner" class="floating-user-banner ${hidden?'banner-hidden':''}" style="${bg}">
-      <div id="flBannerShade" style="position:absolute;inset:0;background:rgba(7,10,17,.62);pointer-events:none;${bg?'':'display:none'}"></div>
+    host.innerHTML = `<div id="floatingUserBanner" class="floating-user-banner ${hidden?'banner-hidden':''}">
       <div class="between" style="position:relative;z-index:1;gap:10px">
         <div class="row" style="gap:10px;flex:1;min-width:0">
           <div id="flBannerAv" data-sig="${esc(sig)}">${renderAvatarHtml(u, 44, true, true)}</div>
@@ -6536,9 +6934,6 @@ function syncTopGreetingBanner(){
   }
 
   banner.classList.toggle('banner-hidden', !!hidden);
-  banner.style.cssText = bg;
-  const shade = document.getElementById('flBannerShade');
-  if (shade) shade.style.display = bg ? 'block' : 'none';
   const avHost = document.getElementById('flBannerAv');
   if (avHost && avHost.getAttribute('data-sig') !== sig){
     avHost.setAttribute('data-sig', sig);
@@ -7073,7 +7468,6 @@ async function refreshInventorySilently(){
 function renderCasesScreen(stage){
   if (S.activeCaseId){ return renderCaseDetailView(stage); }
   const heldCount = (S.inventory||[]).filter(x=>x.status==='HELD').length;
-  const hdrBg = S.user.activeBgUrl ? bgCropStyle(S.user.activeBgUrl, 'CASES_HEADER', S.user.bgCrops) : '';
   const sm = getPageSurroundMeta('cases');
   const gridHtml = `<div class="cases-grid" style="grid-template-columns:repeat(${sm.cols},minmax(0,1fr));gap:${sm.gap}px">
     ${(S.cases||[]).map(c=>`
@@ -7097,8 +7491,7 @@ function renderCasesScreen(stage){
       <button class="icon-circle" title="Уведомления" onclick="openNoticesModal()">${ic('bell',18)}${S.unseenNoticeCount>0?'<span class="icon-badge-dot"></span>':''}</button>
     </div>
     ${renderAdZone('cases','TOP')}
-    <div class="gcard between" style="${hdrBg};overflow:hidden">
-      ${hdrBg?`<div style="position:absolute;inset:0;background:rgba(7,10,17,.58)"></div>`:''}
+    <div class="gcard between" style="overflow:hidden">
       <div class="row" style="position:relative;z-index:1;gap:10px">
         ${ic('gift',22,'#22D3EE')}
         <div><div style="font-weight:800;font-size:14.5px">Подарки и NFT</div><div class="muted">Выбивайте редкие дропы и звёзды</div></div>
@@ -7344,6 +7737,7 @@ function renderTheaterDropOffer(res, c){
     triggerWinCelebration(drops.length===1 ? drops[0].prize.title : `Выпало ${drops.length} дропов!`, `Ценность: ${fmtStars(totalValue)} зв.`, hasHigh ? 1.35 : 1);
   }
 
+  const minNft = Number((S.settings && S.settings.minWithdrawNftStars) || 300);
   ov.innerHTML = `<div class="between" style="margin-bottom:10px">
       <div class="row" style="gap:8px">${ic('sparkles',20,'#00E676')}<b>Ваш выигрыш (${drops.length})</b></div>
       <button class="icon-circle" onclick="closeCaseTheater()">${ic('close',16)}</button>
@@ -7352,6 +7746,7 @@ function renderTheaterDropOffer(res, c){
       ${drops.map((d, di)=>{
         const isHeld = d.inventoryId && (d.status||'HELD')==='HELD';
         const isSold = d.status==='SOLD';
+        const canWdNft = isHeld && d.prize.prizeType==='NFT_GIFT' && Number(d.prize.starsValue||0) >= minNft;
         return `<div class="gcard between rar-${esc(d.prize.rarity||'COMMON')}" style="padding:11px;gap:8px">
           <div class="row" style="gap:10px;min-width:0;flex:1">
             <img src="${blobUrl(d.prize.imageUrl)}" style="width:52px;height:52px;border-radius:12px;object-fit:cover;flex-shrink:0" alt="drop"/>
@@ -7362,7 +7757,7 @@ function renderTheaterDropOffer(res, c){
           </div>
           <div class="row" style="gap:6px;flex-shrink:0">
             ${isHeld ? `<button class="btn btn-gold btn-sm" onclick="sellOneInv(${d.inventoryId}, ${di})">Продать</button>` : ''}
-            ${isHeld && d.prize.prizeType==='NFT_GIFT' ? `<button class="btn btn-cyan btn-sm" onclick="closeCaseTheater();openWithdrawNftSheet(${d.inventoryId},'${esc(d.prize.title)}')">Вывести NFT</button>` : ''}
+            ${canWdNft ? `<button class="btn btn-cyan btn-sm" onclick="closeCaseTheater();openWithdrawNftSheet(${d.inventoryId},'${esc(d.prize.title)}')">Вывести NFT</button>` : ''}
             ${!d.inventoryId ? `<span class="badge b-prem">Начислено</span>` : (isSold ? `<span class="badge b-mod">Продано</span>` : '')}
           </div>
         </div>`;
@@ -7427,42 +7822,68 @@ async function sellDropsBulk(ids, fromTheater=false){
 
 function _renderInvHeldHtml(held){
   if (!held.length) return `<div class="muted">${S._invLoading ? 'Синхронизация инвентаря...' : 'Инвентарь пуст — откройте кейс!'}</div>`;
-  return held.map(it=>`
+  const minNft = Number((S.settings && S.settings.minWithdrawNftStars) || 300);
+  return held.map(it=>{
+    const isNft = it.prizeType === 'NFT_GIFT';
+    const nftOk = isNft && Number(it.starsValue || 0) >= minNft;
+    return `
     <div class="between gcard rar-${esc(it.rarity)}" style="padding:9px">
       <div class="row" style="gap:8px;min-width:0">
         <img loading="lazy" decoding="async" src="${blobUrl(it.imageUrl)}" style="width:42px;height:42px;border-radius:10px;object-fit:cover;flex-shrink:0" alt="it"/>
         <div style="min-width:0">
           <div style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.title)}</div>
-          <div class="muted">${it.prizeType==='NFT_GIFT'?'NFT-подарок (вывод в ТГ)':'Обычный подарок'} • ${fmtStars(it.starsValue)} зв.</div>
+          <div class="muted">${isNft?(nftOk?'NFT-подарок (вывод доступен)':'NFT (продажа / вывод от '+minNft+' зв.)'):'Обычный подарок (продажа за зв.)'} • ${fmtStars(it.starsValue)} зв.</div>
         </div>
       </div>
       <div class="row" style="gap:5px;flex-shrink:0">
         <button class="btn btn-gold btn-sm" onclick="sellOneInv(${it.id})">${fmtStars(it.starsValue)}</button>
-        ${it.prizeType==='NFT_GIFT'?`<button class="btn btn-cyan btn-sm" onclick="openWithdrawNftSheet(${it.id},'${esc(it.title)}')">Вывести</button>`:''}
+        ${nftOk ? `<button class="btn btn-cyan btn-sm" onclick="openWithdrawNftSheet(${it.id},'${esc(it.title)}')">Вывести</button>` : ''}
       </div>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 }
 function _renderWdHistHtml(){
   const list = S.withdrawals || [];
   if (!list.length) return `<div class="muted">Заявок пока нет</div>`;
-  return list.map(w=>`
+  return list.map(w=>{
+    const kLbl = w.kind === 'GRAM' ? 'TON' : w.kind;
+    return `
     <div class="between" style="padding:7px 0;border-bottom:1px solid rgba(148,163,184,.14)">
       <div>
-        <div style="font-weight:700;font-size:12.5px">${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв. ('+w.kind+')'))}</div>
+        <div style="font-weight:700;font-size:12.5px">${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв. ('+kLbl+')'))}</div>
         <div class="muted">${esc(w.targetAddress)} ${w.adminNote?'• '+esc(w.adminNote):''}</div>
       </div>
       <span class="badge ${w.status==='APPROVED'?'b-mod':(w.status==='REJECTED'?'b-admin':'b-gold')}">${esc(w.status)}</span>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 }
 function openInventoryModal(){
   const held = (S.inventory||[]).filter(x=>x.status==='HELD');
-  const spr = (S.settings && S.settings.starsPerRub) || 1.3;
-  const minW = (S.settings && S.settings.minWithdrawStars) || 50;
+  const st = S.settings || {};
+  const spr = Number(st.starsPerRub || 1.3);
+  const tonRate = Math.max(10, Number(st.tonRubRate || 250));
+  const minW = Math.max(100, Number(st.minWithdrawStars || 100));
+  const minTonRub = Number(st.minWithdrawTonRub || 100);
+  const minTonStars = Math.ceil(minTonRub * spr);
+  const minNft = Number(st.minWithdrawNftStars || 300);
+  const nftReady = held.filter(x=>x.prizeType==='NFT_GIFT' && Number(x.starsValue||0) >= minNft);
+  const nftSum = roundStars(nftReady.reduce((a,x)=>a+Number(x.starsValue||0), 0));
+  const invSum = roundStars(held.reduce((a,x)=>a+Number(x.starsValue||0), 0));
+  const balStars = Number((S.user && S.user.stars) || 0);
+  const balRub = roundStars(balStars / spr);
+  const balTon = Math.round((balRub / tonRate) * 10000) / 10000;
+  const pendList = (S.withdrawals || []).filter(w=>w.status==='PENDING');
+  const totalReadyStars = roundStars(balStars + nftSum);
   openModal(`<div class="modal-sheet" id="invModalSheet"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b>Инвентарь и Вывод</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:12px">
+      <div class="gcard col" style="gap:6px;border-color:rgba(0,230,118,.42)">
+        <div class="between"><b>Всего готово к выводу</b><span class="badge b-mod">${fmtStars(totalReadyStars)} зв. экв.</span></div>
+        <div class="between"><span class="muted">Баланс к выводу</span><b>${fmtStars(balStars)} зв. (${fmtStars(balRub)} ₽ / ${balTon} TON)</b></div>
+        <div class="between"><span class="muted">NFT к выводу (от ${minNft} зв.)</span><b>${nftReady.length} шт. (${fmtStars(nftSum)} зв.)</b></div>
+        <div class="between"><span class="muted">Весь инвентарь (${held.length} шт.)</span><span>${fmtStars(invSum)} зв.${pendList.length?` • В обработке: ${pendList.length}`:''}</span></div>
+      </div>
+
       <div class="gcard col" style="gap:8px">
         <div class="between">
           <b>Мои подарки (<span id="invHeldCount">${held.length}</span>)</b>
@@ -7472,12 +7893,12 @@ function openInventoryModal(){
       </div>
 
       <div class="gcard col" style="gap:8px">
-        <b>Вывод Звёзд / GRAM (ручная модерация)</b>
-        <div class="muted">Минимум ${minW} зв. • Курс 1 RUB = ${spr} зв.</div>
-        <select id="wdKind" class="sel"><option value="STARS">Звёзды в Telegram (@username)</option><option value="GRAM">GRAM (TON-кошелёк)</option></select>
+        <b>Вывод Звёзд / TON</b>
+        <div id="wdLimitHint" class="muted">Stars от ${minW} зв. • TON от ${minTonRub} ₽ (~${minTonStars} зв.) • NFT от ${minNft} зв.</div>
+        <select id="wdKind" class="sel" onchange="window._updWdKindUi()"><option value="STARS">Звёзды в Telegram (@username)</option><option value="TON">TON на кошелёк (Tonkeeper / @wallet)</option></select>
         <input id="wdAmt" type="number" class="inp" placeholder="Сумма в звёздах (мин. ${minW})" value="${minW}"/>
         <input id="wdAddr" class="inp" placeholder="Telegram @username или TON-адрес"/>
-        <input id="wdNote" class="inp" placeholder="Комментарий модератору (необязательно)"/>
+        <input id="wdNote" class="inp" placeholder="Комментарий (необязательно)"/>
         <button class="btn btn-emerald" onclick="submitManualWithdrawal()">Отправить заявку на вывод</button>
       </div>
 
@@ -7487,12 +7908,24 @@ function openInventoryModal(){
       </div>
     </div>
   </div>`);
+  window._updWdKindUi = ()=>{
+    const k = document.getElementById('wdKind')?.value || 'STARS';
+    const amtInp = document.getElementById('wdAmt');
+    const addrInp = document.getElementById('wdAddr');
+    if (k === 'TON'){
+      if (amtInp && Number(amtInp.value) < minTonStars) amtInp.value = minTonStars;
+      if (addrInp) addrInp.placeholder = 'Адрес TON-кошелька (UQ... / EQ...)';
+    } else {
+      if (amtInp && Number(amtInp.value) < minW) amtInp.value = minW;
+      if (addrInp) addrInp.placeholder = 'Ваш @username в Telegram';
+    }
+  };
   refreshInventorySilently();
 }
 function openWithdrawNftSheet(invId, title){
   openModal(`<div class="modal-dialog"><div class="modal-hdr"><b>Вывод NFT: ${esc(title)}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:10px">
-      <div class="muted">Модератор вручную отправит NFT-подарок на ваш Telegram аккаунт.</div>
+      <div class="muted">Укажите ваш @username или числовой Telegram ID. Если подключён шлюз юзербота, отправка произойдёт автоматически.</div>
       <input id="wdNftAddr" class="inp" placeholder="Ваш @username в Telegram"/>
       <input id="wdNftNote" class="inp" placeholder="Примечание (необязательно)"/>
       <button class="btn btn-cyan" onclick="submitNftWithdrawal(${invId})">Создать заявку на вывод</button>
@@ -7501,8 +7934,8 @@ function openWithdrawNftSheet(invId, title){
 async function submitNftWithdrawal(invId){
   try{
     const r = await api('/api/withdrawals/create', { method:'POST', body:JSON.stringify({ kind:'NFT_GIFT', inventoryId:invId, targetAddress:document.getElementById('wdNftAddr').value, note:document.getElementById('wdNftNote').value }) });
-    S.user = r.user; toast('Заявка на вывод NFT отправлена модераторам!');
-    S.inventory = (S.inventory||[]).map(x=>x.id===invId ? Object.assign({},x,{status:'WITHDRAW_PENDING'}) : x);
+    S.user = r.user; toast(r.autoExecuted ? 'NFT отправлен автоматически!' : 'Заявка на вывод NFT создана!');
+    S.inventory = (S.inventory||[]).map(x=>x.id===invId ? Object.assign({},x,{status: r.autoExecuted ? 'WITHDRAWN' : 'WITHDRAW_PENDING'}) : x);
     saveUserCache();
     closeModal(); render();
     refreshInventorySilently();
@@ -7516,7 +7949,7 @@ async function submitManualWithdrawal(){
       targetAddress: document.getElementById('wdAddr').value,
       note: document.getElementById('wdNote').value,
     }) });
-    S.user = r.user; toast('Заявка на вывод создана!');
+    S.user = r.user; toast(r.autoExecuted ? 'Вывод выполнен автоматически!' : 'Заявка на вывод создана!');
     syncTopGreetingBanner(); openInventoryModal();
   }catch(e){ toast(e.message,'err'); }
 }
@@ -7960,8 +8393,7 @@ const AVATAR_ACCENTS_JS = [
   ['rose','#E11D48,#FB7185'],
 ];
 async function loadSettingsData(){
-  const [sb, ref, so] = await Promise.all([api('/api/shop/backgrounds'), api('/api/referrals/my'), api('/api/stars/my-orders')]);
-  S.shopBgs = sb.backgrounds || [];
+  const [ref, so] = await Promise.all([api('/api/referrals/my'), api('/api/stars/my-orders')]);
   S.referrals = ref;
   S.starsOrders = so.orders || [];
   saveUserCache();
@@ -7969,12 +8401,9 @@ async function loadSettingsData(){
 
 function renderSettingsScreen(stage){
   const u = S.user, st = S.settings || {};
-  const cardBg = u.activeBgUrl ? bgCropStyle(u.activeBgUrl, 'SETTINGS_CARD', u.bgCrops) : '';
-  const ownedBgs = (S.shopBgs||[]).filter(b=>b.owned);
-  const storeBgs = S.shopBgs || [];
   const pct = Math.min(100, Math.round(((u.todayActiveSec||0)/180)*100));
-  const stab = (S.settingsTab === 'shop' || S.settingsTab === 'appearance') ? S.settingsTab : 'bgs';
-  const stabIdx = stab === 'bgs' ? 0 : (stab === 'appearance' ? 1 : 2);
+  const stab = (S.settingsTab === 'shop') ? 'shop' : 'appearance';
+  const stabIdx = stab === 'shop' ? 1 : 0;
   const refCode = (S.referrals && S.referrals.referralCode) || u.referralCode || '0000000';
   const disc = Number(st.premDiscountPct || 0);
   const spr = st.starsPerRub || 1.3;
@@ -7995,30 +8424,12 @@ function renderSettingsScreen(stage){
     </div>
 
     <div class="seg-box" id="setSeg">
-      <div class="seg-thumb" style="width:calc(33.333% - 3px);transform:translateX(${stabIdx*100}%)"></div>
-      <button class="seg-btn ${stab==='bgs'?'active':''}" onclick="S.settingsTab='bgs';render()">${ic('palette',14)}<span>Фоны (${ownedBgs.length})</span></button>
+      <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(${stabIdx*100}%)"></div>
       <button class="seg-btn ${stab==='appearance'?'active':''}" onclick="S.settingsTab='appearance';render()">${ic('sparkles',14)}<span>Оформление</span></button>
       <button class="seg-btn ${stab==='shop'?'active':''}" onclick="S.settingsTab='shop';render()">${ic('star',14)}<span>Магазин</span></button>
     </div>
 
-    ${stab==='bgs' ? `
-      <div class="col" style="gap:8px">
-        ${u.activeBgUrl ? `<button class="btn btn-ghost btn-sm" onclick="openBgCropEditor()">${ic('crop',14,'#22D3EE')}<span>Настроить кадрирование фона (4 зоны)</span></button>` : ''}
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div class="gcard col" style="text-align:center;cursor:pointer;border-color:${!u.activeBgUrl?'var(--cyan)':'var(--border)'}" onclick="applyBg(null)">
-            <div style="height:80px;border-radius:12px;background:var(--navy);display:flex;align-items:center;justify-content:center">Без фона</div>
-            <b>Стандартный</b>
-          </div>
-          ${ownedBgs.map(b=>`
-            <div class="gcard col" style="padding:8px;cursor:pointer;border-color:${b.active?'var(--cyan)':'var(--border)'}" onclick="applyBg(${b.active?'null':b.id})">
-              <img loading="lazy" decoding="async" src="${blobUrl(b.imageUrl)}" style="width:100%;height:80px;object-fit:cover;border-radius:11px" alt="${esc(b.title)}"/>
-              <div style="font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.title)}</div>
-              <div class="muted">${b.active?'Активен':'Нажмите чтобы надеть'}</div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    ` : (stab==='appearance' ? `
+    ${stab==='appearance' ? `
       <div class="col" style="gap:10px">
         <div class="gcard col" style="gap:8px">
           <b class="row" style="gap:6px">${ic('palette',15,'#22D3EE')}<span>Тема приложения</span></b>
@@ -8055,17 +8466,9 @@ function renderSettingsScreen(stage){
         <div class="gcard pressable between" style="border-color:rgba(34,211,238,.45)" onclick="openShopStarsWindow()">
           <div class="row" style="gap:10px">
             ${ic('star',22,'#FFD54F')}
-            <div><b>Пополнение звёзд</b><div class="muted">1 RUB = ${spr} зв. • Telegram Stars &amp; GRAM</div></div>
+            <div><b>Пополнение звёзд</b><div class="muted">1 RUB = ${spr} зв. • Telegram Stars &amp; TON</div></div>
           </div>
           ${ic('arrowR',16,'#22D3EE')}
-        </div>
-
-        <div class="gcard pressable between" style="border-color:rgba(167,139,250,.45)" onclick="openShopBackgroundsModal()">
-          <div class="row" style="gap:10px">
-            ${ic('palette',22,'#A78BFA')}
-            <div><b>Магазин фонов</b><div class="muted">Всего: ${storeBgs.length} • Куплено: ${ownedBgs.length}</div></div>
-          </div>
-          ${ic('arrowR',16,'#A78BFA')}
         </div>
 
         <div class="gcard col" style="gap:9px;border-color:rgba(34,211,238,.35)">
@@ -8083,7 +8486,7 @@ function renderSettingsScreen(stage){
           ${!u.referredById ? `<div class="row"><input id="refApplyInp" class="inp" maxlength="7" placeholder="Введите 7-значный код друга"/><button class="btn btn-cyan btn-sm" onclick="applyReferralCode()">OK</button></div>` : ''}
         </div>
       </div>
-    `)}
+    `}
 
     ${renderAdZone('settings','BETWEEN')}
   </div>`;
@@ -8101,11 +8504,7 @@ function renderSettingsScreen(stage){
 
     ${renderAdZone('settings','TOP')}
 
-    <div class="gcard col" style="overflow:hidden;min-height:190px;padding:16px;position:relative">
-      <div style="position:absolute;inset:0;border-radius:var(--radius);overflow:hidden;${cardBg}">
-        ${cardBg ? `<div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,10,17,.48),rgba(7,10,17,.9))"></div>` : ''}
-      </div>
-
+    <div class="gcard col" style="overflow:hidden;min-height:178px;padding:16px;position:relative">
       <div class="row" style="position:relative;z-index:1;align-items:flex-start">
         <div style="cursor:pointer" onclick="openAvatarAndStreakModal()">${renderAvatarHtml(u, 64, false, true)}</div>
         <div style="flex:1;min-width:0">
@@ -8142,25 +8541,6 @@ function renderSettingsScreen(stage){
 }
 function toggleSeason(k, v){ S.localSeasons[k]=v; localStorage.setItem('carbonup_seasons', JSON.stringify(S.localSeasons)); startSeasonalRenderer(); }
 
-function openShopBackgroundsModal(){
-  const bgs = S.shopBgs || [];
-  openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-    <div class="modal-hdr"><b>Магазин фонов (${bgs.length})</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-    <div class="modal-body col" style="gap:9px">
-      ${!bgs.length ? '<div class="muted">Фоны пока не добавлены</div>' : bgs.map(bg=>`
-        <div class="gcard between" style="gap:10px">
-          <div class="row" style="gap:10px;min-width:0">
-            <img loading="lazy" decoding="async" src="${blobUrl(bg.imageUrl)}" style="width:60px;height:44px;border-radius:10px;object-fit:cover;flex-shrink:0" alt="bg"/>
-            <div style="min-width:0"><b>${esc(bg.title)}</b><div class="muted">${fmtStars(bg.priceStars)} зв.</div></div>
-          </div>
-          ${bg.owned
-            ? `<button class="btn ${bg.active?'btn-danger':'btn-cyan'} btn-sm" onclick="applyBg(${bg.active?'null':bg.id}).then(()=>openShopBackgroundsModal())">${bg.active?'Снять':'Надеть'}</button>`
-            : `<button class="btn btn-gold btn-sm" onclick="buyBgStars(${bg.id}).then(()=>openShopBackgroundsModal())">${fmtStars(bg.priceStars)} зв.</button>`}
-        </div>
-      `).join('')}
-    </div></div>`);
-}
-
 function closeEditDropMenu(){ const m=document.getElementById('editDropMenu'); if(m) m.remove(); }
 function toggleEditDropdown(e){
   if (e) e.stopPropagation();
@@ -8180,7 +8560,6 @@ function toggleEditDropdown(e){
     <button class="menu-item" onclick="closeEditDropMenu();openAvatarAndStreakModal()"><span class="row" style="gap:8px">${ic('cam',15,'#A78BFA')}<span>Фото профиля</span></span></button>
     <button class="menu-item" onclick="closeEditDropMenu();openAccountModal()"><span class="row" style="gap:8px">${ic('user',15,'#38BDF8')}<span>Аккаунт</span></span></button>
     <button class="menu-item" onclick="closeEditDropMenu();openAppearanceModal()"><span class="row" style="gap:8px">${ic('sparkles',15,'#FBBF24')}<span>Оформление</span></span></button>
-    <button class="menu-item" onclick="closeEditDropMenu();openBgCropEditor()"><span class="row" style="gap:8px">${ic('palette',15,'#00E676')}<span>Фон профиля</span></span></button>
     <button class="menu-item" onclick="closeEditDropMenu();openPrivacyModal()"><span class="row" style="gap:8px">${ic('lock',15,'#94A3B8')}<span>Конфиденциальность</span></span></button>
   `;
   document.body.appendChild(pop);
@@ -8368,60 +8747,6 @@ async function saveProfilePatch(patch){
     S.user = r.user; saveUserCache(); syncTopGreetingBanner(); toast('Сохранено');
   }catch(e){ toast(e.message,'err'); }
 }
-function openBgCropEditor(){
-  if (!S.user.activeBgUrl) return toast('Сначала выберите или купите фон','err');
-  const crops = JSON.parse(JSON.stringify(S.user.bgCrops || {}));
-  let slotIdx = 0;
-  const renderCrop = ()=>{
-    const sl = BG_SLOTS[slotIdx];
-    const c = crops[sl.key] || { cx:0.5, cy:0.5, z:1 };
-    openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-      <div class="modal-hdr"><b>Кадрирование фона (4 зоны)</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-      <div class="modal-body col" style="gap:10px">
-        <div class="wrap">${BG_SLOTS.map((s,i)=>`<button class="chip ${i===slotIdx?'active':''}" onclick="window._setCropSlot(${i})">${esc(s.title)}</button>`).join('')}</div>
-        <div class="muted">${esc(sl.desc)} (тяните пальцем по области)</div>
-        <div id="cropStageBox" class="crop-stage" style="cursor:grab;aspect-ratio:${sl.ratio};${bgCropStyle(S.user.activeBgUrl, sl.key, crops)}"></div>
-        <div class="col">
-          <label class="between muted"><span>Позиция X</span><input id="cropXInp" type="range" min="0" max="1" step="0.01" value="${c.cx}" oninput="window._updCrop('cx',this.value)"/></label>
-          <label class="between muted"><span>Позиция Y</span><input id="cropYInp" type="range" min="0" max="1" step="0.01" value="${c.cy}" oninput="window._updCrop('cy',this.value)"/></label>
-          <label class="between muted"><span>Масштаб</span><input id="cropZInp" type="range" min="1" max="3.8" step="0.05" value="${c.z}" oninput="window._updCrop('z',this.value)"/></label>
-        </div>
-        <button class="btn btn-cyan" onclick="window._saveCrop()">Сохранить все 4 зоны</button>
-      </div></div>`);
-    const st = document.getElementById('cropStageBox');
-    let drag=false, sx=0, sy=0, scx=0.5, scy=0.5;
-    if (st){
-      st.addEventListener('pointerdown', e=>{
-        drag=true; sx=e.clientX; sy=e.clientY;
-        const cur = crops[sl.key] || { cx:0.5, cy:0.5, z:1 };
-        scx = Number(cur.cx??0.5); scy = Number(cur.cy??0.5);
-        st.setPointerCapture(e.pointerId); st.style.cursor='grabbing';
-      });
-      st.addEventListener('pointermove', e=>{
-        if (!drag) return;
-        const rect = st.getBoundingClientRect();
-        const cur = crops[sl.key] || { cx:0.5, cy:0.5, z:1 };
-        const sens = 1.0 / Math.max(1, Number(cur.z||1) * 0.65);
-        const nx = Math.max(0, Math.min(1, scx - ((e.clientX - sx)/Math.max(1,rect.width))*sens));
-        const ny = Math.max(0, Math.min(1, scy - ((e.clientY - sy)/Math.max(1,rect.height))*sens));
-        cur.cx = Number(nx.toFixed(2)); cur.cy = Number(ny.toFixed(2));
-        crops[sl.key] = cur;
-        const xi = document.getElementById('cropXInp'), yi = document.getElementById('cropYInp');
-        if (xi) xi.value = cur.cx; if (yi) yi.value = cur.cy;
-        st.setAttribute('style', `cursor:grabbing;aspect-ratio:${sl.ratio};${bgCropStyle(S.user.activeBgUrl, sl.key, crops)}`);
-      });
-      const end = ()=>{ drag=false; st.style.cursor='grab'; };
-      st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
-    }
-  };
-  window._setCropSlot = i=>{ slotIdx = i; renderCrop(); };
-  window._updCrop = (k,v)=>{ const sk=BG_SLOTS[slotIdx].key; crops[sk]=crops[sk]||{cx:.5,cy:.5,z:1}; crops[sk][k]=Number(v); const st=document.getElementById('cropStageBox'); if(st) st.setAttribute('style', `cursor:grab;aspect-ratio:${BG_SLOTS[slotIdx].ratio};${bgCropStyle(S.user.activeBgUrl, sk, crops)}`); };
-  window._saveCrop = async ()=>{ const r=await api('/api/shop/crops',{method:'POST',body:JSON.stringify({crops})}); S.user=r.user; saveUserCache(); closeModal(); render(); toast('Зоны обрезки сохранены'); };
-  renderCrop();
-}
-
-async function buyBgStars(bgId){ try{ const r=await api(`/api/shop/backgrounds/${bgId}/buy-stars`,{method:'POST'}); S.user=r.user; await loadSettingsData(); syncTopGreetingBanner(); render(); toast('Фон куплен!'); }catch(e){ toast(e.message,'err'); } }
-async function applyBg(bgId){ try{ const r=await api('/api/shop/backgrounds/apply',{method:'POST',body:JSON.stringify({bgId})}); S.user=r.user; await loadSettingsData(); syncTopGreetingBanner(); render(); }catch(e){ toast(e.message,'err'); } }
 async function buyPremByStars(days){ try{ const r=await api('/api/shop/buy-premium-stars',{method:'POST',body:JSON.stringify({days})}); S.user=r.user; saveUserCache(); syncTopGreetingBanner(); render(); triggerWinCelebration(`Premium ${days} дн. активирован!`, 'Подписка подключена', 1.2); }catch(e){ toast(e.message,'err'); } }
 async function applyReferralCode(){ try{ const r=await api('/api/referrals/apply',{method:'POST',body:JSON.stringify({code:document.getElementById('refApplyInp').value})}); S.user=r.user; await loadSettingsData(); render(); toast('Реферальный код активирован'); }catch(e){ toast(e.message,'err'); } }
 async function unlinkTg(){ const r=await api('/api/tg-auth/unlink',{method:'POST'}); S.user=r.user; saveUserCache(); render(); toast('Telegram отвязан'); }
@@ -8436,8 +8761,7 @@ async function doLogout(){
 function openShopStarsWindow(){
   const st = S.settings || {};
   const disStars = !!st.payStarsDisabledTg;
-  const disGram = !!st.payGramDisabledTg;
-  const gramRate = Number(st.gramRubRate || 0.45);
+  const disTon = !!st.payGramDisabledTg;
   const tonRate = Number(st.tonRubRate || 250);
   openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b>Пополнение баланса</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
@@ -8448,10 +8772,11 @@ function openShopStarsWindow(){
         <div class="row"><input id="xtrAmtInp" type="number" class="inp" value="100" min="5"/><button class="btn btn-gold" onclick="payByTgStars()">Оплатить</button></div>
         <div class="wrap">${[50,150,500,1000].map(v=>`<button class="chip" onclick="document.getElementById('xtrAmtInp').value=${v}">${v} XTR</button>`).join('')}</div>
       </div>`:''}
-      ${!disGram?`<div class="gcard col" style="gap:8px;border-color:rgba(34,211,238,.45)">
-        <b>GRAM / TON (Tonkeeper / @wallet)</b>
-        <div class="muted">1 RUB = ${st.starsPerRub||1.3} зв. • 1 GRAM ≈ ${gramRate.toFixed(2)} ₽ • 1 TON ≈ ${tonRate.toFixed(0)} ₽</div>
-        <div class="row"><input id="gramRubInp" type="number" class="inp" value="150" min="10"/><button class="btn btn-cyan" onclick="payByGram()">Оплатить</button></div>
+      ${!disTon?`<div class="gcard col" style="gap:8px;border-color:rgba(34,211,238,.45)">
+        <b>TON (Tonkeeper / @wallet / TON Wallet)</b>
+        <div class="muted">1 RUB = ${st.starsPerRub||1.3} зв. • 1 TON ≈ ${tonRate.toFixed(2)} ₽</div>
+        <div class="row"><input id="tonRubInp" type="number" class="inp" value="150" min="10"/><button class="btn btn-cyan" onclick="payByTon()">Оплатить</button></div>
+        <div class="wrap">${[100,300,500,1000].map(v=>`<button class="chip" onclick="document.getElementById('tonRubInp').value=${v}">${v} ₽</button>`).join('')}</div>
       </div>`:''}
       <div id="payCheckoutArea"></div>
     </div></div>`);
@@ -8471,31 +8796,56 @@ async function payByTgStars(){
     else { toast('Счёт создан: '+r.payCode); }
   }catch(e){ toast(e.message,'err'); }
 }
-async function payByGram(){
+async function payByTon(){
   try{
-    const rubAmount = Number(document.getElementById('gramRubInp').value || 100);
+    if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
+    const rubAmount = Number(document.getElementById('tonRubInp')?.value || 150);
     const r = await api('/api/crypto/create-order', { method:'POST', body:JSON.stringify({ itemKind:'STARS', rubAmount }) });
+    const tonAmt = r.tonAmount || r.gramAmount;
     const area = document.getElementById('payCheckoutArea');
-    area.innerHTML = `<div class="gcard col" style="gap:8px;border-color:var(--cyan)">
-      <b>Счёт #${r.orderId}: ${r.gramAmount} GRAM (${fmtStars(r.creditedStars)} зв.)</b>
-      <div class="muted">Кошелёк: <code>${esc(r.walletAddress)}</code></div>
-      <div class="muted">Комментарий (обязательно!): <code>${esc(r.comment)}</code></div>
-      <div class="row">
-        <a class="btn btn-cyan" style="flex:1" href="${esc(r.tonkeeperUrl)}" target="_blank">Tonkeeper</a>
-        <button class="btn btn-emerald" style="flex:1" onclick="verifyGramOrder(${r.orderId})">Проверить</button>
+    area.innerHTML = `<div class="gcard col" style="gap:9px;border-color:var(--cyan)">
+      <div class="between"><b>Счёт #${r.orderId}: ${tonAmt} TON</b><span class="badge b-gold">+${fmtStars(r.creditedStars)} зв.</span></div>
+      <div class="between"><span class="muted">Кошелёк: <code id="tonWalletTxt">${esc(r.walletAddress)}</code></span><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(r.walletAddress)}');toast('Кошелёк скопирован')">${ic('copy',13)}</button></div>
+      <div class="between"><span class="muted">Комментарий: <code>${esc(r.comment)}</code></span><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(r.comment)}');toast('Комментарий скопирован')">${ic('copy',13)}</button></div>
+      <div class="wrap" style="gap:6px">
+        <a class="btn btn-cyan btn-sm" style="flex:1" href="${esc(r.tonkeeperUrl)}" target="_blank">Tonkeeper</a>
+        <a class="btn btn-ghost btn-sm" style="flex:1" href="${esc(r.tgWalletUrl)}" target="_blank">@wallet</a>
+        <a class="btn btn-ghost btn-sm" style="flex:1" href="${esc(r.gramOpenUrl)}" target="_blank">TON Wallet</a>
       </div>
-      ${r.sandbox?`<button class="btn btn-gold btn-sm" onclick="simSandboxGram(${r.orderId})">Тестовая оплата (Sandbox)</button>`:''}
+      <button class="btn btn-emerald" onclick="verifyTonOrder(${r.orderId})">Проверить оплату</button>
+      <div id="tonAutoPollStatus" class="muted" style="text-align:center;font-size:11.5px">Авто-проверка перевода активна...</div>
+      ${r.sandbox?`<button class="btn btn-gold btn-sm" onclick="simSandboxTon(${r.orderId})">Тестовая оплата (Sandbox)</button>`:''}
     </div>`;
+    S._tonAutoTimer = setInterval(async ()=>{
+      if (!document.getElementById('tonAutoPollStatus')){
+        clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; return;
+      }
+      try{
+        const res = await api(`/api/crypto/orders/${r.orderId}/verify`, { method:'POST' });
+        if (res.paid){
+          clearInterval(S._tonAutoTimer); S._tonAutoTimer = null;
+          S.user = res.user; saveUserCache(); syncTopGreetingBanner(); closeModal();
+          showPaymentSuccessOverlay('Оплата TON зачислена!', res.message);
+        }
+      }catch(_){}
+    }, 3500);
   }catch(e){ toast(e.message,'err'); }
 }
-async function verifyGramOrder(oid){
+async function verifyTonOrder(oid){
   const r = await api(`/api/crypto/orders/${oid}/verify`, { method:'POST' });
-  if (r.paid){ S.user=r.user; saveUserCache(); syncTopGreetingBanner(); closeModal(); showPaymentSuccessOverlay('Оплата GRAM зачислена!', r.message); }
-  else toast(r.message);
+  if (r.paid){
+    if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
+    S.user=r.user; saveUserCache(); syncTopGreetingBanner(); closeModal();
+    showPaymentSuccessOverlay('Оплата TON зачислена!', r.message);
+  } else toast(r.message);
 }
-async function simSandboxGram(oid){
+async function simSandboxTon(oid){
   const r = await api(`/api/crypto/orders/${oid}/sandbox-sim`, { method:'POST' });
-  if (r.paid){ S.user=r.user; saveUserCache(); syncTopGreetingBanner(); closeModal(); showPaymentSuccessOverlay('Тестовая оплата прошла!', r.message); }
+  if (r.paid){
+    if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
+    S.user=r.user; saveUserCache(); syncTopGreetingBanner(); closeModal();
+    showPaymentSuccessOverlay('Тестовая оплата прошла!', r.message);
+  }
 }
 
 function noticeKindMeta(k){
@@ -8693,13 +9043,12 @@ function renderAdminHubScreen(stage){
     { id:'users', ok:can('manageUsers'), ic:'users', t:'Пользователи', d:'Поиск, аудит (8 вкладок), баланс, Premium, баны', col:'#38BDF8' },
     { id:'cases', ok:can('manageCases'), ic:'gift', t:'Кейсы и Призы', d:'Создание, редактирование дропов, веса и картинки', col:'#FFC107' },
     { id:'games', ok:can('manageGames'), ic:'gamepad', t:'Игры', d:'Доступность (Вкл / Ограничена / Скрыта), лимиты, edge', col:'#00E676' },
-    { id:'withdrawals', ok:can('manageWithdrawals'), ic:'wallet', t:'Заявки на вывод', d:'Ручное одобрение / отклонение NFT и звёзд', col:'#F472B6' },
-    { id:'economy', ok:can('manageEconomy'), ic:'scale', t:'Экономика и Курсы', d:'Единый баланс отдачи, резерв, GRAM/TON и тарифы', col:'#38BDF8' },
-    { id:'shop', ok:can('manageShop'), ic:'palette', t:'Фоны магазина', d:'Добавление и удаление фонов', col:'#A78BFA' },
+    { id:'withdrawals', ok:can('manageWithdrawals'), ic:'wallet', t:'Заявки на вывод', d:'Очередь на вывод, итоги и авто-отправка', col:'#F472B6' },
+    { id:'economy', ok:can('manageEconomy'), ic:'scale', t:'Экономика и Курсы', d:'Баланс -50..+50, Smart Economy, TON и курсы', col:'#38BDF8' },
     { id:'support', ok:can('manageSupport'), ic:'headphones', t:'Техподдержка', d:'Жалобы, тех. раздел, фото и ответы', col:'#10B981' },
     { id:'security', ok:can('manageSecurity'), ic:'key', t:'Код безопасности', d:'Поиск аккаунта по 5-значному коду', col:'#FACC15' },
     { id:'lip', ok:can('viewLipAccounts'), ic:'wifi', t:'lip-аккаунты', d:'Общие Wi-Fi сети и мультиаккаунты', col:'#FB923C' },
-    { id:'special', ok:u.isAdmin, ic:'wrench', t:'Спец. действия', d:'Тех. работы, сезоны, стекло, Stars/TON, Super-Admin', col:'#EF4444' },
+    { id:'special', ok:u.isAdmin, ic:'wrench', t:'Спец. действия', d:'Тех. работы, сезоны, стекло, Stars/TON, Smart Economy', col:'#EF4444' },
   ].filter(x=>x.ok);
   const menuHtml = `<div style="${aCols===2?`display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${sm.gap}px`:`display:flex;flex-direction:column;gap:${sm.gap}px`}">
     ${items.map(it=>`<div class="gcard pressable between" style="${sm.compact?'padding:10px':''}" onclick="openAdminSec('${it.id}')">
@@ -8733,7 +9082,7 @@ async function openAdminSec(sec){
   try{
     if (sec==='ads'){ await loadAdsData(true); }
     if (sec==='users'){ const r=await api('/api/mini-admin/users'); S.adminUsers=r.users||[]; }
-    if (sec==='withdrawals'){ const r=await api('/api/mini-admin/withdrawals?status=PENDING'); S.adminWithdrawals=r.withdrawals||[]; }
+    if (sec==='withdrawals'){ const r=await api('/api/mini-admin/withdrawals?status=PENDING'); S.adminWithdrawals=r.withdrawals||[]; S.adminWithdrawalTotals=r.totals||null; }
     if (sec==='support'){ const r=await api('/api/mini-admin/support'); S.adminSupport=r.tickets||[]; }
   }catch(e){ toast((e&&e.message)||'Ошибка загрузки','err'); }
   S._admLoading = false;
@@ -8747,7 +9096,6 @@ function renderAdminSubscreen(stage){
   if (S.adminSection === 'games') return renderAdminGamesSub(stage);
   if (S.adminSection === 'withdrawals') return renderAdminWithdrawalsSub(stage);
   if (S.adminSection === 'economy') return renderAdminEconomySub(stage);
-  if (S.adminSection === 'shop') return renderAdminShopSub(stage);
   if (S.adminSection === 'support') return renderAdminSupportSub(stage);
   if (S.adminSection === 'security') return renderAdminSecuritySub(stage);
   if (S.adminSection === 'lip') return renderAdminLipSub(stage);
@@ -8764,7 +9112,7 @@ function adminSubShell(title, innerHtml){
 function renderAdminUsersSub(stage){
   if (S.adminSelectedUser){
     const au = S.adminSelectedUser, ad = S.adminAuditData || {};
-    const tabs = [['info','Инфо'],['inv','Инвентарь'],['games','Игры'],['wds','Выводы'],['warns','Преды'],['chg','Профиль'],['net','Онлайн/Wi-Fi'],['pay','Stars/GRAM']];
+    const tabs = [['info','Инфо'],['inv','Инвентарь'],['games','Игры'],['wds','Выводы'],['warns','Преды'],['chg','Профиль'],['net','Онлайн/Wi-Fi'],['pay','Stars/TON']];
     let tb = '';
     if (S.adminAuditTab==='info'){
       tb = `<div class="gcard col" style="gap:8px">
@@ -8797,7 +9145,7 @@ function renderAdminUsersSub(stage){
       tb = `<div class="gcard col"><div>Модель: ${esc(n.deviceModel||'-')}</div><div>ОС: ${esc(n.deviceOs||'-')}</div><div>Wi-Fi: ${esc(n.lastWifi||'-')}</div></div>`;
     } else {
       tb = [...(ad.starsOrders||[]).map(o=>`<div class="gcard between"><span>Stars ${esc(o.payCode)}</span><span>${o.starsAmount} XTR (${o.status})</span></div>`),
-            ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><span>GRAM #${o.id}</span><span>${o.gramAmount} GRAM (${o.status})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>';
+            ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><span>TON #${o.id}</span><span>${o.gramAmount} TON (${o.status})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>';
     }
     stage.innerHTML = adminSubShell(`Аудит @${au.login}`, `
       <button class="btn btn-ghost btn-sm" onclick="S.adminSelectedUser=null;render()">Назад к списку</button>
@@ -8831,8 +9179,26 @@ function renderAdminCasesSub(stage){
   `);
 }
 function openAdmCaseEditor(cid){
-  const c = cid ? (S.cases||[]).find(x=>x.id===cid) : { id:0, title:'', subtitle:'', badgeText:'', priceStars:50, accentColor:'#22D3EE', imageUrl:'/api/gift-art/case_neon_start', isActive:true, sortOrder:10, prizes:[] };
+  const defDisc = Number((S.settings && S.settings.defaultCaseDiscountPct) || 15);
+  const c = cid ? (S.cases||[]).find(x=>x.id===cid) : { id:0, title:'', subtitle:'', badgeText:'', priceStars:50, priceDiscountPct:defDisc, accentColor:'#22D3EE', imageUrl:'/api/gift-art/case_neon_start', isActive:true, sortOrder:10, prizes:[] };
   window._editCase = JSON.parse(JSON.stringify(c));
+  if (window._editCase.priceDiscountPct == null) window._editCase.priceDiscountPct = defDisc;
+  const _mktStars = (slug, fb, disc)=>{
+    const mktMap = (S.settings && S.settings.giftMarketStars) || {};
+    const pr = GIFT_PRESETS.find(x=>x.slug===slug);
+    const mkt = Number(mktMap[slug] || (pr && pr.stars) || fb || 15);
+    return Math.max(1, Math.round(mkt * (1 - Math.max(0, Math.min(60, Number(disc||0)))/100) * 100) / 100);
+  };
+  const _syncGiftPrices = ()=>{
+    const ec = window._editCase;
+    const d = Number(ec.priceDiscountPct ?? defDisc);
+    (ec.prizes||[]).forEach(p=>{
+      if (p.prizeType === 'NFT_GIFT' || p.prizeType === 'REGULAR_GIFT'){
+        p.starsValue = _mktStars(p.giftSlug, p.starsValue, d);
+      }
+    });
+  };
+  _syncGiftPrices();
   const draw = ()=>{
     const ec = window._editCase;
     openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
@@ -8840,12 +9206,19 @@ function openAdmCaseEditor(cid){
       <div class="modal-body col" style="gap:8px">
         <input class="inp" placeholder="Название" value="${esc(ec.title)}" oninput="window._editCase.title=this.value"/>
         <input class="inp" placeholder="Описание" value="${esc(ec.subtitle)}" oninput="window._editCase.subtitle=this.value"/>
-        <div class="row"><input type="number" class="inp" placeholder="Цена в зв." value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value)"/><input class="inp" placeholder="Бейдж (VIP/ХИТ)" value="${esc(ec.badgeText)}" oninput="window._editCase.badgeText=this.value"/></div>
+        <div class="row">
+          <label style="flex:1"><div class="muted">Цена кейса (зв.)</div><input type="number" class="inp" value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value)"/></label>
+          <label style="flex:1"><div class="muted">Скидка на подарки (%)</div><input type="number" min="0" max="60" class="inp" value="${ec.priceDiscountPct??15}" oninput="window._setCaseDisc(this.value)"/></label>
+          <label style="flex:1"><div class="muted">Бейдж</div><input class="inp" placeholder="VIP/ХИТ" value="${esc(ec.badgeText||'')}" oninput="window._editCase.badgeText=this.value"/></label>
+        </div>
         <div class="row"><input class="inp" placeholder="URL или загрузите фото" value="${esc(ec.imageUrl)}" oninput="window._editCase.imageUrl=this.value"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="admCaseImg" class="ios-file-inp" type="file" accept="image/*"/></label></div>
         <div class="between"><b>Призы (${ec.prizes.length})</b><button class="btn btn-cyan btn-sm" onclick="window._addCasePrize()">+ Приз</button></div>
-        ${ec.prizes.map((p,i)=>`<div class="gcard col" style="gap:5px;padding:8px">
+        <div class="muted" style="font-size:11px">Цены подарков берутся с TG / Fragment / MRKT с учётом скидки кейса (-${ec.priceDiscountPct??15}%) и блокируются от ручного искажения.</div>
+        ${ec.prizes.map((p,i)=>{
+          const isGift = p.prizeType === 'NFT_GIFT' || p.prizeType === 'REGULAR_GIFT';
+          return `<div class="gcard col" style="gap:5px;padding:8px">
           <div class="row">
-            <select class="sel" onchange="window._editCase.prizes[${i}].prizeType=this.value">
+            <select class="sel" onchange="window._setPrizeType(${i},this.value)">
               <option value="NFT_GIFT" ${p.prizeType==='NFT_GIFT'?'selected':''}>NFT подарок</option>
               <option value="REGULAR_GIFT" ${p.prizeType==='REGULAR_GIFT'?'selected':''}>Обычный подарок</option>
               <option value="STARS" ${p.prizeType==='STARS'?'selected':''}>Звёзды</option>
@@ -8853,23 +9226,38 @@ function openAdmCaseEditor(cid){
             </select>
             <select class="sel" onchange="window._applyPreset(${i},this.value)">
               <option value="">Пресет подарка...</option>
-              ${GIFT_PRESETS.map(g=>`<option value="${g.slug}" ${p.giftSlug===g.slug?'selected':''}>${esc(g.title)} (${g.stars})</option>`).join('')}
+              ${GIFT_PRESETS.map(g=>`<option value="${g.slug}" ${p.giftSlug===g.slug?'selected':''}>${esc(g.title)} (${fmtStars(_mktStars(g.slug,g.stars,ec.priceDiscountPct))} зв.)</option>`).join('')}
             </select>
           </div>
           <div class="row">
             <input class="inp" placeholder="Название" value="${esc(p.title)}" oninput="window._editCase.prizes[${i}].title=this.value"/>
-            <input type="number" class="inp" style="max-width:84px" title="Звёзд" value="${p.starsValue}" oninput="window._editCase.prizes[${i}].starsValue=Number(this.value)"/>
+            <input type="number" class="inp" style="max-width:88px;${isGift?'opacity:.65':''}" title="${isGift?'Авто-цена TG/MRKT':'Звёзд'}" value="${p.starsValue}" ${isGift?'disabled':''} oninput="window._editCase.prizes[${i}].starsValue=Number(this.value)"/>
             <input type="number" class="inp" style="max-width:74px" title="Вес" value="${p.weight}" oninput="window._editCase.prizes[${i}].weight=Number(this.value)"/>
             <button class="btn btn-danger btn-sm" onclick="window._editCase.prizes.splice(${i},1);window._redrawCaseModal()">X</button>
           </div>
-        </div>`).join('')}
+        </div>`;
+        }).join('')}
         <button class="btn btn-emerald" onclick="window._saveEditCase()">Сохранить кейс</button>
       </div></div>`);
     bindIosFileInput('admCaseImg', async (files)=>{ window._editCase.imageUrl = await fileToBase64(files[0]); draw(); });
   };
+  window._setCaseDisc = (v)=>{ window._editCase.priceDiscountPct = Math.max(0, Math.min(60, Number(v||0))); _syncGiftPrices(); draw(); };
+  window._setPrizeType = (idx, pt)=>{ window._editCase.prizes[idx].prizeType = pt; _syncGiftPrices(); draw(); };
   window._redrawCaseModal = draw;
-  window._addCasePrize = ()=>{ window._editCase.prizes.push({prizeType:'REGULAR_GIFT',giftSlug:'reg_bear',title:'Мишка',rarity:'COMMON',starsValue:15,premDays:0,weight:100,imageUrl:'/api/gift-art/reg_bear'}); draw(); };
-  window._applyPreset = (idx, slug)=>{ const g=GIFT_PRESETS.find(x=>x.slug===slug); if(!g)return; const p=window._editCase.prizes[idx]; p.giftSlug=g.slug; p.title=g.title; p.rarity=g.rarity; p.starsValue=g.stars; p.imageUrl='/api/gift-art/'+g.slug; draw(); };
+  window._addCasePrize = ()=>{
+    const d = window._editCase.priceDiscountPct ?? defDisc;
+    window._editCase.prizes.push({prizeType:'REGULAR_GIFT',giftSlug:'reg_bear',title:'Мишка',rarity:'COMMON',starsValue:_mktStars('reg_bear',15,d),premDays:0,weight:100,imageUrl:'/api/gift-art/reg_bear'});
+    draw();
+  };
+  window._applyPreset = (idx, slug)=>{
+    const g=GIFT_PRESETS.find(x=>x.slug===slug); if(!g)return;
+    const p=window._editCase.prizes[idx];
+    p.giftSlug=g.slug; p.title=g.title; p.rarity=g.rarity;
+    p.prizeType = g.slug.startsWith('nft_') ? 'NFT_GIFT' : 'REGULAR_GIFT';
+    p.starsValue=_mktStars(g.slug, g.stars, window._editCase.priceDiscountPct ?? defDisc);
+    p.imageUrl='/api/gift-art/'+g.slug;
+    draw();
+  };
   window._saveEditCase = async ()=>{ await api('/api/mini-admin/cases/save',{method:'POST',body:JSON.stringify(window._editCase)}); closeModal(); await loadCasesData(); render(); toast('Кейс сохранён'); };
   draw();
 }
@@ -8905,36 +9293,45 @@ async function saveAdmGame(k, title, subtitle, imageUrl){
 
 function renderAdminWithdrawalsSub(stage){
   const list = S.adminWithdrawals || [];
+  const tot = S.adminWithdrawalTotals || { pendingCount:list.length, pendingStars:0, pendingRub:0, pendingTon:0 };
+  const totCard = `<div class="gcard col" style="gap:5px;border-color:rgba(255,193,7,.45)">
+    <div class="between"><b>Всего готово к выводу</b><span class="badge b-gold">${tot.pendingCount} заявок</span></div>
+    <div class="between"><span class="muted">Общая сумма</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtStars(tot.pendingRub)} ₽ • ${Number(tot.pendingTon||0).toFixed(4)} TON</b></div>
+  </div>`;
   const empty = S._admLoading ? '<div class="gcard muted" style="text-align:center;padding:24px">Загрузка заявок...</div>' : '<div class="gcard muted">Ожидающих заявок нет</div>';
-  stage.innerHTML = adminSubShell('Заявки на вывод', !list.length ? empty : list.map(w=>`
+  stage.innerHTML = adminSubShell('Заявки на вывод', totCard + (!list.length ? empty : list.map(w=>`
     <div class="gcard col" style="gap:8px">
-      <div class="between"><b>#${w.id} • @${esc(w.userLogin)}</b><span class="badge b-gold">${esc(w.kind)}</span></div>
-      <div>${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв.'))} -> <code>${esc(w.targetAddress)}</code></div>
+      <div class="between"><b>#${w.id} • @${esc(w.userLogin)}</b><span class="badge b-gold">${esc(w.kind==='GRAM'?'TON':w.kind)}</span></div>
+      <div>${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв.'))} (${fmtStars(w.rubEquiv||0)} ₽ / ${Number(w.tonEquiv||w.gramEquiv||0).toFixed(4)} TON) -> <code>${esc(w.targetAddress)}</code></div>
       ${w.userNote?`<div class="muted">Примечание: ${esc(w.userNote)}</div>`:''}
-      <div class="row">
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="btn btn-cyan btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'AUTO')">Авто-вывод</button>
         <button class="btn btn-emerald btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'APPROVED')">Одобрить</button>
-        <button class="btn btn-danger btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'REJECTED')">Отклонить (вернуть)</button>
+        <button class="btn btn-danger btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'REJECTED')">Отклонить</button>
       </div>
     </div>
-  `).join(''));
+  `).join('')));
 }
 async function resolveAdmWd(id, decision){
-  const note = prompt(decision==='APPROVED'?'Комментарий (необязательно):':'Причина отказа:', '') || '';
-  await api(`/api/mini-admin/withdrawals/${id}/resolve`, { method:'POST', body:JSON.stringify({ decision, adminNote:note }) });
-  toast('Заявка обработана'); openAdminSec('withdrawals');
+  try{
+    const note = decision==='AUTO' ? '' : (prompt(decision==='APPROVED'?'Комментарий (необязательно):':'Причина отказа:', '') || '');
+    const r = await api(`/api/mini-admin/withdrawals/${id}/resolve`, { method:'POST', body:JSON.stringify({ decision, adminNote:note }) });
+    toast(decision==='AUTO' ? ('Авто-выплата отправлена: '+(r.autoTxRef||'OK')) : 'Заявка обработана');
+    openAdminSec('withdrawals');
+  }catch(e){ toast((e&&e.message)||'Ошибка вывода','err'); }
 }
 
 function _biasLabelMeta(b){
   const v = Number(b || 0);
-  if (v <= -15) return { txt:`${v}% • В пользу площадки`, col:'#EF4444' };
-  if (v >= 15) return { txt:`+${v}% • В пользу игроков`, col:'#00E676' };
-  return { txt:`${v>0?'+':''}${v}% • Сбалансировано`, col:'#22D3EE' };
+  if (v <= -15) return { txt:`${v} • Режим удержания (дорогие дропы реже)`, col:'#EF4444' };
+  if (v >= 15) return { txt:`+${v} • Щедрый режим`, col:'#00E676' };
+  return { txt:`${v>0?'+':''}${v} • Сбалансировано`, col:'#22D3EE' };
 }
 function onMasterBiasSlide(val){
   const b = Math.max(-50, Math.min(50, Number(val || 0)));
-  const edge = Math.round(Math.max(1, Math.min(35, 12 - b * 0.22)) * 100) / 100;
-  const boost = Math.round(Math.max(0, Math.min(50, 15 + b * 0.40)) * 100) / 100;
-  const ratio = Math.round(Math.max(0.15, Math.min(0.85, 0.40 + b * 0.005)) * 100) / 100;
+  const edge = Math.round(Math.max(1, Math.min(35, 12 - b * 0.18)) * 100) / 100;
+  const boost = b;
+  const ratio = Math.round(Math.max(0.15, Math.min(0.85, 0.40 + b * 0.004)) * 100) / 100;
   const eEl = document.getElementById('ecEdge'); if (eEl) eEl.value = edge;
   const bEl = document.getElementById('ecBoost'); if (bEl) bEl.value = boost;
   const rEl = document.getElementById('ecRatio'); if (rEl) rEl.value = ratio;
@@ -8944,14 +9341,16 @@ function onMasterBiasSlide(val){
 function renderAdminEconomySub(stage){
   const st = S.settings || {};
   const curEdge = Number(st.houseEdgePct ?? 12);
-  const curBias = Math.max(-50, Math.min(50, Math.round((12 - curEdge) / 0.22)));
-  const bm = _biasLabelMeta(curBias);
+  const curBoost = Math.max(-50, Math.min(50, Number(st.luckyWinBoostPct ?? 0)));
+  const bm = _biasLabelMeta(curBoost);
   const updTime = st.ratesUpdatedAt ? new Date(st.ratesUpdatedAt).toLocaleString('ru-RU') : '—';
+  const giftUpdTime = st.giftPricesUpdatedAt ? new Date(st.giftPricesUpdatedAt).toLocaleString('ru-RU') : '—';
   stage.innerHTML = adminSubShell('Экономика и курсы', `
     <div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.35)">
       <div class="between"><span>Приход (ставки / пополнения)</span><b style="color:var(--emerald)">+${fmtStars(st.economyTotalIn)} зв.</b></div>
       <div class="between"><span>Расход (выигрыши / выводы)</span><b style="color:var(--red)">-${fmtStars(st.economyTotalOut)} зв.</b></div>
       <div class="between"><span>Текущий резерв банка</span><b style="color:var(--gold2)">${fmtStars(st.economyReserve)} зв.</b></div>
+      <div class="between"><span>Smart Pool (отдача игрокам)</span><b style="color:var(--cyan)">${fmtStars(st.smartPoolStars)} зв.</b></div>
       <label class="col" style="gap:4px">
         <div class="muted">Ручная корректировка резерва (зв.)</div>
         <input id="ecReserve" type="number" step="1" class="inp" value="${Number(st.economyReserve||0)}"/>
@@ -8960,19 +9359,19 @@ function renderAdminEconomySub(stage){
 
     <div class="gcard col" style="gap:10px;border-color:rgba(34,211,238,.4)">
       <div class="between">
-        <b>Общий баланс выигрышей и отдачи</b>
+        <b>Баланс выигрышей и отдачи</b>
         <b id="ecMasterBiasLbl" style="font-size:12px;color:${bm.col}">${bm.txt}</b>
       </div>
-      <div class="muted" style="line-height:1.38">Один ползунок для всей площадки: влево — меньше выплат и быстрее растёт касса; вправо — игроки чаще выигрывают в кейсах и играх.</div>
-      <input id="ecMasterBias" type="range" min="-50" max="50" step="1" value="${curBias}" style="width:100%" oninput="onMasterBiasSlide(this.value)"/>
-      <div class="between muted" style="font-size:11px"><span>-50% (Строго)</span><span>0% (Баланс)</span><span>+50% (Щедро)</span></div>
+      <div class="muted" style="line-height:1.38">При -50% шанс дорогих дропов снижается сильнее всего (от -50% на топ-призе до мягкого снижения на дешёвых), а в бусте отображается прямо -50 .. +50.</div>
+      <input id="ecMasterBias" type="range" min="-50" max="50" step="1" value="${Math.round(curBoost)}" style="width:100%" oninput="onMasterBiasSlide(this.value)"/>
+      <div class="between muted" style="font-size:11px"><span>-50 (Строго)</span><span>0 (Баланс)</span><span>+50 (Щедро)</span></div>
       <label class="between">
         <span style="font-size:13px">Применить комиссию ко всем мини-играм сразу</span>
         ${renderToggleHtml(`id="ecSyncAllGames"`, true)}
       </label>
       <div class="row" style="gap:8px">
         <label style="flex:1"><div class="muted">Комиссия площадки %</div><input id="ecEdge" type="number" step="0.5" class="inp" value="${curEdge}"/></label>
-        <label style="flex:1"><div class="muted">Буст побед %</div><input id="ecBoost" type="number" step="1" class="inp" value="${st.luckyWinBoostPct??15}"/></label>
+        <label style="flex:1"><div class="muted">Буст побед (-50..+50)</div><input id="ecBoost" type="number" min="-50" max="50" step="1" class="inp" value="${curBoost}"/></label>
       </div>
       <div class="row" style="gap:8px">
         <label style="flex:1"><div class="muted">Макс. выплата от банка (0.1–0.9)</div><input id="ecRatio" type="number" step="0.05" class="inp" value="${st.maxPayoutRatio??0.4}"/></label>
@@ -8980,31 +9379,42 @@ function renderAdminEconomySub(stage){
       </div>
     </div>
 
+    <div class="gcard col" style="gap:8px;border-color:rgba(167,139,250,.4)">
+      <label class="between">
+        <b>Умная система (Smart Economy)</b>
+        ${renderToggleHtml(`id="ecSmartOn"`, st.smartEconomyEnabled !== false)}
+      </label>
+      <div class="muted" style="font-size:11.5px">Автоматически держит заданную маржу дома, управляет пулом возврата и подкручивает мягкий зацеп новичкам/убыточным.</div>
+      <div class="row" style="gap:8px">
+        <label style="flex:1"><div class="muted">Маржа дома (1–50%)</div><input id="ecSmartMargin" type="number" min="1" max="50" step="1" class="inp" value="${st.smartHouseMarginPct??25}"/></label>
+        <label style="flex:1"><div class="muted">Шанс зацепа % (0–80%)</div><input id="ecSmartBait" type="number" min="0" max="80" step="1" class="inp" value="${st.smartBaitChancePct??20}"/></label>
+      </div>
+    </div>
+
     <div class="gcard col" style="gap:9px;border-color:rgba(16,185,129,.35)">
       <div class="between">
-        <b>Курсы GRAM / TON и валют</b>
+        <b>Курс TON и цены TG / MRKT</b>
         <span class="badge b-gold">${esc(st.ratesSource||'Биржа')}</span>
       </div>
-      <div class="between" style="font-size:13px"><span>1 GRAM сейчас:</span><b style="color:var(--cyan)">${Number(st.gramRubRate||0.45).toFixed(4)} ₽</b></div>
       <div class="between" style="font-size:13px"><span>1 TON сейчас:</span><b style="color:var(--emerald)">${Number(st.tonRubRate||250).toFixed(2)} ₽</b></div>
-      <div class="muted" style="font-size:11px">Обновлено: ${esc(updTime)}</div>
+      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)}</div>
       <label class="between">
         <span style="font-size:13px">Авто-обновление курса с интернета</span>
         ${renderToggleHtml(`id="ecGramAuto"`, st.gramAutoRate !== false)}
       </label>
-      <button class="btn btn-ghost btn-sm" onclick="refreshLiveRatesAdmin()">${ic('refresh',15,'#22D3EE')}<span>Обновить курс с интернета</span></button>
+      <button class="btn btn-ghost btn-sm" onclick="refreshLiveRatesAdmin()">${ic('refresh',15,'#22D3EE')}<span>Обновить курс TON и цены подарков</span></button>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">1 GRAM в рублях (₽)</div><input id="ecGramRub" type="number" step="0.0001" class="inp" value="${st.gramRubRate||0.45}"/></label>
         <label style="flex:1"><div class="muted">1 TON в рублях (₽)</div><input id="ecTonRub" type="number" step="0.5" class="inp" value="${st.tonRubRate||250}"/></label>
+        <label style="flex:1"><div class="muted">Звёзд сайта за 1 ₽</div><input id="ecSpr" type="number" step="0.1" class="inp" value="${st.starsPerRub||1.3}"/></label>
       </div>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Звёзд сайта за 1 ₽</div><input id="ecSpr" type="number" step="0.1" class="inp" value="${st.starsPerRub||1.3}"/></label>
         <label style="flex:1"><div class="muted">Звёзд сайта за 1 TG Star</div><input id="ecSpx" type="number" step="0.1" class="inp" value="${st.starsPerXtr||1.3}"/></label>
+        <label style="flex:1"><div class="muted">Мин. вывод Stars (от 100)</div><input id="ecMinWd" type="number" min="100" class="inp" value="${Math.max(100, Number(st.minWithdrawStars||100))}"/></label>
       </div>
     </div>
 
     <div class="gcard col" style="gap:8px">
-      <b>Тарифы Premium и вывод</b>
+      <b>Тарифы Premium</b>
       <div class="row" style="gap:8px">
         <label style="flex:1"><div class="muted">Premium 10д (внутр. зв.)</div><input id="ecPremSt10" type="number" class="inp" value="${st.premStars10d||120}"/></label>
         <label style="flex:1"><div class="muted">Premium 30д (внутр. зв.)</div><input id="ecPremSt30" type="number" class="inp" value="${st.premStars30d||290}"/></label>
@@ -9017,20 +9427,18 @@ function renderAdminEconomySub(stage){
         <label style="flex:1"><div class="muted">Premium 10д (TG XTR)</div><input id="ecPremXtr10" type="number" class="inp" value="${st.stars10dPrice||99}"/></label>
         <label style="flex:1"><div class="muted">Premium 30д (TG XTR)</div><input id="ecPremXtr30" type="number" class="inp" value="${st.stars30dPrice||199}"/></label>
       </div>
-      <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Скидка Premium (%)</div><input id="ecPremDisc" type="number" class="inp" value="${st.premDiscountPct||0}"/></label>
-        <label style="flex:1"><div class="muted">Мин. вывод (зв.)</div><input id="ecMinWd" type="number" class="inp" value="${st.minWithdrawStars||25}"/></label>
-      </div>
+      <label style="flex:1"><div class="muted">Скидка Premium (%)</div><input id="ecPremDisc" type="number" class="inp" value="${st.premDiscountPct||0}"/></label>
     </div>
     <button class="btn btn-cyan" onclick="saveAdmEconomy()">Сохранить экономику и курсы</button>
   `);
 }
 async function refreshLiveRatesAdmin(){
   try{
-    toast('Запрос актуального курса...');
+    toast('Запрос актуального курса и цен подарков...');
     const r = await api('/api/mini-admin/rates/refresh', { method:'POST' });
     S.settings = r.settings;
-    toast(`Курс обновлён: 1 GRAM = ${Number(S.settings.gramRubRate||0).toFixed(4)} ₽`, 'ok');
+    await loadCasesData().catch(()=>{});
+    toast(`Обновлено: 1 TON = ${Number(S.settings.tonRubRate||0).toFixed(2)} ₽`, 'ok');
     render();
   }catch(e){ toast((e&&e.message)||'Не удалось обновить курс','err'); }
 }
@@ -9044,8 +9452,10 @@ async function saveAdmEconomy(){
       minReserveStars: Number(document.getElementById('ecMinRes').value),
       luckyWinBoostPct: Number(document.getElementById('ecBoost').value),
       economyReserve: Number(document.getElementById('ecReserve').value),
+      smartEconomyEnabled: !!document.getElementById('ecSmartOn')?.checked,
+      smartHouseMarginPct: Number(document.getElementById('ecSmartMargin').value),
+      smartBaitChancePct: Number(document.getElementById('ecSmartBait').value),
       gramAutoRate: !!document.getElementById('ecGramAuto')?.checked,
-      gramRubRate: Number(document.getElementById('ecGramRub').value),
       tonRubRate: Number(document.getElementById('ecTonRub').value),
       starsPerRub: Number(document.getElementById('ecSpr').value),
       starsPerXtr: Number(document.getElementById('ecSpx').value),
@@ -9056,26 +9466,13 @@ async function saveAdmEconomy(){
       stars10dPrice: Number(document.getElementById('ecPremXtr10').value),
       stars30dPrice: Number(document.getElementById('ecPremXtr30').value),
       premDiscountPct: Number(document.getElementById('ecPremDisc').value),
-      minWithdrawStars: Number(document.getElementById('ecMinWd').value),
+      minWithdrawStars: Math.max(100, Number(document.getElementById('ecMinWd').value)),
     }) });
     S.settings = r.settings;
     toast('Экономика и курсы обновлены');
     render();
   }catch(e){ toast((e&&e.message)||'Ошибка сохранения','err'); }
 }
-
-function renderAdminShopSub(stage){
-  stage.innerHTML = adminSubShell('Фоны магазина', `<div class="gcard col" style="gap:8px">
-    <input id="nbTitle" class="inp" placeholder="Название фона"/>
-    <div class="row"><input id="nbStars" type="number" class="inp" value="50" placeholder="Цена в зв."/><input id="nbRub" type="number" class="inp" value="39" placeholder="RUB"/></div>
-    <input id="nbUrl" class="inp" placeholder="URL изображения или загрузите фото"/>
-    <div class="row"><label class="ios-file-btn btn btn-ghost btn-sm" style="flex:1">Выбрать фото<input id="nbFile" class="ios-file-inp" type="file" accept="image/*"/></label><button class="btn btn-cyan btn-sm" style="flex:1" onclick="createAdmBg()">Добавить фон</button></div>
-  </div>
-  ${(S.shopBgs||[]).map(b=>`<div class="gcard between"><span>${esc(b.title)} (${fmtStars(b.priceStars)} зв.)</span><button class="btn btn-danger btn-sm" onclick="delAdmBg(${b.id})">Удалить</button></div>`).join('')}`);
-  bindIosFileInput('nbFile', async (files)=>{ document.getElementById('nbUrl').value = await fileToBase64(files[0]); });
-}
-async function createAdmBg(){ await api('/api/mini-admin/shop/backgrounds',{method:'POST',body:JSON.stringify({title:document.getElementById('nbTitle').value,priceStars:Number(document.getElementById('nbStars').value),priceRub:Number(document.getElementById('nbRub').value),imageUrl:document.getElementById('nbUrl').value})}); await loadSettingsData(); render(); toast('Фон добавлен'); }
-async function delAdmBg(id){ await api('/api/mini-admin/shop/backgrounds/'+id,{method:'DELETE'}); await loadSettingsData(); render(); }
 
 function renderAdminSupportSub(stage){
   const all = S.adminSupport || [];
@@ -9190,8 +9587,10 @@ function renderAdminSpecialSub(stage){
       <label class="between"><span>Принудительно отключить плавающие тумблеры</span>${renderToggleHtml(`onchange="updSys({forceDisableFloatingMiniApp:this.checked})"`, st.forceDisableFloatingMiniApp)}</label>
       <label class="between"><span>Отключить вход по Telegram</span>${renderToggleHtml(`onchange="updSys({tgAuthDisabledMiniApp:this.checked})"`, st.tgAuthDisabledMiniApp)}</label>
       <label class="between"><span>Отключить оплату Telegram Stars</span>${renderToggleHtml(`onchange="updSys({payStarsDisabledTg:this.checked})"`, st.payStarsDisabledTg)}</label>
-      <label class="between"><span>Отключить оплату GRAM</span>${renderToggleHtml(`onchange="updSys({payGramDisabledTg:this.checked})"`, st.payGramDisabledTg)}</label>
+      <label class="between"><span>Отключить оплату TON</span>${renderToggleHtml(`onchange="updSys({payGramDisabledTg:this.checked})"`, st.payGramDisabledTg)}</label>
       <label class="between"><span>Sandbox тест оплат</span>${renderToggleHtml(`onchange="updSys({paymentSandbox:this.checked})"`, st.paymentSandbox)}</label>
+      <label class="between"><span>Умная система экономики (Smart Economy)</span>${renderToggleHtml(`onchange="updSys({smartEconomyEnabled:this.checked})"`, st.smartEconomyEnabled !== false)}</label>
+      <label class="between"><span>Авто-вывод средств и подарков</span>${renderToggleHtml(`onchange="updSys({autoWithdrawalsEnabled:this.checked})"`, st.autoWithdrawalsEnabled)}</label>
     </div>
     <div class="gcard col" style="gap:8px">
       <b>Сезоны и тарифы</b>
@@ -9370,6 +9769,8 @@ async def handle_gift_art(request: web.Request) -> web.Response:
     slug = re.sub(r"[^a-zA-Z0-9_-]", "", str(request.match_info.get("slug", "stars_pack")))
     inm = request.headers.get("If-None-Match", "")
     cached = GIFT_BYTES_CACHE.get(slug)
+    if not cached and slug in GIFT_IMAGE_CANDIDATES:
+        cached = await fetch_gift_image_to_cache(slug)
     if cached:
         body, ctype, etag = cached
         if inm == etag:
@@ -9379,6 +9780,49 @@ async def handle_gift_art(request: web.Request) -> web.Response:
     if inm == etag:
         return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=86400"})
     return web.Response(body=raw, content_type="image/svg+xml", charset="utf-8", headers={"ETag": etag, "Cache-Control": "public, max-age=86400"})
+
+
+async def handle_ton_open(request: web.Request) -> web.Response:
+    w = html_lib.escape(str(request.query.get("wallet") or DEFAULT_ADMIN_WALLET))
+    amt = html_lib.escape(str(request.query.get("amount") or "1000000000"))
+    com = html_lib.escape(str(request.query.get("comment") or ""))
+    ton_val = html_lib.escape(str(request.query.get("ton") or "1"))
+    ton_uri = f"ton://transfer/{urllib.parse.quote(w)}?amount={urllib.parse.quote(amt)}&text={urllib.parse.quote(com)}"
+    tk_uri = f"https://app.tonkeeper.com/transfer/{urllib.parse.quote(w)}?amount={urllib.parse.quote(amt)}&text={urllib.parse.quote(com)}"
+    html_page = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Оплата {ton_val} TON — CarbonUp</title>
+<style>body{{margin:0;background:#070A11;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
+.box{{max-width:420px;width:100%;background:#131B2E;border:1px solid #2E3B59;border-radius:22px;padding:20px;text-align:center}}
+.btn{{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:10px}}
+.btn2{{background:#1A233A;color:#F8FAFC;border:1px solid #2E3B59}}
+code{{display:block;word-break:break-all;background:#0D121F;padding:10px;border-radius:12px;margin:8px 0;font-size:12px}}</style>
+</head><body><div class="box">
+<h2>Оплата {ton_val} TON</h2>
+<p style="color:#94A3B8">Нажмите кнопку ниже для запуска кошелька TON или скопируйте реквизиты.</p>
+<code>{w}</code><code>Комментарий: {com}</code>
+<a class="btn" href="{html_lib.escape(ton_uri)}">Открыть приложение TON Wallet</a>
+<a class="btn btn2" href="{html_lib.escape(tk_uri)}">Открыть Tonkeeper</a>
+</div><script>setTimeout(function(){{try{{window.location.href={json.dumps(ton_uri)};}}catch(_){{}}}},180);</script></body></html>"""
+    return web.Response(text=html_page, content_type="text/html", charset="utf-8")
+
+
+async def handle_tg_wallet_pay(request: web.Request) -> web.Response:
+    w = html_lib.escape(str(request.query.get("wallet") or DEFAULT_ADMIN_WALLET))
+    com = html_lib.escape(str(request.query.get("comment") or ""))
+    ton_val = html_lib.escape(str(request.query.get("ton") or "1"))
+    html_page = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Telegram Wallet (@wallet) — CarbonUp</title>
+<style>body{{margin:0;background:#070A11;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
+.box{{max-width:420px;width:100%;background:#131B2E;border:1px solid #2E3B59;border-radius:22px;padding:20px;text-align:center}}
+.btn{{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:12px}}
+code{{display:block;word-break:break-all;background:#0D121F;padding:10px;border-radius:12px;margin:8px 0;font-size:12px}}</style>
+</head><body><div class="box">
+<h2>Перевод через @wallet (Telegram)</h2>
+<p style="color:#94A3B8">Отправьте ровно <b>{ton_val} TON</b> с комментарием:</p>
+<code>{w}</code><code>{com}</code>
+<a class="btn" href="https://t.me/wallet">Открыть @wallet в Telegram</a>
+</div></body></html>"""
+    return web.Response(text=html_page, content_type="text/html", charset="utf-8")
 
 
 async def handle_avatar_media(request: web.Request) -> web.Response:
@@ -9486,6 +9930,8 @@ def create_app() -> web.Application:
 
     app.router.add_get("/", handle_index)
     app.router.add_get("/admin", handle_admin_portal)
+    app.router.add_get("/pay/ton-open", handle_ton_open)
+    app.router.add_get("/tg-wallet-pay", handle_tg_wallet_pay)
     app.router.add_get("/icon.png", handle_icon_png)
     app.router.add_get("/tonconnect-manifest.json", handle_tonconnect_manifest)
     app.router.add_get("/api/gift-art/{slug}", handle_gift_art)
@@ -9505,10 +9951,6 @@ def create_app() -> web.Application:
     app.router.add_get("/api/referrals/my", api_referrals_my)
     app.router.add_post("/api/referrals/apply", api_referrals_apply)
 
-    app.router.add_get("/api/shop/backgrounds", api_shop_backgrounds)
-    app.router.add_post("/api/shop/backgrounds/{bg_id}/buy-stars", api_shop_buy_bg_stars)
-    app.router.add_post("/api/shop/backgrounds/apply", api_shop_apply_bg)
-    app.router.add_post("/api/shop/crops", api_shop_save_crops)
     app.router.add_post("/api/shop/claim-daily", api_shop_claim_daily)
     app.router.add_post("/api/shop/buy-premium-stars", api_shop_buy_premium_stars)
 
@@ -9558,8 +10000,6 @@ def create_app() -> web.Application:
     app.router.add_post("/api/mini-admin/withdrawals/{wid}/resolve", api_ma_withdrawal_resolve)
     app.router.add_post("/api/mini-admin/economy", api_ma_economy_update)
     app.router.add_post("/api/mini-admin/rates/refresh", api_ma_rates_refresh)
-    app.router.add_post("/api/mini-admin/shop/backgrounds", api_ma_bg_create)
-    app.router.add_delete("/api/mini-admin/shop/backgrounds/{bg_id}", api_ma_bg_delete)
     app.router.add_get("/api/mini-admin/support", api_ma_support_list)
     app.router.add_post("/api/mini-admin/support/{tid}/reply", api_ma_support_reply)
     app.router.add_get("/api/mini-admin/security-lookup", api_ma_security_lookup)
