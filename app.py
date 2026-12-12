@@ -89,7 +89,7 @@ PREM_DAILY_STARS = 3.0
 PREM_STARS_PRICE_10D = 120.0
 PREM_STARS_PRICE_30D = 240.0
 MIN_WITHDRAW_STARS = 100.0
-MIN_WITHDRAW_TON_RUB = 200.0
+MIN_WITHDRAW_TON = 0.8
 MIN_WITHDRAW_NFT_STARS = 300.0
 DEFAULT_GIFT_CASE_DISCOUNT_PCT = 15.0
 PREM_LIFETIME_MS = 9_999_999_999_999
@@ -673,11 +673,14 @@ def fmt_stars(val: Any) -> str:
         num = float(val or 0.0)
     except Exception:
         num = 0.0
-    r = round(num, 2)
-    if abs(r - round(r)) < 0.005:
-        return str(int(round(r)))
-    s = f"{r:.2f}".rstrip("0").rstrip(".")
-    return s
+    r6 = round(num, 6)
+    if abs(r6) < 1e-7:
+        return "0"
+    if abs(r6 - round(r6)) < 1e-6:
+        return str(int(round(r6)))
+    if abs(r6) >= 1.0 and abs(r6 - round(r6, 2)) < 1e-6:
+        return f"{round(r6, 2):.2f}".rstrip("0").rstrip(".")
+    return f"{r6:.6f}".rstrip("0").rstrip(".")
 
 
 def stars_from_rub(rub: float, stars_per_rub: float = DEFAULT_STARS_PER_RUB) -> int:
@@ -1006,7 +1009,8 @@ def init_db() -> None:
                 ton_rub_rate DOUBLE PRECISION NOT NULL DEFAULT 250.0,
                 rates_updated_at BIGINT NOT NULL DEFAULT 0,
                 rates_source TEXT NOT NULL DEFAULT '',
-                min_withdraw_stars DOUBLE PRECISION NOT NULL DEFAULT 50.0,
+                min_withdraw_stars DOUBLE PRECISION NOT NULL DEFAULT 100.0,
+                min_withdraw_ton DOUBLE PRECISION NOT NULL DEFAULT 0.8,
                 prem_stars_10d DOUBLE PRECISION NOT NULL DEFAULT 120.0,
                 prem_stars_30d DOUBLE PRECISION NOT NULL DEFAULT 240.0,
                 ton_wallet_addr TEXT NOT NULL DEFAULT 'UQAHJCUpqxg3b34QAGBuVLWA2UR9sc7FmJxkr_ueGuP7Hqzi',
@@ -1353,6 +1357,7 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS rates_updated_at BIGINT NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS rates_source TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS min_withdraw_stars DOUBLE PRECISION NOT NULL DEFAULT 100.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS min_withdraw_ton DOUBLE PRECISION NOT NULL DEFAULT 0.8;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS prem_stars_10d DOUBLE PRECISION NOT NULL DEFAULT 120.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS prem_stars_30d DOUBLE PRECISION NOT NULL DEFAULT 240.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS smart_economy_flag BOOLEAN NOT NULL DEFAULT TRUE;
@@ -1381,10 +1386,6 @@ def init_db() -> None:
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_games_count INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_game_bet_stars DOUBLE PRECISION NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_stats_date TEXT NOT NULL DEFAULT '';
-
-            UPDATE carbonup_system_config
-            SET min_withdraw_stars = 100.0
-            WHERE cfg_uid = 1 AND min_withdraw_stars < 100.0;
 
             UPDATE carbonup_system_config
             SET gram_rub_rate = 0.45
@@ -1873,8 +1874,9 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "premDailyStars": PREM_DAILY_STARS,
         "premStars10d": float(row.get("prem_stars_10d") or PREM_STARS_PRICE_10D),
         "premStars30d": float(row.get("prem_stars_30d") or PREM_STARS_PRICE_30D),
-        "minWithdrawStars": max(MIN_WITHDRAW_STARS, float(row.get("min_withdraw_stars") or MIN_WITHDRAW_STARS)),
-        "minWithdrawTonRub": MIN_WITHDRAW_TON_RUB,
+        "minWithdrawStars": round(max(0.00001, float(row.get("min_withdraw_stars") if row.get("min_withdraw_stars") is not None else MIN_WITHDRAW_STARS)), 6),
+        "minWithdrawTon": round(max(0.00001, float(row.get("min_withdraw_ton") if row.get("min_withdraw_ton") is not None else MIN_WITHDRAW_TON)), 6),
+        "minWithdrawTonRub": round(max(0.00001, float(row.get("min_withdraw_ton") if row.get("min_withdraw_ton") is not None else MIN_WITHDRAW_TON)) * float(row.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE), 6),
         "minWithdrawNftStars": MIN_WITHDRAW_NFT_STARS,
         "defaultCaseDiscountPct": DEFAULT_GIFT_CASE_DISCOUNT_PCT,
         "houseEdgePct": float(row.get("house_edge_pct") or 12.0),
@@ -1979,7 +1981,7 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     ))
     warns = int(row.get("warnings_count") or 0)
     has_av = bool(row.get("has_avatar_flag") or row.get("avatar_b64"))
-    stars_bal = round(float(row.get("stars_balance") or 0.0), 2)
+    stars_bal = round(float(row.get("stars_balance") or 0.0), 6)
     sc = get_sys_config(cur)
     cal_cfg = normalize_calendar_config(sc.get("calendar_config_json"))
     cal_prog = normalize_calendar_progress(row, cal_cfg)
@@ -4922,9 +4924,10 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                 _active_ban_check(u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
-                spr = float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
-                ton_rub = max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
-                min_wd = max(MIN_WITHDRAW_STARS, float(sc.get("min_withdraw_stars") or MIN_WITHDRAW_STARS))
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                ton_rub = max(1.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                min_wd = max(0.00001, float(sc.get("min_withdraw_stars") if sc.get("min_withdraw_stars") is not None else MIN_WITHDRAW_STARS))
+                min_ton = max(0.00001, float(sc.get("min_withdraw_ton") if sc.get("min_withdraw_ton") is not None else MIN_WITHDRAW_TON))
                 auto_flag = bool(sc.get("auto_withdrawals_flag", False))
                 ts = now_ms()
 
@@ -4977,19 +4980,30 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                         return _json_err("Вывод Telegram Stars временно отключён администратором"), 0, None, None, False
                     if kind == "TON" and sc.get("wd_ton_disabled"):
                         return _json_err("Вывод TON / GRAM временно отключён администратором"), 0, None, None, False
-                    amt = round(float(b.get("starsAmount") or 0.0), 2)
-                    rub_eq = rub_from_stars(amt, spr)
+                    req_ton_raw = float(b.get("tonAmount") or 0.0) if kind == "TON" else 0.0
+                    if kind == "TON" and req_ton_raw > 0:
+                        ton_eq = round(req_ton_raw, 8)
+                        exact_rub = ton_eq * ton_rub
+                        rub_eq = round(exact_rub, 6) if exact_rub < 1.0 else round(exact_rub, 2)
+                        amt = round(max(0.000001, exact_rub * spr), 6)
+                    else:
+                        amt = round(max(0.0, float(b.get("starsAmount") or 0.0)), 6)
+                        exact_rub = amt / spr
+                        rub_eq = round(exact_rub, 6) if exact_rub < 1.0 else round(exact_rub, 2)
+                        ton_eq = round(exact_rub / ton_rub, 8)
+                    if amt <= 0:
+                        return _json_err("Сумма вывода должна быть больше 0"), 0, None, None, False
                     if kind == "TON":
-                        if rub_eq < MIN_WITHDRAW_TON_RUB:
-                            min_ton_stars = stars_from_rub(MIN_WITHDRAW_TON_RUB, spr)
-                            return _json_err(f"Минимальный вывод TON — от {int(MIN_WITHDRAW_TON_RUB)} ₽ (~{min_ton_stars} ⭐)"), 0, None, None, False
-                    elif amt < min_wd:
+                        if ton_eq + 1e-9 < min_ton:
+                            min_ton_stars = round(min_ton * ton_rub * spr, 6)
+                            return _json_err(f"Минимальный вывод TON — от {fmt_stars(min_ton)} TON (~{fmt_stars(min_ton_stars)} ⭐)"), 0, None, None, False
+                    elif amt + 1e-9 < min_wd:
                         return _json_err(f"Минимальная сумма вывода Stars — {fmt_stars(min_wd)} ⭐"), 0, None, None, False
                     cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
                     bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
-                    if bal < amt:
+                    if bal + 1e-9 < amt:
                         return _json_err("Недостаточно ⭐ на балансе"), 0, None, None, False
-                    ton_eq = round(rub_eq / ton_rub, 6)
+                    amt_deduct = min(bal, amt) if bal < amt else amt
                     cur.execute(
                         """INSERT INTO carbonup_withdrawals
                         (user_id, kind, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
@@ -4998,7 +5012,7 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                     )
                     w_row = cur.fetchone()
                     wid = int(w_row["id"])
-                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (amt, uid))
+                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=GREATEST(0, stars_balance-%s) WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (amt_deduct, uid))
                     u_fresh = cur.fetchone()
 
                 u_tg = int(u_fresh["tg_user_id"]) if u_fresh.get("tg_user_id") else None
@@ -6130,9 +6144,9 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
                     prev = by_kind.get(kk, {"count": 0, "stars": 0.0, "rub": 0.0, "ton": 0.0})
                     by_kind[kk] = {
                         "count": int(prev["count"]) + int(kr["cnt"] or 0),
-                        "stars": round(float(prev["stars"]) + float(kr["st_sum"] or 0.0), 2),
-                        "rub": round(float(prev["rub"]) + float(kr["rub_sum"] or 0.0), 2),
-                        "ton": round(float(prev["ton"]) + float(kr["ton_sum"] or 0.0), 4),
+                        "stars": round(float(prev["stars"]) + float(kr["st_sum"] or 0.0), 6),
+                        "rub": round(float(prev["rub"]) + float(kr["rub_sum"] or 0.0), 6),
+                        "ton": round(float(prev["ton"]) + float(kr["ton_sum"] or 0.0), 6),
                     }
 
                 if status_filter == "ALL":
@@ -6175,9 +6189,9 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
                     "withdrawals": rows,
                     "totals": {
                         "pendingCount": int(pend_row.get("cnt") or 0),
-                        "pendingStars": round(float(pend_row.get("tot_stars") or 0.0), 2),
-                        "pendingRub": round(float(pend_row.get("tot_rub") or 0.0), 2),
-                        "pendingTon": round(float(pend_row.get("tot_ton") or 0.0), 4),
+                        "pendingStars": round(float(pend_row.get("tot_stars") or 0.0), 6),
+                        "pendingRub": round(float(pend_row.get("tot_rub") or 0.0), 6),
+                        "pendingTon": round(float(pend_row.get("tot_ton") or 0.0), 6),
                         "byKind": by_kind,
                     },
                     "gatewayStatus": get_gateway_status(bot_stars),
@@ -6362,8 +6376,8 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                             pay_s = float(it.get("starsAmount") or orig_s)
                             if pay_s <= 0:
                                 continue
-                            pay_s = min(orig_s, round(pay_s, 2))
-                            is_part = pay_s + 0.01 < orig_s and str(row["kind"] or "").upper() in ("STARS", "TON", "GRAM")
+                            pay_s = min(orig_s, round(pay_s, 6))
+                            is_part = pay_s + 0.00001 < orig_s and str(row["kind"] or "").upper() in ("STARS", "TON", "GRAM")
                             if not is_part:
                                 pay_s = orig_s
                             row["_payStars"] = pay_s
@@ -6379,18 +6393,18 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                     for r in filtered:
                         amt = float(r["stars_amount"] or 0.0)
                         k = str(r.get("kind") or "").upper()
-                        if rem + 1e-6 >= amt:
+                        if rem + 1e-8 >= amt:
                             r["_payStars"] = amt
                             r["_isPartial"] = False
                             rem = max(0.0, rem - amt)
                             plan.append(r)
-                        elif allow_partial and rem >= 1.0 and k in ("STARS", "TON", "GRAM"):
-                            r["_payStars"] = round(rem, 2)
+                        elif allow_partial and rem >= 0.00001 and k in ("STARS", "TON", "GRAM"):
+                            r["_payStars"] = round(rem, 6)
                             r["_isPartial"] = True
                             rem = 0.0
                             plan.append(r)
                             break
-                ton_rub = max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                ton_rub = max(1.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
                 return None, int(u["rec_uid"]), plan, spr, ton_rub
 
     err_p, adm_uid, plan_rows, spr_val, ton_rub_val = await run_db(_plan_batch)
@@ -6405,12 +6419,12 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
 
     for row in plan_rows:
         wid = int(row["id"])
-        orig_stars = max(0.01, float(row["stars_amount"] or 0.0))
+        orig_stars = max(0.000001, float(row["stars_amount"] or 0.0))
         pay_stars = float(row.get("_payStars") or orig_stars)
         is_partial = bool(row.get("_isPartial"))
         ratio = pay_stars / orig_stars
-        pay_rub = round(float(row.get("rub_equiv") or 0.0) * ratio, 2) if is_partial else float(row.get("rub_equiv") or 0.0)
-        pay_ton = round(float(row.get("gram_equiv") or 0.0) * ratio, 6) if is_partial else float(row.get("gram_equiv") or 0.0)
+        pay_rub = round(float(row.get("rub_equiv") or 0.0) * ratio, 6) if is_partial else float(row.get("rub_equiv") or 0.0)
+        pay_ton = round(float(row.get("gram_equiv") or 0.0) * ratio, 8) if is_partial else float(row.get("gram_equiv") or 0.0)
         u_tg = int(row["tg_user_id"]) if row.get("tg_user_id") else None
 
         ok_a, ref_a, msg_a = await try_auto_execute_withdrawal(
@@ -6448,10 +6462,10 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                     uid_w = int(w["user_id"])
                     orig_s = float(w["stars_amount"] or 0.0)
                     note_txt = (admin_note or _msg)[:240]
-                    if _is_part and orig_s - _pay_stars >= 0.5 and not w.get("inventory_id"):
-                        rem_s = round(orig_s - _pay_stars, 2)
-                        rem_rub = round(max(0.0, float(w.get("rub_equiv") or 0.0) - _pay_rub), 2)
-                        rem_ton = round(max(0.0, float(w.get("gram_equiv") or 0.0) - _pay_ton), 6)
+                    if _is_part and orig_s - _pay_stars >= 0.00001 and not w.get("inventory_id"):
+                        rem_s = round(orig_s - _pay_stars, 6)
+                        rem_rub = round(max(0.0, float(w.get("rub_equiv") or 0.0) - _pay_rub), 6)
+                        rem_ton = round(max(0.0, float(w.get("gram_equiv") or 0.0) - _pay_ton), 8)
                         cur.execute(
                             "UPDATE carbonup_withdrawals SET stars_amount=%s, rub_equiv=%s, gram_equiv=%s WHERE id=%s",
                             (rem_s, rem_rub, rem_ton, _wid),
@@ -6501,7 +6515,7 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
     for tg_u, msg in tg_notifs:
         _schedule_tg_notify(tg_u, msg)
 
-    paid_stars_sum = round(sum(float(x["starsAmount"]) for x in succeeded), 2)
+    paid_stars_sum = round(sum(float(x["starsAmount"]) for x in succeeded), 6)
     return _json_ok({
         "ok": True,
         "decision": "AUTO_BATCH",
@@ -6537,7 +6551,8 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                     "starsPerXtr": ("stars_per_xtr", 0.0001, 100_000.0),
                     "gramRubRate": ("gram_rub_rate", 0.0001, 100_000.0),
                     "tonRubRate": ("ton_rub_rate", 1.0, 100_000.0),
-                    "minWithdrawStars": ("min_withdraw_stars", 100.0, 100_000.0),
+                    "minWithdrawStars": ("min_withdraw_stars", 0.00001, 100_000.0),
+                    "minWithdrawTon": ("min_withdraw_ton", 0.00001, 100_000.0),
                     "premStars10d": ("prem_stars_10d", 1.0, 100_000.0),
                     "premStars30d": ("prem_stars_30d", 1.0, 100_000.0),
                     "prem10dRub": ("prem_10d_rub", 1.0, 100_000.0),
@@ -6763,6 +6778,10 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                     updates.append("gram_rub_rate=%s"); vals.append(max(0.0001, float(b["gramRubRate"])))
                 if "tonRubRate" in b:
                     updates.append("ton_rub_rate=%s"); vals.append(max(1.0, float(b["tonRubRate"])))
+                if "minWithdrawStars" in b and b["minWithdrawStars"] is not None:
+                    updates.append("min_withdraw_stars=%s"); vals.append(max(0.00001, min(100_000.0, float(b["minWithdrawStars"]))))
+                if "minWithdrawTon" in b and b["minWithdrawTon"] is not None:
+                    updates.append("min_withdraw_ton=%s"); vals.append(max(0.00001, min(100_000.0, float(b["minWithdrawTon"]))))
                 if "smartHouseMarginPct" in b:
                     updates.append("smart_house_margin_pct=%s"); vals.append(max(1.0, min(50.0, float(b["smartHouseMarginPct"]))))
                 if "smartBaitChancePct" in b:
@@ -8052,8 +8071,13 @@ function renderFieldLabel(lbl){ return `<span class="inp-lbl">${esc(lbl)}</span>
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmtStars(v){
   const n = Number(v||0);
-  const r = Math.round(n*100)/100;
-  return Math.abs(r - Math.round(r)) < 0.005 ? String(Math.round(r)) : String(r);
+  const r6 = Math.round(n*1000000)/1000000;
+  if (Math.abs(r6) < 1e-7) return '0';
+  if (Math.abs(r6 - Math.round(r6)) < 1e-6) return String(Math.round(r6));
+  if (Math.abs(r6) >= 1 && Math.abs(r6 - Math.round(r6*100)/100) < 1e-6){
+    return String(Math.round(r6*100)/100);
+  }
+  return r6.toFixed(6).replace(/0+$/,'').replace(/\.$/,'');
 }
 function mskTodayStr(){ return new Date(Date.now() + 3*3600*1000).toISOString().slice(0,10); }
 function toast(msg, kind=''){
@@ -9476,7 +9500,7 @@ function _renderWdHistHtml(){
     return `
     <div class="between" style="padding:7px 0;border-bottom:1px solid rgba(148,163,184,.14);gap:8px">
       <div style="min-width:0">
-        <div style="font-weight:700;font-size:12.5px">${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв. ('+kLbl+')'))}</div>
+        <div style="font-weight:700;font-size:12.5px">${esc(w.giftTitle || (w.kind==='TON'||w.kind==='GRAM' ? `${fmtStars(w.gramEquiv||0)} TON / ${fmtStars(w.starsAmount)} зв.` : `${fmtStars(w.starsAmount)} зв. (${kLbl})`))}</div>
         <div class="muted">${fmtDateTime(w.createdAt)} • ${esc(w.targetAddress)} ${w.adminNote?'• '+esc(w.adminNote):''}</div>
       </div>
       <span class="badge ${w.status==='APPROVED'?'b-mod':(w.status==='REJECTED'?'b-admin':'b-gold')}">${esc(ruStatus(w.status))}</span>
@@ -9487,11 +9511,12 @@ function openInventoryModal(){
   const u = S.user || {};
   const held = (S.inventory||[]).filter(x=>x.status==='HELD');
   const st = S.settings || {};
-  const spr = Number(st.starsPerRub || 1.0);
-  const tonRate = Math.max(10, Number(st.tonRubRate || 250));
-  const minW = Math.max(100, Number(st.minWithdrawStars || 100));
-  const minTonRub = Number(st.minWithdrawTonRub || 200);
-  const minTonStars = Math.ceil(minTonRub * spr);
+  const spr = Math.max(0.0001, Number(st.starsPerRub || 1.3));
+  const tonRate = Math.max(1, Number(st.tonRubRate || 250));
+  const minW = Math.max(0.00001, Number(st.minWithdrawStars ?? 100));
+  const minTon = Math.max(0.00001, Number(st.minWithdrawTon ?? 0.8));
+  const minTonRub = Math.round(minTon * tonRate * 1000000) / 1000000;
+  const minTonStars = Math.ceil(minTon * tonRate * spr * 1000000) / 1000000;
   const minNft = Number(st.minWithdrawNftStars || 300);
   const starsWdOn = !st.wdStarsDisabledTg;
   const tonWdOn = !st.wdTonDisabledTg;
@@ -9501,10 +9526,11 @@ function openInventoryModal(){
   const nftSum = roundStars(nftReady.reduce((a,x)=>a+Number(x.starsValue||0), 0));
   const invSum = roundStars(held.reduce((a,x)=>a+Number(x.starsValue||0), 0));
   const balStars = Number(u.stars || 0);
-  const balRub = roundStars(balStars / spr);
-  const balTon = Math.round((balRub / tonRate) * 10000) / 10000;
+  const balRubExact = balStars / spr;
+  const balRubDisp = balRubExact > 0 && balRubExact < 0.01 ? (Math.round(balRubExact * 1000000)/1000000) : roundStars(balRubExact);
+  const balTon = Math.round((balRubExact / tonRate) * 1000000) / 1000000;
   const pendList = (S.withdrawals || []).filter(w=>w.status==='PENDING');
-  const totalReadyStars = roundStars(balStars + nftSum);
+  const totalReadyStars = Math.round((balStars + nftSum) * 1000000) / 1000000;
   const linkedTg = u.tgUsername ? ('@' + u.tgUsername) : (u.tgUserId ? ('Telegram ID ' + u.tgUserId) : '');
   const wdOptsHtml = [
     `<option value="STARS">Звёзды на привязанный Telegram${starsWdOn?'':' (Недоступно)'}</option>`,
@@ -9515,7 +9541,7 @@ function openInventoryModal(){
     <div class="modal-body col" style="gap:12px">
       <div class="gcard col" style="gap:6px;border-color:rgba(0,230,118,.42)">
         <div class="between"><b>Всего готово к выводу</b><span class="badge b-mod">${fmtStars(totalReadyStars)} зв. экв.</span></div>
-        <div class="between"><span class="muted">Баланс к выводу</span><b>${fmtStars(balStars)} зв. (${fmtStars(balRub)} ₽ / ${balTon} TON)</b></div>
+        <div class="between"><span class="muted">Баланс к выводу</span><b>${fmtStars(balStars)} зв. (${fmtStars(balRubDisp)} ₽ / ${fmtStars(balTon)} TON)</b></div>
         <div class="between"><span class="muted">NFT к выводу (от ${minNft} зв.)</span><b>${nftReady.length} шт. (${fmtStars(nftSum)} зв.)</b></div>
         <div class="between"><span class="muted">Весь инвентарь (${held.length} шт.)</span><span>${fmtStars(invSum)} зв.${pendList.length?` • В обработке: ${pendList.length}`:''}</span></div>
       </div>
@@ -9536,16 +9562,21 @@ function openInventoryModal(){
           <span class="badge ${starsWdOn?'b-green':'b-red'}">Звёзды: ${starsWdOn?'Доступен':'Недоступно'}</span>
           <span class="badge ${tonWdOn?'b-green':'b-red'}">TON / GRAM: ${tonWdOn?'Доступен':'Недоступно'}</span>
         </div>
-        <div id="wdLimitHint" class="muted">${starsWdOn?`Звёзды от ${minW} зв.`:'Звёзды: вывод отключён'} • ${tonWdOn?`TON от ${minTonRub} ₽ (~${minTonStars} зв.)`:'TON: вывод отключён'} • ${nftWdOn?`NFT от ${minNft} зв.`:'NFT: вывод отключён'}</div>
+        <div id="wdLimitHint" class="muted">${starsWdOn?`Звёзды от ${fmtStars(minW)} зв.`:'Звёзды: вывод отключён'} • ${tonWdOn?`TON от ${fmtStars(minTon)} TON (~${fmtStars(minTonStars)} зв.)`:'TON: вывод отключён'} • ${nftWdOn?`NFT от ${minNft} зв.`:'NFT: вывод отключён'}</div>
         <div class="field-col">
           ${renderFieldLabel('Способ вывода')}
           <select id="wdKind" class="sel" onchange="window._updWdKindUi()">${wdOptsHtml}</select>
         </div>
         <div id="wdDisabledNotice" class="gcard" style="display:none;padding:10px;border-color:rgba(239,68,68,.48);background:rgba(239,68,68,.09);color:#FCA5A5"></div>
+        <div id="wdTonAmtWrap" class="field-col" style="display:none">
+          ${renderFieldLabel(`Сумма в TON (от ${fmtStars(minTon)} TON)`)}
+          <input id="wdTonAmt" type="number" min="0.00001" step="any" class="inp" placeholder="Минимум ${fmtStars(minTon)}" value="${fmtStars(minTon)}" oninput="window._syncWdFromTon()"/>
+        </div>
         <div class="field-col">
           ${renderFieldLabel('Сумма в звёздах')}
-          <input id="wdAmt" type="number" class="inp" placeholder="Минимум ${starsWdOn?minW:minTonStars}" value="${starsWdOn?minW:minTonStars}"/>
+          <input id="wdAmt" type="number" min="0.00001" step="any" class="inp" placeholder="Минимум ${fmtStars(starsWdOn?minW:minTonStars)}" value="${fmtStars(starsWdOn?minW:minTonStars)}" oninput="window._syncWdFromStars()"/>
         </div>
+        <div id="wdEquivPreview" class="muted" style="font-size:11.5px"></div>
         <div id="wdTgAutoBox" class="gcard" style="padding:10px;border-color:${linkedTg?'rgba(34,211,238,.45)':'rgba(239,68,68,.45)'}">
           <div class="between">
             <span class="muted">Получатель Telegram (авто):</span>
@@ -9575,9 +9606,43 @@ function openInventoryModal(){
       </div>
     </div>
   </div>`);
+  const _updWdPreview = ()=>{
+    const prev = document.getElementById('wdEquivPreview');
+    if (!prev) return;
+    const k = document.getElementById('wdKind')?.value || 'STARS';
+    const sv = Math.max(0, Number(document.getElementById('wdAmt')?.value || 0));
+    const tv = Math.max(0, Number(document.getElementById('wdTonAmt')?.value || 0));
+    if (k === 'TON'){
+      const rubV = Math.round(tv * tonRate * 1000000) / 1000000;
+      prev.textContent = `К списанию: ${fmtStars(sv)} зв. = ${fmtStars(tv)} TON (~${fmtStars(rubV)} ₽)`;
+    } else {
+      const rubV = Math.round((sv / spr) * 1000000) / 1000000;
+      prev.textContent = `Эквивалент: ${fmtStars(sv)} зв. (~${fmtStars(rubV)} ₽)`;
+    }
+  };
+  window._syncWdFromTon = ()=>{
+    const tonInp = document.getElementById('wdTonAmt');
+    const amtInp = document.getElementById('wdAmt');
+    if (!tonInp || !amtInp) return;
+    const tv = Math.max(0, Number(tonInp.value || 0));
+    amtInp.value = fmtStars(Math.ceil(tv * tonRate * spr * 1000000) / 1000000);
+    _updWdPreview();
+  };
+  window._syncWdFromStars = ()=>{
+    const tonInp = document.getElementById('wdTonAmt');
+    const amtInp = document.getElementById('wdAmt');
+    if (!amtInp) return;
+    if (tonInp){
+      const sv = Math.max(0, Number(amtInp.value || 0));
+      tonInp.value = fmtStars(Math.round((sv / (tonRate * spr)) * 1000000) / 1000000);
+    }
+    _updWdPreview();
+  };
   window._updWdKindUi = ()=>{
     const k = document.getElementById('wdKind')?.value || 'STARS';
     const amtInp = document.getElementById('wdAmt');
+    const tonAmtInp = document.getElementById('wdTonAmt');
+    const tonAmtWrap = document.getElementById('wdTonAmtWrap');
     const tgBox = document.getElementById('wdTgAutoBox');
     const tonWrap = document.getElementById('wdTonAddrWrap');
     const disBox = document.getElementById('wdDisabledNotice');
@@ -9585,14 +9650,20 @@ function openInventoryModal(){
     const isTon = k === 'TON';
     const isOff = isTon ? !tonWdOn : !starsWdOn;
     if (isTon){
-      if (amtInp && Number(amtInp.value) < minTonStars) amtInp.value = minTonStars;
+      if (tonAmtWrap) tonAmtWrap.style.display = 'flex';
+      if (tonAmtInp){
+        if (!(Number(tonAmtInp.value) >= minTon)) tonAmtInp.value = fmtStars(minTon);
+        window._syncWdFromTon();
+      }
       if (tgBox) tgBox.style.display = 'none';
       if (tonWrap) tonWrap.style.display = 'flex';
     } else {
-      if (amtInp && Number(amtInp.value) < minW) amtInp.value = minW;
+      if (tonAmtWrap) tonAmtWrap.style.display = 'none';
+      if (amtInp && Number(amtInp.value) < minW) amtInp.value = fmtStars(minW);
       if (tgBox) tgBox.style.display = 'block';
       if (tonWrap) tonWrap.style.display = 'none';
     }
+    _updWdPreview();
     if (disBox){
       disBox.style.display = isOff ? 'block' : 'none';
       disBox.textContent = isTon
@@ -9646,9 +9717,11 @@ async function submitManualWithdrawal(){
   try{
     const kind = document.getElementById('wdKind').value;
     const targetAddress = kind === 'TON' ? (document.getElementById('wdAddr')?.value || '') : '';
+    const tonAmount = kind === 'TON' ? Number(document.getElementById('wdTonAmt')?.value || 0) : 0;
     const r = await api('/api/withdrawals/create', { method:'POST', body:JSON.stringify({
       kind,
       starsAmount: Number(document.getElementById('wdAmt').value),
+      tonAmount,
       targetAddress,
       note: document.getElementById('wdNote')?.value || '',
     }) });
@@ -11212,11 +11285,11 @@ function renderAdminWithdrawalsSub(stage){
   const regK = bk.REGULAR_GIFT || { count:0, stars:0, rub:0 };
   const totCard = `<div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.45)">
     <div class="between"><b>Всего готово к выводу</b><span class="badge b-gold">${tot.pendingCount} заявок</span></div>
-    <div class="between"><span class="muted">Общая сумма</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtStars(tot.pendingRub)} ₽ • ${Number(tot.pendingTon||0).toFixed(4)} TON</b></div>
+    <div class="between"><span class="muted">Общая сумма</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtStars(tot.pendingRub)} ₽ • ${fmtStars(tot.pendingTon||0)} TON</b></div>
     <div class="row" style="gap:6px;flex-wrap:wrap;font-size:11px">
       <span class="badge b-green">Подарки: ${regK.count} (${fmtStars(regK.stars)} зв.)</span>
       <span class="badge b-gold">Звёзды: ${stK.count} (${fmtStars(stK.stars)} зв.)</span>
-      <span class="badge b-cyan">TON: ${tonK.count} (${Number(tonK.ton||0).toFixed(3)} TON)</span>
+      <span class="badge b-cyan">TON: ${tonK.count} (${fmtStars(tonK.ton||0)} TON)</span>
       <span class="badge b-purple">NFT: ${nftK.count} (${fmtStars(nftK.stars)} зв.)</span>
     </div>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:2px">
@@ -11253,7 +11326,7 @@ function renderAdminWithdrawalsSub(stage){
           <span class="badge b-gold">${esc(ruStatus(w.kind==='GRAM'?'TON':w.kind))}</span>
         </div>
       </div>
-      <div>${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв.'))} (${fmtStars(w.rubEquiv||0)} ₽ / ${Number(w.tonEquiv||w.gramEquiv||0).toFixed(4)} TON) -> <code>${esc(w.targetAddress)}</code></div>
+      <div>${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв.'))} (${fmtStars(w.rubEquiv||0)} ₽ / ${fmtStars(w.tonEquiv||w.gramEquiv||0)} TON) -> <code>${esc(w.targetAddress)}</code></div>
       <div class="muted">${fmtDateTime(w.createdAt)}${w.userNote?` • Примечание: ${esc(w.userNote)}`:''}</div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
         <button class="btn btn-cyan btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'AUTO')">Авто-вывод</button>
@@ -11314,11 +11387,11 @@ function _computeBatchAutoPlan(){
   for (const w of filtered){
     const amt = Number(w.starsAmount || 0);
     const k = String(w.kind||'').toUpperCase();
-    if (rem + 1e-6 >= amt){
+    if (rem + 1e-8 >= amt){
       selected.push({ w, payStars: amt, partial: false });
       rem = Math.max(0, rem - amt);
-    } else if (allowPartial && rem >= 1 && (k==='STARS' || k==='TON' || k==='GRAM')){
-      selected.push({ w, payStars: Math.round(rem*100)/100, partial: true });
+    } else if (allowPartial && rem >= 0.00001 && (k==='STARS' || k==='TON' || k==='GRAM')){
+      selected.push({ w, payStars: Math.round(rem*1000000)/1000000, partial: true });
       rem = 0;
     } else {
       skipped.push(w);
@@ -11332,7 +11405,7 @@ function recalcBatchAutoPreview(){
   if (!box) return;
   const { selected, skipped, spr } = _computeBatchAutoPlan();
   const selStars = selected.reduce((s,x)=>s+x.payStars, 0);
-  const selRub = Math.round((selStars / spr) * 100) / 100;
+  const selRub = Math.round((selStars / spr) * 1000000) / 1000000;
   const gw = S.adminGatewayStatus || {};
   const warns = [];
   if (selected.some(x=>x.w.kind==='REGULAR_GIFT') && !gw.botApiReady) warns.push('Для обычных подарков нужен BOT_TOKEN.');
@@ -11367,7 +11440,8 @@ function setBatchBudgetPct(pct){
   const totStars = list.reduce((s,w)=>s+Number(w.starsAmount||0), 0);
   const unit = (document.getElementById('batchUnitSel')||{}).value || 'STARS';
   const spr = Math.max(0.0001, Number((S.settings||{}).starsPerRub || 1.3));
-  const val = unit==='RUB' ? Math.round((totStars / spr) * pct) / 100 : Math.round(totStars * pct) / 100;
+  const raw = unit==='RUB' ? ((totStars / spr) * (pct/100)) : (totStars * (pct/100));
+  const val = Math.round(raw * 1000000) / 1000000;
   const inp = document.getElementById('batchBudgetInp');
   if (inp){ inp.value = val; recalcBatchAutoPreview(); }
 }
@@ -11376,7 +11450,7 @@ function openBatchAutoPayoutModal(){
   const list = (S.adminWithdrawals || []).filter(w=>w.status==='PENDING');
   if (!list.length){ toast('Нет ожидающих заявок'); return; }
   const tot = S.adminWithdrawalTotals || { pendingCount:list.length, pendingStars:0, pendingRub:0, pendingTon:0 };
-  const defBudget = Math.round(Number(tot.pendingStars || list.reduce((s,w)=>s+Number(w.starsAmount||0),0)) * 100) / 100;
+  const defBudget = Math.round(Number(tot.pendingStars || list.reduce((s,w)=>s+Number(w.starsAmount||0),0)) * 1000000) / 1000000;
   openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b class="row" style="gap:6px">${ic('bolt',16,'#22D3EE')}<span>Авто-вывод по бюджету</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:10px">
@@ -11612,7 +11686,7 @@ function renderAdminEconomySub(stage){
         <span class="badge b-gold">${esc(st.ratesSource||'Биржа')}</span>
       </div>
       <div class="between" style="font-size:13px"><span>1 TON сейчас:</span><b style="color:var(--emerald)">${Number(st.tonRubRate||250).toFixed(2)} ₽</b></div>
-      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)} • Мин. вывод TON: 200 ₽</div>
+      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)} • Мин. вывод: ${fmtStars(st.minWithdrawStars??100)} зв. / ${fmtStars(st.minWithdrawTon??0.8)} TON (~${fmtStars(Math.round((st.minWithdrawTon??0.8)*(st.tonRubRate||250)*1000000)/1000000)} ₽)</div>
       <label class="between">
         <span style="font-size:13px">Авто-обновление курса с интернета</span>
         ${renderToggleHtml(`id="ecGramAuto"`, st.gramAutoRate !== false)}
@@ -11624,7 +11698,14 @@ function renderAdminEconomySub(stage){
       </div>
       <div class="row" style="gap:8px">
         <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 XTR (от 0.0001)')}<input id="ecSpx" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerXtr??1.0}"/></label>
-        <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод Stars (от 100)')}<input id="ecMinWd" type="number" min="100" class="inp" value="${Math.max(100, Number(st.minWithdrawStars||100))}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод Stars (от 0.00001)')}<input id="ecMinWd" type="number" min="0.00001" step="any" class="inp" value="${Number(st.minWithdrawStars??100)}"/></label>
+      </div>
+      <div class="row" style="gap:8px;align-items:flex-end">
+        <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод TON (от 0.00001)')}<input id="ecMinWdTon" type="number" min="0.00001" step="any" class="inp" value="${Number(st.minWithdrawTon??0.8)}"/></label>
+        <div class="row" style="gap:6px;padding-bottom:2px">
+          <button type="button" class="chip" onclick="setMinWdTestPreset(0.00001,0.00001)">Тест 0.00001</button>
+          <button type="button" class="chip" onclick="setMinWdTestPreset(100,0.8)">Сброс</button>
+        </div>
       </div>
     </div>
 
@@ -11657,8 +11738,16 @@ async function refreshLiveRatesAdmin(){
     render();
   }catch(e){ toast((e&&e.message)||'Не удалось обновить курс','err'); }
 }
+function setMinWdTestPreset(starsMin, tonMin){
+  const sEl = document.getElementById('ecMinWd');
+  const tEl = document.getElementById('ecMinWdTon');
+  if (sEl) sEl.value = starsMin;
+  if (tEl) tEl.value = tonMin;
+}
 async function saveAdmEconomy(){
   try{
+    const minWdSt = Number(document.getElementById('ecMinWd').value);
+    const minWdTn = Number(document.getElementById('ecMinWdTon').value);
     const r = await api('/api/mini-admin/economy', { method:'POST', body:JSON.stringify({
       masterBiasPct: Number(document.getElementById('ecMasterBias').value),
       syncAllGamesEdge: !!document.getElementById('ecSyncAllGames')?.checked,
@@ -11681,7 +11770,8 @@ async function saveAdmEconomy(){
       stars10dPrice: Number(document.getElementById('ecPremXtr10').value),
       stars30dPrice: Number(document.getElementById('ecPremXtr30').value),
       premDiscountPct: Number(document.getElementById('ecPremDisc').value),
-      minWithdrawStars: Math.max(100, Number(document.getElementById('ecMinWd').value)),
+      minWithdrawStars: Math.max(0.00001, isFinite(minWdSt) && minWdSt > 0 ? minWdSt : 0.00001),
+      minWithdrawTon: Math.max(0.00001, isFinite(minWdTn) && minWdTn > 0 ? minWdTn : 0.00001),
     }) });
     S.settings = r.settings;
     toast('Экономика и курсы обновлены');
