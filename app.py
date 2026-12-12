@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-CarbonUp — Full-Stack Single-File Telegram Bot + Mini App + /admin Server (Python 3)
-RubUp-style Cases, Telegram Gifts (NFT & Regular), 5 Mini-Games, Stars (⭐) Economy,
-Manual Withdrawals, Floating Greeting Card, Liquid Glass & Full Admin Hub.
+URBAN GIFTS — Full-Stack Single-File Telegram Bot + Mini App + /admin Server (Python 3)
+Cases, Telegram Gifts (NFT & Regular), 5 Mini-Games, Stars (⭐) Economy,
+Withdrawals, Dynamic Island, Liquid Glass & Full Admin Hub.
 Isolated PostgreSQL tables: carbonup_*
 """
 
@@ -41,7 +41,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
-log = logging.getLogger("UrbanGifts")
+log = logging.getLogger("urbangifts")
 
 # ==============================================================================
 # 1. CONFIGURATION & CONSTANTS
@@ -55,7 +55,7 @@ BOT_TOKEN = (
     os.environ.get("BOT_TOKEN", "").strip()
     or "9185483599:AAGmPMVx82W6N9_WWvW5awiw5Mcn5xw5YmQ"
 )
-BOT_USERNAME = os.environ.get("BOT_USERNAME", "").strip().lstrip("@")
+BOT_USERNAME = (os.environ.get("BOT_USERNAME", "").strip() or "urbangiftsbot").lstrip("@")
 ENV_PUBLIC_URL = (
     os.environ.get("RENDER_EXTERNAL_URL")
     or os.environ.get("PUBLIC_URL")
@@ -67,7 +67,7 @@ RUNTIME_PUBLIC_URL: str = ENV_PUBLIC_URL
 
 ENABLE_BOT_POLLING = os.environ.get("ENABLE_BOT_POLLING", "true").strip().lower() in ("1", "true", "yes", "on")
 USE_WEBHOOK = os.environ.get("USE_WEBHOOK", "false").strip().lower() in ("1", "true", "yes", "on")
-WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip() or hashlib.sha256((BOT_TOKEN or "carbonup").encode()).hexdigest()[:24]
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip() or hashlib.sha256((BOT_TOKEN or "urbangifts").encode()).hexdigest()[:24]
 
 ADMIN_SESSION_TTL_SEC = 7 * 24 * 3600
 MINIAPP_SESSION_TTL_SEC = 14 * 24 * 3600
@@ -80,7 +80,7 @@ DEFAULT_10D_RUB = 89.0
 DEFAULT_GRAM_RUB_RATE = 0.45
 DEFAULT_TON_RUB_RATE = 250.0
 DEFAULT_STARS_PER_RUB = 1.3
-DEFAULT_STARS_PER_XTR = 1.3
+DEFAULT_STARS_PER_XTR = 1.0
 DEFAULT_ADMIN_WALLET = "UQAHJCUpqxg3b34QAGBuVLWA2UR9sc7FmJxkr_ueGuP7Hqzi"
 DEFAULT_10D_STARS = 50
 DEFAULT_30D_STARS = 100
@@ -89,7 +89,7 @@ PREM_DAILY_STARS = 3.0
 PREM_STARS_PRICE_10D = 120.0
 PREM_STARS_PRICE_30D = 240.0
 MIN_WITHDRAW_STARS = 100.0
-MIN_WITHDRAW_TON_RUB = 100.0
+MIN_WITHDRAW_TON_RUB = 200.0
 MIN_WITHDRAW_NFT_STARS = 300.0
 DEFAULT_GIFT_CASE_DISCOUNT_PCT = 15.0
 PREM_LIFETIME_MS = 9_999_999_999_999
@@ -100,6 +100,62 @@ NFT_PAYOUT_WEBHOOK = os.environ.get("NFT_PAYOUT_WEBHOOK", "").strip()
 AUTO_PAYOUT_WEBHOOK = os.environ.get("AUTO_PAYOUT_WEBHOOK", "").strip()
 AUTO_PAYOUT_SECRET = os.environ.get("AUTO_PAYOUT_SECRET", "").strip()
 TELEGRAM_SENDGIFT_ENABLED = os.environ.get("TELEGRAM_SENDGIFT_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+TG_API_ID = int(os.environ.get("TG_API_ID") or "0")
+TG_API_HASH = os.environ.get("TG_API_HASH", "").strip()
+TG_USERBOT_SESSION = os.environ.get("TG_USERBOT_SESSION", "").strip()
+
+DEFAULT_CALENDAR_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "resetOnMiss": True,
+    "days": [
+        {"day": 1, "title": "Старт 5 ⭐", "rewardType": "STARS", "starsValue": 5, "premDays": 0, "giftSlug": "", "imageUrl": "/api/gift-art/stars_pack", "minTimeSec": 60, "minTopupRub": 0, "minGamesCount": 0, "minGameBetStars": 0},
+        {"day": 2, "title": "Мишка", "rewardType": "GIFT", "starsValue": 15, "premDays": 0, "giftSlug": "reg_bear", "imageUrl": "/api/gift-art/reg_bear", "minTimeSec": 120, "minTopupRub": 0, "minGamesCount": 1, "minGameBetStars": 10},
+        {"day": 3, "title": "Бонус 10 ⭐", "rewardType": "STARS", "starsValue": 10, "premDays": 0, "giftSlug": "", "imageUrl": "/api/gift-art/stars_pack", "minTimeSec": 120, "minTopupRub": 0, "minGamesCount": 2, "minGameBetStars": 20},
+        {"day": 4, "title": "Роза", "rewardType": "GIFT", "starsValue": 25, "premDays": 0, "giftSlug": "reg_rose", "imageUrl": "/api/gift-art/reg_rose", "minTimeSec": 180, "minTopupRub": 0, "minGamesCount": 3, "minGameBetStars": 35},
+        {"day": 5, "title": "Бонус 20 ⭐", "rewardType": "STARS", "starsValue": 20, "premDays": 0, "giftSlug": "", "imageUrl": "/api/gift-art/stars_pack", "minTimeSec": 180, "minTopupRub": 50, "minGamesCount": 4, "minGameBetStars": 60},
+        {"day": 6, "title": "Тортик", "rewardType": "GIFT", "starsValue": 50, "premDays": 0, "giftSlug": "reg_cake", "imageUrl": "/api/gift-art/reg_cake", "minTimeSec": 240, "minTopupRub": 100, "minGamesCount": 5, "minGameBetStars": 120},
+        {"day": 7, "title": "Premium 10 дн.", "rewardType": "PREMIUM", "starsValue": 120, "premDays": 10, "giftSlug": "", "imageUrl": "/api/gift-art/premium_crown", "minTimeSec": 300, "minTopupRub": 150, "minGamesCount": 6, "minGameBetStars": 220},
+    ],
+}
+
+STATUS_RU_MAP: dict[str, str] = {
+    "HELD": "В инвентаре",
+    "SOLD": "Продано",
+    "CLAIMED": "Зачислено",
+    "WITHDRAW_PENDING": "На выводе",
+    "WITHDRAWN": "Выведено",
+    "PENDING": "В обработке",
+    "PAID": "Оплачено",
+    "APPROVED": "Одобрено",
+    "REJECTED": "Отклонено",
+    "IN_REVIEW": "На проверке",
+    "TECH_SECTION": "Тех. отдел",
+    "CONFIRMED": "Подтверждено",
+    "EXPIRED": "Истекло",
+    "FINISHED": "Завершено",
+    "ACTIVE": "Активно",
+    "ENABLED": "Включено",
+    "RESTRICTED": "Ограничено",
+    "HIDDEN": "Скрыто",
+    "SUPPORT": "Поддержка",
+    "COMPLAINT": "Жалоба",
+    "SUGGESTION": "Идея",
+    "NFT_GIFT": "NFT-подарок",
+    "REGULAR_GIFT": "Обычный подарок",
+    "GIFT": "Подарок",
+    "STARS": "Звёзды",
+    "TON": "TON / GRAM",
+    "GRAM": "TON / GRAM",
+    "PREMIUM": "Premium",
+    "INFLOW": "Пополнение / Оборот",
+    "OUTFLOW": "Выплата / Расход",
+    "ADMIN_ADJUST": "Корректировка",
+}
+
+
+def status_ru(val: Any) -> str:
+    k = str(val or "").strip().upper()
+    return STATUS_RU_MAP.get(k, str(val or ""))
 
 ALL_WEB_PERMS = ["view_dashboard", "view_users", "view_withdrawals", "send_dm", "broadcast"]
 
@@ -605,17 +661,17 @@ def fmt_stars(val: Any) -> str:
 
 
 def stars_from_rub(rub: float, stars_per_rub: float = DEFAULT_STARS_PER_RUB) -> int:
-    rate = max(0.05, float(stars_per_rub or DEFAULT_STARS_PER_RUB))
+    rate = max(0.0001, min(100000.0, float(stars_per_rub or DEFAULT_STARS_PER_RUB)))
     return max(1, int(math.floor(max(0.0, float(rub)) * rate)))
 
 
 def stars_from_xtr(xtr: float, stars_per_xtr: float = DEFAULT_STARS_PER_XTR) -> int:
-    rate = max(0.05, float(stars_per_xtr or DEFAULT_STARS_PER_XTR))
+    rate = max(0.0001, min(100000.0, float(stars_per_xtr or DEFAULT_STARS_PER_XTR)))
     return max(1, int(math.floor(max(0.0, float(xtr)) * rate)))
 
 
 def rub_from_stars(stars_val: float, stars_per_rub: float = DEFAULT_STARS_PER_RUB) -> float:
-    rate = max(0.05, float(stars_per_rub or DEFAULT_STARS_PER_RUB))
+    rate = max(0.0001, min(100000.0, float(stars_per_rub or DEFAULT_STARS_PER_RUB)))
     return max(0.01, math.ceil((max(0.0, float(stars_val)) / rate) * 100.0) / 100.0)
 
 
@@ -688,11 +744,11 @@ def gen_guard_code() -> str:
 
 
 def gen_pay_code() -> str:
-    return "CU" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(7))
+    return "UG" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(7))
 
 
 def gen_ton_comment(uid: int) -> str:
-    return f"CU{uid}_{''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(5))}"
+    return f"UG{uid}_{''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(5))}"
 
 
 def parse_gram_amount_from_payload(payload: dict[str, Any]) -> Optional[float]:
@@ -757,10 +813,10 @@ PROFILE_COLS = (
     "referral_code, referred_by_uid, referred_at, referral_4d_prem_paid, referral_earned_stars, "
     "streak_days, last_streak_date, today_active_sec, today_active_date, streak_milestones_json, "
     "last_streak_bonus_date, has_avatar_flag, warnings_count, avatar_accent, nick_color_1, "
-    "nick_color_2, tg_user_id, ban_flag, ban_reason, ban_until_ms, "
+    "nick_color_2, tg_user_id, tg_username, ban_flag, ban_reason, ban_until_ms, "
     "device_model, device_os, device_shell, last_wifi_ssid, wifi_history_json, privacy_online, "
     "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, joined_stamp, "
-    "net_profit_stars, bait_debt_stars"
+    "net_profit_stars, bait_debt_stars, calendar_progress_json, today_topup_rub, today_games_count, today_game_bet_stars, today_stats_date"
 )
 PROFILE_COLS_AUTH = f"{PROFILE_COLS}, cipher_key"
 PROFILE_COLS_P = ", ".join(f"p.{c.strip()}" for c in PROFILE_COLS.split(","))
@@ -924,7 +980,7 @@ def init_db() -> None:
                 prem_10d_rub DOUBLE PRECISION NOT NULL DEFAULT 89.0,
                 prem_30d_rub DOUBLE PRECISION NOT NULL DEFAULT 199.0,
                 stars_per_rub DOUBLE PRECISION NOT NULL DEFAULT 1.3,
-                stars_per_xtr DOUBLE PRECISION NOT NULL DEFAULT 1.3,
+                stars_per_xtr DOUBLE PRECISION NOT NULL DEFAULT 1.0,
                 gram_rub_rate DOUBLE PRECISION NOT NULL DEFAULT 0.45,
                 gram_auto_rate_flag BOOLEAN NOT NULL DEFAULT TRUE,
                 ton_rub_rate DOUBLE PRECISION NOT NULL DEFAULT 250.0,
@@ -1249,6 +1305,29 @@ def init_db() -> None:
                 updated_at BIGINT NOT NULL DEFAULT 0
             );
 
+            CREATE TABLE IF NOT EXISTS carbonup_case_openings (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                case_id BIGINT NOT NULL,
+                case_title TEXT NOT NULL DEFAULT '',
+                qty INTEGER NOT NULL DEFAULT 1,
+                total_cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+                total_value DOUBLE PRECISION NOT NULL DEFAULT 0,
+                drops_json TEXT NOT NULL DEFAULT '[]',
+                created_at BIGINT NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS carbonup_economy_ledger (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT,
+                source_type TEXT NOT NULL DEFAULT 'GAME',
+                direction TEXT NOT NULL DEFAULT 'INFLOW',
+                stars_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rub_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '',
+                created_at BIGINT NOT NULL DEFAULT 0
+            );
+
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS gram_auto_rate_flag BOOLEAN NOT NULL DEFAULT TRUE;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS ton_rub_rate DOUBLE PRECISION NOT NULL DEFAULT 250.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS rates_updated_at BIGINT NOT NULL DEFAULT 0;
@@ -1262,6 +1341,7 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS smart_bait_chance_pct DOUBLE PRECISION NOT NULL DEFAULT 20.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS auto_withdrawals_flag BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS gift_market_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS calendar_config_json TEXT NOT NULL DEFAULT '{}';
             ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS price_discount_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
             ALTER TABLE carbonup_withdrawals ADD COLUMN IF NOT EXISTS auto_tx_ref TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_b64 TEXT NOT NULL DEFAULT '';
@@ -1271,6 +1351,12 @@ def init_db() -> None:
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS warnings_count INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS net_profit_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS bait_debt_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS tg_username TEXT NOT NULL DEFAULT '';
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS calendar_progress_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_topup_rub DOUBLE PRECISION NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_games_count INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_game_bet_stars DOUBLE PRECISION NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_stats_date TEXT NOT NULL DEFAULT '';
 
             UPDATE carbonup_system_config
             SET min_withdraw_stars = 100.0
@@ -1295,6 +1381,8 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_cu_inv_user ON carbonup_user_inventory(user_id, status);
             CREATE INDEX IF NOT EXISTS idx_cu_wd_user ON carbonup_withdrawals(user_id, status);
             CREATE INDEX IF NOT EXISTS idx_cu_rounds_user ON carbonup_game_rounds(user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_cu_case_open_u ON carbonup_case_openings(user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_cu_econ_ledger_c ON carbonup_economy_ledger(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_cu_notices_user ON carbonup_user_notices(user_id, seen_flag);
             CREATE INDEX IF NOT EXISTS idx_cu_ads_page ON carbonup_ad_slots(page_key, is_active, sort_order);
             CREATE INDEX IF NOT EXISTS idx_cu_profiles_tag ON carbonup_profiles(LOWER(entry_tag));
@@ -1303,6 +1391,15 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_cu_sup_u ON carbonup_support_tickets(user_id, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_cu_notices_u_c ON carbonup_user_notices(user_id, created_at DESC);
             """)
+
+            cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='xtr_rate_1to1_v1'")
+            if not cur.fetchone():
+                cur.execute(
+                    "UPDATE carbonup_system_config SET stars_per_xtr=1.0 WHERE cfg_uid=1 AND ABS(stars_per_xtr - 1.3) < 0.001"
+                )
+                cur.execute(
+                    "INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('xtr_rate_1to1_v1', 'done') ON CONFLICT (k) DO NOTHING"
+                )
 
             cur.execute("SELECT gift_market_json FROM carbonup_system_config WHERE cfg_uid=1")
             gm_row = cur.fetchone() or {}
@@ -1676,9 +1773,46 @@ async def live_rates_loop() -> None:
         await asyncio.sleep(300)
 
 
+def normalize_calendar_config(raw: Any) -> dict[str, Any]:
+    parsed = safe_json_loads(raw, {}) if isinstance(raw, str) else (raw if isinstance(raw, dict) else {})
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("days"), list) or not parsed.get("days"):
+        return json.loads(json.dumps(DEFAULT_CALENDAR_CONFIG))
+    days_out = []
+    for idx, d in enumerate(parsed.get("days") or []):
+        if not isinstance(d, dict):
+            continue
+        rt = str(d.get("rewardType") or "STARS").upper()
+        if rt not in ("STARS", "GIFT", "PREMIUM"):
+            rt = "STARS"
+        gslug = str(d.get("giftSlug") or "").strip()
+        img = str(d.get("imageUrl") or "").strip() or (f"/api/gift-art/{gslug}" if gslug else ("/api/gift-art/premium_crown" if rt == "PREMIUM" else "/api/gift-art/stars_pack"))
+        days_out.append({
+            "day": int(d.get("day") or (idx + 1)),
+            "title": str(d.get("title") or f"День {idx + 1}").strip()[:48],
+            "rewardType": rt,
+            "starsValue": round(max(0.0, float(d.get("starsValue") or 0.0)), 2),
+            "premDays": int(d.get("premDays") or 0),
+            "giftSlug": gslug,
+            "imageUrl": img,
+            "minTimeSec": max(0, int(d.get("minTimeSec") or 0)),
+            "minTopupRub": round(max(0.0, float(d.get("minTopupRub") or 0.0)), 2),
+            "minGamesCount": max(0, int(d.get("minGamesCount") or 0)),
+            "minGameBetStars": round(max(0.0, float(d.get("minGameBetStars") or 0.0)), 2),
+        })
+    days_out.sort(key=lambda x: x["day"])
+    for i, item in enumerate(days_out):
+        item["day"] = i + 1
+    return {
+        "enabled": bool(parsed.get("enabled", True)),
+        "resetOnMiss": bool(parsed.get("resetOnMiss", True)),
+        "days": days_out[:31],
+    }
+
+
 def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
     gm = safe_json_loads(row.get("gift_market_json"), {})
     gm_upd = int(gm.get("updatedAt") or 0) if isinstance(gm, dict) else 0
+    cal_cfg = normalize_calendar_config(row.get("calendar_config_json"))
     return {
         "maintenanceEnabled": bool(row.get("maint_flag")),
         "maintenanceAllowModerators": bool(row.get("maint_mod_flag")),
@@ -1730,6 +1864,7 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "giftPricesUpdatedAt": gm_upd,
         "giftMarketStars": {k: v for k, v in LIVE_GIFT_MARKET_STARS.items()},
         "giftMarketTon": {k: v for k, v in LIVE_GIFT_MARKET_TON.items()},
+        "calendar": cal_cfg,
     }
 
 
@@ -1772,6 +1907,32 @@ def parse_user_perms(row: dict[str, Any]) -> dict[str, Any]:
     return p
 
 
+def normalize_calendar_progress(row: dict[str, Any], cal_cfg: dict[str, Any]) -> dict[str, Any]:
+    raw = safe_json_loads(row.get("calendar_progress_json"), {})
+    if not isinstance(raw, dict):
+        raw = {}
+    today = msk_today_str()
+    yesterday = msk_yesterday_str()
+    last_claim = str(raw.get("lastClaimDate") or "").strip()
+    claimed_step = max(0, int(raw.get("claimedStep") or 0))
+    total_days = max(1, len(cal_cfg.get("days") or []))
+    if bool(cal_cfg.get("resetOnMiss", True)) and last_claim and last_claim not in (today, yesterday):
+        claimed_step = 0
+    if claimed_step >= total_days and last_claim != today:
+        claimed_step = 0
+    act_sec = int(row.get("today_active_sec") or 0) if str(row.get("today_active_date") or "") == today else 0
+    same_stats_day = str(row.get("today_stats_date") or "") == today
+    return {
+        "claimedStep": claimed_step,
+        "lastClaimDate": last_claim,
+        "claimedToday": (last_claim == today),
+        "todayActiveSec": act_sec,
+        "todayTopupRub": round(float(row.get("today_topup_rub") or 0.0), 2) if same_stats_day else 0.0,
+        "todayGamesCount": int(row.get("today_games_count") or 0) if same_stats_day else 0,
+        "todayGameBetStars": round(float(row.get("today_game_bet_stars") or 0.0), 2) if same_stats_day else 0.0,
+    }
+
+
 def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     uid = int(row["rec_uid"])
     role = str(row.get("rank_badge") or "USER").upper()
@@ -1791,13 +1952,17 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     warns = int(row.get("warnings_count") or 0)
     has_av = bool(row.get("has_avatar_flag") or row.get("avatar_b64"))
     stars_bal = round(float(row.get("stars_balance") or 0.0), 2)
+    sc = get_sys_config(cur)
+    cal_cfg = normalize_calendar_config(sc.get("calendar_config_json"))
+    cal_prog = normalize_calendar_progress(row, cal_cfg)
+    fn = str(row.get("title_first") or "").strip()
     return {
         "id": uid,
         "login": row["entry_tag"],
-        "firstName": row.get("title_first") or "",
-        "lastName": row.get("title_last") or "",
-        "fullName": (f"{row.get('title_first') or ''} {row.get('title_last') or ''}").strip() or row["entry_tag"],
-        "bio": row.get("profile_bio") or "",
+        "firstName": fn,
+        "lastName": "",
+        "fullName": fn or row["entry_tag"],
+        "bio": "",
         "role": role,
         "isAdmin": is_admin,
         "isModerator": is_mod,
@@ -1813,16 +1978,15 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "referralCode": row.get("referral_code") or "",
         "referredById": row.get("referred_by_uid"),
         "referralEarnedStars": round(float(row.get("referral_earned_stars") or 0.0), 2),
-        "streakDays": int(row.get("streak_days") or 0),
-        "lastStreakDate": row.get("last_streak_date") or "",
-        "todayActiveSec": int(row.get("today_active_sec") or 0),
-        "streakMilestones": safe_json_loads(row.get("streak_milestones_json"), []),
+        "todayActiveSec": cal_prog["todayActiveSec"],
+        "calendarProgress": cal_prog,
         "avatarUrl": f"/api/media/avatar/{uid}" if has_av else "",
         "hasAvatar": has_av,
         "avatarAccent": row.get("avatar_accent") or "cyan",
         "nickColor1": row.get("nick_color_1") or "",
         "nickColor2": row.get("nick_color_2") or "",
         "tgUserId": row.get("tg_user_id"),
+        "tgUsername": str(row.get("tg_username") or "").strip(),
         "isBanned": is_banned,
         "banReason": row.get("ban_reason") or "",
         "banUntilMs": ban_until,
@@ -1937,11 +2101,30 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     cur.execute("SELECT id, title, body, kind, created_at FROM carbonup_user_notices WHERE user_id=%s AND seen_flag=FALSE ORDER BY created_at DESC", (uid,))
     notices = [{"id": n["id"], "title": n["title"], "body": n["body"], "kind": n["kind"], "createdAt": n["created_at"]} for n in cur.fetchall()]
 
+    cur.execute(
+        "SELECT id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at FROM carbonup_case_openings WHERE user_id=%s ORDER BY created_at DESC LIMIT 25",
+        (uid,),
+    )
+    case_openings = [
+        {
+            "id": int(o["id"]),
+            "caseId": int(o["case_id"]),
+            "caseTitle": o["case_title"],
+            "qty": int(o["qty"]),
+            "totalCost": round(float(o["total_cost"] or 0.0), 2),
+            "totalValue": round(float(o["total_value"] or 0.0), 2),
+            "drops": safe_json_loads(o.get("drops_json"), []),
+            "createdAt": o["created_at"],
+        }
+        for o in cur.fetchall()
+    ]
+
     return {
         "user": serialize_user(cur, u_row),
         "settings": serialize_settings(get_sys_config(cur)),
         "ads": get_ad_slots(cur, False),
         "cases": cases_out,
+        "caseOpenings": case_openings,
         "games": games_out,
         "gameHistory": hist_out,
         "inventory": inv_out,
@@ -1966,7 +2149,46 @@ def _bump_cached_economy(inflow: float, outflow: float, pool_delta: float = 0.0)
             sc["smart_pool_stars"] = max(0.0, float(sc.get("smart_pool_stars") or 0.0) + pool_delta)
 
 
-def apply_economy_net(cur, inflow: float, outflow: float) -> None:
+def log_economy_ledger(
+    cur,
+    source_type: str,
+    direction: str,
+    stars_amount: float,
+    rub_amount: float = 0.0,
+    user_id: Optional[int] = None,
+    note: str = "",
+) -> None:
+    amt = round(max(0.0, float(stars_amount or 0.0)), 2)
+    if amt <= 0 and float(rub_amount or 0.0) <= 0:
+        return
+    cur.execute(
+        """INSERT INTO carbonup_economy_ledger
+        (user_id, source_type, direction, stars_amount, rub_amount, note, created_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+        (user_id, str(source_type)[:32], str(direction)[:16], amt, round(max(0.0, float(rub_amount or 0.0)), 2), str(note or "")[:180], now_ms()),
+    )
+
+
+def track_user_daily_activity_stat(
+    cur,
+    uid: int,
+    topup_rub: float = 0.0,
+    games_add: int = 0,
+    bet_add: float = 0.0,
+) -> None:
+    today = msk_today_str()
+    cur.execute(
+        """UPDATE carbonup_profiles
+        SET today_topup_rub = (CASE WHEN today_stats_date = %s THEN today_topup_rub ELSE 0 END) + %s,
+            today_games_count = (CASE WHEN today_stats_date = %s THEN today_games_count ELSE 0 END) + %s,
+            today_game_bet_stars = (CASE WHEN today_stats_date = %s THEN today_game_bet_stars ELSE 0 END) + %s,
+            today_stats_date = %s
+        WHERE rec_uid = %s""",
+        (today, round(max(0.0, float(topup_rub or 0.0)), 2), today, max(0, int(games_add)), today, round(max(0.0, float(bet_add or 0.0)), 2), today, uid),
+    )
+
+
+def apply_economy_net(cur, inflow: float, outflow: float, source_type: str = "GAME", user_id: Optional[int] = None, note: str = "") -> None:
     inf = max(0.0, float(inflow or 0.0))
     outf = max(0.0, float(outflow or 0.0))
     if inf <= 0 and outf <= 0:
@@ -1980,21 +2202,25 @@ def apply_economy_net(cur, inflow: float, outflow: float) -> None:
         (inf, outf, inf, outf),
     )
     _bump_cached_economy(inf, outf, 0.0)
+    if inf > 0:
+        log_economy_ledger(cur, source_type, "INFLOW", inf, 0.0, user_id, note)
+    if outf > 0:
+        log_economy_ledger(cur, source_type, "OUTFLOW", outf, 0.0, user_id, note)
 
 
-def apply_economy_inflow(cur, stars_amount: float) -> None:
-    apply_economy_net(cur, stars_amount, 0.0)
+def apply_economy_inflow(cur, stars_amount: float, source_type: str = "TOPUP", user_id: Optional[int] = None, note: str = "") -> None:
+    apply_economy_net(cur, stars_amount, 0.0, source_type, user_id, note)
 
 
-def apply_economy_outflow(cur, stars_amount: float) -> None:
-    apply_economy_net(cur, 0.0, stars_amount)
+def apply_economy_outflow(cur, stars_amount: float, source_type: str = "WITHDRAW", user_id: Optional[int] = None, note: str = "") -> None:
+    apply_economy_net(cur, 0.0, stars_amount, source_type, user_id, note)
 
 
-def smart_record_round(cur, uid: int, bet: float, payout: float, sys_cfg: dict[str, Any], bait_added: float = 0.0) -> None:
+def smart_record_round(cur, uid: int, bet: float, payout: float, sys_cfg: dict[str, Any], bait_added: float = 0.0, source_type: str = "GAME") -> None:
     """Updates player net_profit, bait_debt, smart_pool_stars and overall reserve."""
     bet_f = max(0.0, float(bet or 0.0))
     pay_f = max(0.0, float(payout or 0.0))
-    apply_economy_net(cur, bet_f, pay_f)
+    apply_economy_net(cur, bet_f, pay_f, source_type, uid)
     net = round(pay_f - bet_f, 2)
     margin_pct = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
@@ -2032,7 +2258,7 @@ def smart_compute_game_adjust(
     p = float(base_prob) * max(0.15, 1.0 + (boost_pct / 100.0))
     bait_excess = 0.0
     if bool(sys_cfg.get("smart_economy_flag", True)) and u_row is not None:
-        spr = max(0.1, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+        spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
         bal = float(u_row.get("stars_balance") or 0.0)
         net_p = float(u_row.get("net_profit_stars") or 0.0)
         debt = float(u_row.get("bait_debt_stars") or 0.0)
@@ -2073,7 +2299,7 @@ def select_case_prize_with_economy(
     house_edge = max(0.0, min(60.0, float(sys_cfg.get("house_edge_pct") or 12.0)))
     lucky_boost = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
-    spr = max(0.1, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+    spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
 
     avail_headroom = max(0.0, (reserve + case_price) - min_res)
     strict_cap = max(case_price * 1.6, avail_headroom * max_ratio)
@@ -2187,17 +2413,21 @@ def fulfill_order_item(
     rub_equiv_for_ref: float = 0.0,
 ) -> str:
     sys_cfg = get_sys_config(cur)
-    spr = float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)
+    spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
     if item_kind == "STARS":
         amt = max(1.0, float(credited_stars or 0.0))
+        est_rub = float(rub_equiv_for_ref or rub_from_stars(amt, spr))
         cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (amt, uid))
-        apply_economy_inflow(cur, amt)
+        track_user_daily_activity_stat(cur, uid, topup_rub=est_rub)
+        apply_economy_inflow(cur, amt, "TOPUP", uid, source_label)
         credit_referrer_commission(cur, uid, amt, source_label)
         return f"+{fmt_stars(amt)} ⭐ зачислено на баланс!"
     days = -1 if plan_days < 0 else (30 if plan_days >= 30 else 10)
     grant_premium_days(cur, uid, days)
-    est_stars = stars_from_rub(rub_equiv_for_ref or (DEFAULT_30D_RUB if days >= 30 else DEFAULT_10D_RUB), spr)
-    apply_economy_inflow(cur, float(est_stars))
+    est_rub = float(rub_equiv_for_ref or (DEFAULT_30D_RUB if days >= 30 else DEFAULT_10D_RUB))
+    est_stars = stars_from_rub(est_rub, spr)
+    track_user_daily_activity_stat(cur, uid, topup_rub=est_rub)
+    apply_economy_inflow(cur, float(est_stars), "TOPUP_PREM", uid, source_label)
     credit_referrer_commission(cur, uid, float(est_stars), source_label)
     return "Premium Навсегда активирован!" if days < 0 else f"Premium на {days} дн. активирован!"
 
@@ -2305,6 +2535,58 @@ def capture_public_url(request: web.Request) -> None:
                 pass
 
 
+async def sync_tg_avatar_for_user(uid: int, tg_uid: int, username: str = "") -> None:
+    if not BOT_TOKEN or HTTP_SESSION is None or uid <= 0 or tg_uid <= 0:
+        return
+    ckey = f"tg_av_sync_{uid}"
+    if cache_get(ckey) is not None:
+        return
+    cache_set(ckey, True, 900.0)
+    try:
+        res = await tg_api("getUserProfilePhotos", {"user_id": int(tg_uid), "limit": 1})
+        photos = (res.get("result") or {}).get("photos") or []
+        data_uri = ""
+        if photos and isinstance(photos[0], list) and photos[0]:
+            best = photos[0][-1]
+            fid = str(best.get("file_id") or "")
+            if fid:
+                gf = await tg_api("getFile", {"file_id": fid})
+                fpath = str((gf.get("result") or {}).get("file_path") or "")
+                if fpath:
+                    furl = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{fpath}"
+                    async with HTTP_SESSION.get(furl, timeout=aiohttp.ClientTimeout(total=10)) as r:
+                        if r.status == 200:
+                            raw = await r.read()
+                            if 32 <= len(raw) <= 2_500_000:
+                                ctype = "image/png" if fpath.lower().endswith(".png") else "image/jpeg"
+                                data_uri = f"data:{ctype};base64,{base64.b64encode(raw).decode('ascii')}"
+        clean_un = str(username or "").strip().lstrip("@")[:40]
+        if data_uri or clean_un:
+            def _save_av() -> None:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        if data_uri:
+                            cur.execute(
+                                "UPDATE carbonup_profiles SET avatar_b64=%s, has_avatar_flag=TRUE, tg_username=COALESCE(NULLIF(%s,''), tg_username) WHERE rec_uid=%s",
+                                (data_uri, clean_un, uid),
+                            )
+                            AVATAR_CACHE.pop(uid, None)
+                        elif clean_un:
+                            cur.execute("UPDATE carbonup_profiles SET tg_username=%s WHERE rec_uid=%s", (clean_un, uid))
+            await run_db(_save_av)
+    except Exception:
+        pass
+
+
+def schedule_tg_avatar_sync(uid: Optional[int], tg_uid: Optional[int], username: str = "") -> None:
+    if not uid or not tg_uid or not BOT_TOKEN or HTTP_SESSION is None:
+        return
+    try:
+        asyncio.get_running_loop().create_task(sync_tg_avatar_for_user(int(uid), int(tg_uid), username))
+    except Exception:
+        pass
+
+
 def bot_main_keyboard(linked_uid: Optional[int] = None) -> dict[str, Any]:
     rows: list[list[dict[str, Any]]] = []
     pub = get_public_url()
@@ -2312,10 +2594,10 @@ def bot_main_keyboard(linked_uid: Optional[int] = None) -> dict[str, Any]:
         rows.append([{"text": "Открыть URBAN GIFTS Mini App", "web_app": {"url": f"{pub}/"}}])
     rows.append([
         {"text": "Магазин ⭐", "callback_data": "menu_shop"},
-        {"text": "Пополнение TON", "callback_data": "menu_gram"},
+        {"text": "Пополнение TON / GRAM", "callback_data": "menu_gram"},
     ])
     rows.append([
-        {"text": "Инвентарь и Вывод", "callback_data": "menu_inv"},
+        {"text": "Вывод / Инвентарь", "callback_data": "menu_inv"},
         {"text": "Войти по коду", "callback_data": "menu_logincode"},
     ])
     if linked_uid:
@@ -2408,9 +2690,14 @@ async def upsert_bot_user(tg_user: dict[str, Any]) -> Optional[int]:
                         last_seen_at=EXCLUDED.last_seen_at""",
                     (tg_id, uname, fn, ln, linked_uid, ts, ts),
                 )
+                if linked_uid and uname:
+                    cur.execute("UPDATE carbonup_profiles SET tg_username=%s WHERE rec_uid=%s AND COALESCE(tg_username,'')<>%s", (uname[:40], linked_uid, uname[:40]))
                 return linked_uid
 
-    return await run_db(_work)
+    linked_uid = await run_db(_work)
+    if linked_uid:
+        schedule_tg_avatar_sync(linked_uid, tg_id, uname)
+    return linked_uid
 
 
 async def handle_tg_update(upd: dict[str, Any]) -> None:
@@ -2421,8 +2708,8 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         pl = str(pcq.get("invoice_payload") or "")
         ok = False
         err_msg = "Заказ не найден или уже оплачен"
-        if pl.startswith("carbonup_stars_") and DATABASE_URL:
-            pcode = pl[len("carbonup_stars_"):]
+        if (pl.startswith("carbonup_stars_") or pl.startswith("ug_stars_")) and DATABASE_URL:
+            pcode = pl.split("_stars_", 1)[1]
 
             def _check_pcq() -> bool:
                 with db_conn() as conn:
@@ -2475,6 +2762,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
                 await tg_send_message(chat_id, "К вашему Telegram пока не привязан аккаунт.", bot_main_keyboard(None))
         elif data.startswith("tgauth_ok_"):
             req_code = data[len("tgauth_ok_"):]
+            uname_cb = str(from_u.get("username") or "").strip().lstrip("@")[:40]
 
             def _confirm_tgauth() -> tuple[str, Optional[int]]:
                 with db_conn() as conn:
@@ -2485,7 +2773,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
                             return "EXPIRED", None
                         if ar["action_kind"] == "LINK":
                             uid = int(ar["user_id"])
-                            cur.execute("UPDATE carbonup_profiles SET tg_user_id=%s WHERE rec_uid=%s", (tg_id, uid))
+                            cur.execute("UPDATE carbonup_profiles SET tg_user_id=%s, tg_username=COALESCE(NULLIF(%s,''), tg_username) WHERE rec_uid=%s", (tg_id, uname_cb, uid))
                             cur.execute("UPDATE carbonup_tg_auth_requests SET status='CONFIRMED', tg_user_id=%s WHERE req_code=%s", (tg_id, req_code))
                             return "LINKED", uid
                         uid = int(ar["user_id"] or 0)
@@ -2495,11 +2783,15 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
                             if not pr:
                                 return "NO_ACCOUNT", None
                             uid = int(pr["rec_uid"])
+                        if uname_cb:
+                            cur.execute("UPDATE carbonup_profiles SET tg_username=%s WHERE rec_uid=%s", (uname_cb, uid))
                         tok = issue_session(cur, uid)
                         cur.execute("UPDATE carbonup_tg_auth_requests SET status='CONFIRMED', user_id=%s, tg_user_id=%s, session_token=%s WHERE req_code=%s", (uid, tg_id, tok, req_code))
                         return "LOGGED_IN", uid
 
             st_res, st_uid = await run_db(_confirm_tgauth)
+            if st_uid:
+                schedule_tg_avatar_sync(st_uid, tg_id, uname_cb)
             if st_res == "EXPIRED":
                 await tg_send_message(chat_id, "Запрос авторизации истёк или уже обработан.")
             elif st_res == "LINKED":
@@ -2551,9 +2843,9 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
 
             ok_pack, pcode, title, xtr_amt = await run_db(_create_stars_pack)
             if not ok_pack:
-                await tg_send_message(chat_id, "Оплата Telegram Stars временно отключена администратором.")
+                await tg_send_message(chat_id, "Оплата Звёздами временно отключена администратором.")
                 return
-            await tg_send_stars_invoice(chat_id, title, f"Оплата заказа {pcode}", f"carbonup_stars_{pcode}", xtr_amt)
+            await tg_send_stars_invoice(chat_id, title, f"Оплата заказа {pcode}", f"ug_stars_{pcode}", xtr_amt)
         elif data.startswith("gram_check_"):
             cid = int(data[len("gram_check_"):] or 0)
             ok, msg_txt = await verify_gram_order_id(cid)
@@ -2573,8 +2865,8 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         sp = msg["successful_payment"]
         pl = str(sp.get("invoice_payload") or "")
         charge_id = str(sp.get("telegram_payment_charge_id") or "")
-        if pl.startswith("carbonup_stars_") and DATABASE_URL:
-            pcode = pl[len("carbonup_stars_"):]
+        if (pl.startswith("carbonup_stars_") or pl.startswith("ug_stars_")) and DATABASE_URL:
+            pcode = pl.split("_stars_", 1)[1]
 
             def _fulfill_stars() -> str:
                 with db_conn() as conn:
@@ -2640,7 +2932,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
 
             ord_r = await run_db(_get_pay_ord)
             if ord_r and ord_r["status"] == "PENDING":
-                await tg_send_stars_invoice(chat_id, f"Заказ {pcode}", "Пополнение / покупка в URBAN GIFTS", f"carbonup_stars_{pcode}", int(ord_r["stars_amount"]))
+                await tg_send_stars_invoice(chat_id, f"Заказ {pcode}", "Пополнение / покупка в URBAN GIFTS", f"ug_stars_{pcode}", int(ord_r["stars_amount"]))
                 return
         kb = bot_main_keyboard(linked_uid)
         await tg_send_message(
@@ -2648,7 +2940,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
             "<b>URBAN GIFTS</b> — кейсы, Telegram-подарки, мини-игры и звёзды.\n\n"
             "• Открывайте кейсы и выбивайте редкие NFT-подарки\n"
             "• Играйте в Ракетку, Мины, Орёл и Решку, Кости и Колесо\n"
-            "• Выводите подарки и звёзды через ручную модерацию\n\n"
+            "• Выводите подарки, звёзды и TON / GRAM\n\n"
             "Нажмите кнопку ниже, чтобы запустить Mini App.",
             kb,
         )
@@ -2667,7 +2959,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         await cmd_notify(chat_id, tg_id)
         return
     if text.startswith("/link"):
-        await tg_send_message(chat_id, "Чтобы привязать или авторизоваться, нажмите «Открыть URBAN GIFTS Mini App» → Настройки → Привязать Telegram.", bot_main_keyboard(linked_uid))
+        await tg_send_message(chat_id, "Чтобы привязать или авторизоваться, нажмите «Открыть URBAN GIFTS Mini App» → Настройки → Аккаунт.", bot_main_keyboard(linked_uid))
         return
     if text.startswith("/unlink"):
         if linked_uid:
@@ -2739,7 +3031,7 @@ async def cmd_shop(chat_id: int, tg_id: int) -> None:
             {"text": f"Premium 30д ({int(sc.get('stars_30d_price') or 100)} XTR)", "callback_data": "buy_stars_prem30"},
         ],
     ]}
-    await tg_send_message(chat_id, "<b>Магазин URBAN GIFTS (Telegram Stars)</b>\nВыберите пакет для мгновенного зачисления:", kb)
+    await tg_send_message(chat_id, "<b>Магазин URBAN GIFTS (Звёздами)</b>\nВыберите пакет для мгновенного зачисления:", kb)
 
 
 async def cmd_gram(chat_id: int, tg_id: int) -> None:
@@ -2755,10 +3047,9 @@ async def cmd_gram(chat_id: int, tg_id: int) -> None:
         return
     await tg_send_message(
         chat_id,
-        f"<b>Пополнение через TON</b>\n"
+        f"<b>Пополнение через TON / GRAM</b>\n"
         f"Ваш баланс: <b>{fmt_stars(p['stars_balance'])} ⭐</b>\n"
-        f"Курс: 1 TON ≈ {round(float(sc.get('ton_rub_rate') or DEFAULT_TON_RUB_RATE), 2)} ₽\n"
-        f"Создайте счёт в Mini App → Настройки → Магазин (Tonkeeper, @wallet или TON Wallet).",
+        f"Создайте счёт в Mini App → Настройки → Календарь и Магазин (Tonkeeper, Telegram кошелёк или GRAM).",
         bot_main_keyboard(int(p["rec_uid"])),
     )
 
@@ -2793,7 +3084,7 @@ async def cmd_inventory(chat_id: int, tg_id: int) -> None:
         lines.extend(["", "<b>Последние заявки на вывод:</b>"])
         for w in wds:
             lbl = w["gift_title"] or f"{fmt_stars(w['stars_amount'])} ⭐"
-            lines.append(f"• {html_lib.escape(lbl)} — <b>{w['status']}</b>")
+            lines.append(f"• {html_lib.escape(lbl)} — <b>{html_lib.escape(status_ru(w['status']))}</b>")
     await tg_send_message(chat_id, "\n".join(lines), bot_main_keyboard(uid))
 
 
@@ -3034,28 +3325,32 @@ async def api_bootstrap(request: web.Request) -> web.Response:
     tg_info = verify_telegram_init_data(init_data)
     ip_addr = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
 
-    def _work() -> web.Response:
+    def _work() -> tuple[web.Response, Optional[int], Optional[int], str]:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 sc = get_sys_config(cur)
                 settings = serialize_settings(sc)
                 sess_u = get_session_user(request, cur)
+                tg_un_from_init = str((tg_info or {}).get("username") or "").strip().lstrip("@")[:40]
                 if sess_u:
                     uid = int(sess_u["rec_uid"])
                     cur.execute(
                         f"""UPDATE carbonup_profiles
                         SET online_flag=TRUE, last_seen_at=%s,
                             device_model=COALESCE(NULLIF(%s,''), device_model),
-                            device_os=COALESCE(NULLIF(%s,''), device_os)
+                            device_os=COALESCE(NULLIF(%s,''), device_os),
+                            tg_username=COALESCE(NULLIF(%s,''), tg_username)
                         WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
-                        (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), uid),
+                        (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), tg_un_from_init, uid),
                     )
                     u_fresh = cur.fetchone()
                     tok = request.headers.get("Authorization", "").replace("Bearer ", "").strip() or request.cookies.get("carbonup_ma_token", "")
                     bundle = _build_user_bundle(cur, u_fresh)
                     bundle["authenticated"] = True
                     bundle["token"] = tok
-                    return _json_ok(bundle)
+                    sync_tg_id = int(u_fresh["tg_user_id"]) if u_fresh.get("tg_user_id") else None
+                    sync_tg_un = str(u_fresh.get("tg_username") or tg_un_from_init or "")
+                    return _json_ok(bundle), uid, sync_tg_id, sync_tg_un
 
                 if tg_info and not sc.get("tg_auth_disabled_miniapp"):
                     tg_uid = int(tg_info["tg_user_id"])
@@ -3079,16 +3374,16 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                         ts = now_ms()
                         cur.execute(
                             f"""INSERT INTO carbonup_profiles
-                            (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, tg_user_id, guard_code, referral_code, referred_by_uid, referred_at, device_model, device_os, online_flag, last_seen_at, joined_stamp)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
+                            (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, tg_user_id, tg_username, guard_code, referral_code, referred_by_uid, referred_at, device_model, device_os, online_flag, last_seen_at, joined_stamp)
+                            VALUES (%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
                             (
                                 tag, hash_password(secrets.token_urlsafe(18)),
-                                tg_info.get("first_name") or "Игрок", tg_info.get("last_name") or "",
+                                (tg_info.get("first_name") or "Игрок")[:32],
                                 "ADMIN" if claim_admin else "USER",
                                 bool(claim_admin),
                                 PREM_LIFETIME_MS if claim_admin else None,
                                 2500.0 if claim_admin else 0.0,
-                                tg_uid, gen_guard_code(), gen_code_digits(7),
+                                tg_uid, tg_un_from_init, gen_guard_code(), gen_code_digits(7),
                                 ref_by, ts if ref_by else None,
                                 str(dev.get("model") or "Telegram"), str(dev.get("os") or "Mini App"),
                                 ts, ts,
@@ -3097,17 +3392,23 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                         u = cur.fetchone()
                         if claim_admin:
                             cache_del("admin_claimable")
+                    elif tg_un_from_init and str(u.get("tg_username") or "") != tg_un_from_init:
+                        cur.execute(f"UPDATE carbonup_profiles SET tg_username=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (tg_un_from_init, int(u["rec_uid"])))
+                        u = cur.fetchone()
                     uid = int(u["rec_uid"])
                     tok = issue_session(cur, uid)
                     queue_login_alert(cur, u.get("tg_user_id"), uid, str(dev.get("os") or "Telegram Mini App"), ip_addr)
                     bundle = _build_user_bundle(cur, u)
                     bundle["authenticated"] = True
                     bundle["token"] = tok
-                    return _json_ok(bundle)
+                    return _json_ok(bundle), uid, tg_uid, str(u.get("tg_username") or tg_un_from_init or "")
 
-                return _json_ok({"authenticated": False, "settings": settings, "tgPinnedHint": bool(tg_info), "adminClaimable": is_admin_claimable(cur)})
+                return _json_ok({"authenticated": False, "settings": settings, "tgPinnedHint": bool(tg_info), "adminClaimable": is_admin_claimable(cur)}), None, None, ""
 
-    return await run_db(_work)
+    resp, sync_uid, sync_tg_uid, sync_tg_un = await run_db(_work)
+    if sync_uid and sync_tg_uid:
+        schedule_tg_avatar_sync(sync_uid, sync_tg_uid, sync_tg_un)
+    return resp
 
 
 async def api_login(request: web.Request) -> web.Response:
@@ -3150,7 +3451,6 @@ async def api_register(request: web.Request) -> web.Response:
     login = re.sub(r"[^a-zA-Z0-9_]", "", str(b.get("login") or "").strip().lstrip("@"))
     password = str(b.get("password") or "")
     first_name = str(b.get("firstName") or "").strip()[:32]
-    last_name = str(b.get("lastName") or "").strip()[:32]
     ref_code = str(b.get("referralCode") or "").strip()
     if len(login) < 3 or len(password) < 4:
         return _json_err("Логин от 3 символов, пароль от 4 символов")
@@ -3172,9 +3472,9 @@ async def api_register(request: web.Request) -> web.Response:
                 cur.execute(
                     f"""INSERT INTO carbonup_profiles
                     (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, guard_code, referral_code, referred_by_uid, referred_at, online_flag, last_seen_at, joined_stamp)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
+                    VALUES (%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
                     (
-                        login, hash_password(password), first_name or login, last_name,
+                        login, hash_password(password), first_name or login,
                         "ADMIN" if claim_admin else "USER",
                         bool(claim_admin),
                         PREM_LIFETIME_MS if claim_admin else None,
@@ -3282,26 +3582,12 @@ async def api_heartbeat(request: web.Request) -> web.Response:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
                 today = msk_today_str()
-                yesterday = msk_yesterday_str()
                 cur_date = str(u.get("today_active_date") or "")
                 act_sec = int(u.get("today_active_sec") or 0)
                 if cur_date != today:
                     act_sec = delta
                 else:
                     act_sec += delta
-                streak_days = int(u.get("streak_days") or 0)
-                last_streak = str(u.get("last_streak_date") or "")
-                milestones = safe_json_loads(u.get("streak_milestones_json"), [])
-                if not isinstance(milestones, list):
-                    milestones = []
-                new_milestone = None
-                if act_sec >= REQUIRED_DAILY_ACTIVE_SEC and last_streak != today:
-                    streak_days = (streak_days + 1) if last_streak == yesterday else 1
-                    last_streak = today
-                    for m_day in (3, 10, 20, 30, 67):
-                        if streak_days >= m_day and m_day not in milestones:
-                            milestones.append(m_day)
-                            new_milestone = m_day
                 wifi = str(dev.get("wifiSsid") or "").strip()[:80]
                 whist = safe_json_loads(u.get("wifi_history_json"), [])
                 if not isinstance(whist, list):
@@ -3311,10 +3597,9 @@ async def api_heartbeat(request: web.Request) -> web.Response:
                 cur.execute(
                     f"""UPDATE carbonup_profiles
                     SET online_flag=TRUE, last_seen_at=%s, today_active_sec=%s, today_active_date=%s,
-                        streak_days=%s, last_streak_date=%s, streak_milestones_json=%s,
                         last_wifi_ssid=COALESCE(NULLIF(%s,''), last_wifi_ssid), wifi_history_json=%s
                     WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
-                    (now_ms(), act_sec, today, streak_days, last_streak or None, json.dumps(milestones), wifi, json.dumps(whist), uid),
+                    (now_ms(), act_sec, today, wifi, json.dumps(whist), uid),
                 )
                 u_fresh = cur.fetchone()
                 cur.execute("SELECT id, title, body, kind, created_at FROM carbonup_user_notices WHERE user_id=%s AND seen_flag=FALSE ORDER BY created_at DESC", (uid,))
@@ -3328,7 +3613,7 @@ async def api_heartbeat(request: web.Request) -> web.Response:
                     "user": serialize_user(cur, u_fresh),
                     "settings": serialize_settings(get_sys_config(cur)),
                     "ads": get_ad_slots(cur, False),
-                    "newMilestone": new_milestone,
+                    "newMilestone": None,
                     "celebrateOrder": cel_obj,
                     "notices": notices,
                     "unseenNoticeCount": len(notices),
@@ -3358,26 +3643,11 @@ async def api_profile_update(request: web.Request) -> web.Response:
                         return _json_err("Неверный текущий пароль", 400)
                     updates.append("cipher_key=%s")
                     vals.append(hash_password(new_pw))
-                if "avatarBase64" in b:
-                    raw_av = str(b.get("avatarBase64") or "").strip()
-                    if len(raw_av) > 4_000_000:
-                        return _json_err("Изображение слишком большое")
-                    updates.append("avatar_b64=%s"); vals.append(raw_av)
-                    updates.append("has_avatar_flag=%s"); vals.append(bool(raw_av))
-                    AVATAR_CACHE.pop(uid, None)
                 if "firstName" in b:
                     fn = str(b["firstName"] or "").strip()[:32]
                     if fn != (u.get("title_first") or ""):
                         cur.execute("INSERT INTO carbonup_profile_changes (user_id, field_name, old_val, new_val, changed_at) VALUES (%s,'firstName',%s,%s,%s)", (uid, u.get("title_first") or "", fn, now_ms()))
                     updates.append("title_first=%s"); vals.append(fn)
-                if "lastName" in b:
-                    ln = str(b["lastName"] or "").strip()[:32]
-                    updates.append("title_last=%s"); vals.append(ln)
-                if "bio" in b:
-                    updates.append("profile_bio=%s"); vals.append(str(b["bio"] or "").strip()[:180])
-                if "avatarAccent" in b:
-                    acc = str(b["avatarAccent"] or "cyan").strip()[:20]
-                    updates.append("avatar_accent=%s"); vals.append(acc)
                 if "nickColor1" in b:
                     updates.append("nick_color_1=%s"); vals.append(clean_hex(b.get("nickColor1")))
                 if "nickColor2" in b:
@@ -3550,7 +3820,7 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
         return err_resp
     inv_url = ""
     try:
-        inv_url = await tg_create_stars_invoice_link(title, f"Заказ {pcode} • URBAN GIFTS", f"carbonup_stars_{pcode}", xtr)
+        inv_url = await tg_create_stars_invoice_link(title, f"Заказ {pcode} • URBAN GIFTS", f"ug_stars_{pcode}", xtr)
 
         def _save_url() -> None:
             with db_conn() as conn:
@@ -3600,7 +3870,7 @@ async def api_crypto_create_order(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     kind = str(b.get("itemKind") or "STARS").upper()
     plan_days = int(b.get("planDays") or 30)
-    rub_custom = max(10.0, min(500000.0, float(b.get("rubAmount") or 100.0)))
+    rub_custom = max(0.01, min(500000.0, float(b.get("rubAmount") or 100.0)))
 
     def _work() -> web.Response:
         nonlocal kind
@@ -3621,7 +3891,7 @@ async def api_crypto_create_order(request: web.Request) -> web.Response:
                     kind = "STARS"
                     rub = rub_custom
                     cred = float(stars_from_rub(rub, spr))
-                ton_amt = round(max(0.01, rub / ton_rub), 4)
+                ton_amt = round(max(0.0001, rub / ton_rub), 4)
                 comment = gen_ton_comment(uid)
                 cur.execute(
                     """INSERT INTO carbonup_crypto_orders
@@ -3822,7 +4092,7 @@ async def api_cases_open(request: web.Request) -> web.Response:
 
                 cur.execute("UPDATE carbonup_cases SET opened_count=opened_count+%s WHERE id=%s", (qty, cid))
                 c["opened_count"] = int(c.get("opened_count") or 0) + qty
-                smart_record_round(cur, uid, total_cost, outflow_total, sc_sim, bait_total)
+                smart_record_round(cur, uid, total_cost, outflow_total, sc_sim, bait_total, source_type="CASE")
 
                 if prem_lifetime or prem_days_acc > 0:
                     grant_premium_days(cur, uid, -1 if prem_lifetime else prem_days_acc)
@@ -3835,6 +4105,8 @@ async def api_cases_open(request: web.Request) -> web.Response:
 
                 drops = []
                 reels = []
+                hist_drops = []
+                total_drop_val = 0.0
                 for idx, won in enumerate(won_list):
                     won_ser = ser_map.get(int(won["id"])) or _serialize_prize(won)
                     strip = []
@@ -3847,13 +4119,56 @@ async def api_cases_open(request: web.Request) -> web.Response:
                             strip.append(ser_map.get(int(rp["id"])) or _serialize_prize(rp))
                     reels.append({"winIndex": win_slot, "items": strip})
                     ptype = won["prize_type"]
+                    d_val = round(float(won_ser.get("starsValue") or 0.0), 2)
+                    total_drop_val += d_val
+                    hist_drops.append({
+                        "title": won_ser.get("title") or "Приз",
+                        "prizeType": ptype,
+                        "rarity": won_ser.get("rarity") or "COMMON",
+                        "starsValue": d_val,
+                        "imageUrl": won_ser.get("imageUrl") or "/api/gift-art/stars_pack",
+                    })
                     drops.append({
                         "inventoryId": inv_ids_by_idx.get(idx),
                         "prize": won_ser,
                         "status": "CLAIMED" if ptype in ("STARS", "PREMIUM") else "HELD",
                     })
 
+                cur.execute(
+                    """INSERT INTO carbonup_case_openings
+                    (user_id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (uid, cid, str(c["title"] or "Кейс")[:80], qty, total_cost, round(total_drop_val, 2), json.dumps(hist_drops, ensure_ascii=False), ts),
+                )
+
                 return _json_ok({"drops": drops, "reels": reels, "totalCost": total_cost, "user": serialize_user(cur, u_fresh)})
+
+    return await run_db(_work)
+
+
+async def api_cases_openings_my(request: web.Request) -> web.Response:
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                cur.execute(
+                    "SELECT id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at FROM carbonup_case_openings WHERE user_id=%s ORDER BY created_at DESC LIMIT 35",
+                    (u["rec_uid"],),
+                )
+                rows = [
+                    {
+                        "id": int(r["id"]),
+                        "caseId": int(r["case_id"]),
+                        "caseTitle": r["case_title"],
+                        "qty": int(r["qty"]),
+                        "totalCost": round(float(r["total_cost"] or 0.0), 2),
+                        "totalValue": round(float(r["total_value"] or 0.0), 2),
+                        "drops": safe_json_loads(r.get("drops_json"), []),
+                        "createdAt": r["created_at"],
+                    }
+                    for r in cur.fetchall()
+                ]
+                return _json_ok({"openings": rows})
 
     return await run_db(_work)
 
@@ -3904,7 +4219,7 @@ async def api_inventory_sell(request: web.Request) -> web.Response:
                     return _json_err("Предмет уже использован или не найден")
                 sval = round(float(it["stars_value"] or 0.0), 2)
                 cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id=%s", (now_ms(), inv_id))
-                apply_economy_outflow(cur, sval)
+                apply_economy_outflow(cur, sval, "SELL_GIFT", uid)
                 cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (sval, uid))
                 return _json_ok({"credited": sval, "user": serialize_user(cur, cur.fetchone())})
 
@@ -3931,7 +4246,7 @@ async def api_inventory_sell_all(request: web.Request) -> web.Response:
                 total = round(sum(float(r["stars_value"] or 0.0) for r in rows), 2)
                 r_ids = [int(r["id"]) for r in rows]
                 cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id = ANY(%s)", (now_ms(), r_ids))
-                apply_economy_outflow(cur, total)
+                apply_economy_outflow(cur, total, "SELL_GIFT", uid)
                 cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (total, uid))
                 return _json_ok({"soldCount": len(rows), "credited": total, "user": serialize_user(cur, cur.fetchone())})
 
@@ -3965,10 +4280,82 @@ async def api_withdrawals_my(request: web.Request) -> web.Response:
     return await run_db(_work)
 
 
-async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: Optional[int]) -> tuple[bool, str, str]:
-    """Attempts real automated withdrawal via Bot API (sendGift) or signed payout webhook."""
+def get_gateway_status() -> dict[str, Any]:
+    return {
+        "botApiReady": bool(BOT_TOKEN and TELEGRAM_SENDGIFT_ENABLED),
+        "botUsername": (BOT_ME_USERNAME or BOT_USERNAME or "urbangiftsbot").lstrip("@"),
+        "telethonReady": bool(TG_API_ID > 0 and TG_API_HASH and TG_USERBOT_SESSION),
+        "nftWebhookReady": bool(NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK),
+        "tonWebhookReady": bool(TON_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK),
+        "starsWebhookReady": bool(AUTO_PAYOUT_WEBHOOK),
+    }
+
+
+def _compute_users_profit_map(cur: Any, user_ids: list[int], spr: float, s_xtr: float) -> dict[int, dict[str, Any]]:
+    uids = sorted({int(x) for x in user_ids if int(x or 0) > 0})
+    out: dict[int, dict[str, Any]] = {}
+    if not uids:
+        return out
+    spr_safe = max(0.0001, float(spr or DEFAULT_STARS_PER_RUB))
+    xtr_safe = max(0.0001, float(s_xtr or DEFAULT_STARS_PER_XTR))
+
+    stars_map: dict[int, tuple[float, float]] = {}
+    cur.execute(
+        """SELECT user_id, COALESCE(SUM(stars_amount),0) AS xtr_sum, COALESCE(SUM(credited_stars),0) AS cr_sum
+        FROM carbonup_stars_orders WHERE user_id = ANY(%s) AND status='PAID' GROUP BY user_id""",
+        (uids,),
+    )
+    for r in cur.fetchall():
+        stars_map[int(r["user_id"])] = (float(r["xtr_sum"] or 0.0), float(r["cr_sum"] or 0.0))
+
+    crypto_map: dict[int, tuple[float, float]] = {}
+    cur.execute(
+        """SELECT user_id, COALESCE(SUM(rub_amount),0) AS rub_sum, COALESCE(SUM(credited_stars),0) AS cr_sum
+        FROM carbonup_crypto_orders WHERE user_id = ANY(%s) AND status='PAID' GROUP BY user_id""",
+        (uids,),
+    )
+    for r in cur.fetchall():
+        crypto_map[int(r["user_id"])] = (float(r["rub_sum"] or 0.0), float(r["cr_sum"] or 0.0))
+
+    wd_map: dict[int, float] = {}
+    cur.execute(
+        """SELECT user_id, COALESCE(SUM(stars_amount),0) AS wd_stars
+        FROM carbonup_withdrawals WHERE user_id = ANY(%s) AND status='APPROVED' GROUP BY user_id""",
+        (uids,),
+    )
+    for r in cur.fetchall():
+        wd_map[int(r["user_id"])] = float(r["wd_stars"] or 0.0)
+
+    net_map: dict[int, float] = {}
+    cur.execute("SELECT rec_uid, net_profit_stars FROM carbonup_profiles WHERE rec_uid = ANY(%s)", (uids,))
+    for r in cur.fetchall():
+        net_map[int(r["rec_uid"])] = float(r["net_profit_stars"] or 0.0)
+
+    for uid in uids:
+        xtr_sum, xtr_cr = stars_map.get(uid, (0.0, 0.0))
+        ton_rub_sum, ton_cr = crypto_map.get(uid, (0.0, 0.0))
+        wd_stars = wd_map.get(uid, 0.0)
+        net_p = net_map.get(uid, 0.0)
+        topup_stars = round(xtr_cr + ton_cr, 2)
+        topup_rub = round(ton_rub_sum + rub_from_stars(xtr_sum * xtr_safe, spr_safe), 2)
+        house_gain_stars = max(0.0, -net_p)
+        profit_stars = round((topup_stars - wd_stars) + house_gain_stars * 0.5, 2)
+        profit_rub = round(profit_stars / spr_safe, 2)
+        out[uid] = {
+            "topupRub": topup_rub,
+            "topupStars": topup_stars,
+            "approvedWdStars": round(wd_stars, 2),
+            "profitScoreStars": profit_stars,
+            "profitScoreRub": profit_rub,
+        }
+    return out
+
+
+async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: Optional[int], stars_override: Optional[float] = None, rub_override: Optional[float] = None, ton_override: Optional[float] = None) -> tuple[bool, str, str]:
+    """Attempts real automated withdrawal via Bot API (sendGift), optional Telethon userbot, or signed payout webhook."""
     kind = str(w_row.get("kind") or "").upper()
     slug = str(w_row.get("gift_slug") or "").strip()
+    gift_title = str(w_row.get("gift_title") or "").strip()
     target = str(w_row.get("target_address") or "").strip()
 
     # 1. Direct Bot API sendGift for regular TG gifts when tg_gift_id + numeric TG ID exist
@@ -3983,9 +4370,59 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
         })
         if res.get("ok"):
             return True, f"tg_sendgift_{tg_gift_id}", "Подарок отправлен автоматически через Telegram Bot API"
-        return False, "", str(res.get("description") or "sendGift error")
+        return False, "", str(res.get("description") or "Ошибка sendGift в Bot API")
 
-    # 2. Signed Webhook for NFT_GIFT / TON / STARS (userbot transferStarGift, TON hot wallet, Stars payout)
+    # 2. Optional in-process Telethon userbot for regular gifts / owned NFT gifts if TG_API_ID + TG_API_HASH + TG_USERBOT_SESSION are set
+    if TG_API_ID > 0 and TG_API_HASH and TG_USERBOT_SESSION and kind in ("NFT_GIFT", "REGULAR_GIFT") and (recv_tg_id > 0 or target.startswith("@")):
+        try:
+            from telethon import TelegramClient, functions, types  # type: ignore
+            from telethon.sessions import StringSession  # type: ignore
+
+            peer_target: Any = recv_tg_id if recv_tg_id > 0 else target
+            async with TelegramClient(StringSession(TG_USERBOT_SESSION), TG_API_ID, TG_API_HASH) as client:
+                entity = await client.get_input_entity(peer_target)
+                if kind == "NFT_GIFT" and hasattr(functions.payments, "GetSavedStarGiftsRequest"):
+                    saved = await client(functions.payments.GetSavedStarGiftsRequest(peer=types.InputPeerSelf(), offset="", limit=100))
+                    matched_gift = None
+                    slug_norm = re.sub(r"[^a-z0-9]+", "", slug.lower())
+                    title_norm = re.sub(r"[^a-z0-9]+", "", gift_title.lower())
+                    for sg in getattr(saved, "gifts", []) or []:
+                        g_obj = getattr(sg, "gift", None)
+                        g_slug = re.sub(r"[^a-z0-9]+", "", str(getattr(g_obj, "slug", "") or "").lower())
+                        g_title = re.sub(r"[^a-z0-9]+", "", str(getattr(g_obj, "title", "") or "").lower())
+                        if (slug_norm and slug_norm in g_slug) or (title_norm and title_norm == g_title) or (slug_norm and slug_norm == g_title):
+                            matched_gift = sg
+                            break
+                    if matched_gift is not None and getattr(matched_gift, "msg_id", None):
+                        in_sg = types.InputSavedStarGiftUser(msg_id=int(matched_gift.msg_id))
+                        try:
+                            await client(functions.payments.TransferStarGiftRequest(stargift=in_sg, to_id=entity))
+                            return True, f"telethon_nft_{wid}", "NFT-подарок отправлен автоматически через Userbot"
+                        except Exception:
+                            inv = types.InputInvoiceStarGiftTransfer(stargift=in_sg, to_id=entity)
+                            form = await client(functions.payments.GetPaymentFormRequest(invoice=inv))
+                            await client(functions.payments.SendStarsFormRequest(form_id=form.form_id, invoice=inv))
+                            return True, f"telethon_nft_{wid}", "NFT-подарок отправлен автоматически через Userbot"
+                    if not (NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK):
+                        return False, "", f"На аккаунте Userbot не найден NFT «{gift_title or slug}» для передачи"
+                elif tg_gift_id and tg_gift_id.isdigit():
+                    inv_res = await client(functions.payments.GetPaymentFormRequest(
+                        invoice=functions.InputInvoiceStarGift(user_id=entity, gift_id=int(tg_gift_id))
+                    ))
+                    await client(functions.payments.SendStarsFormRequest(
+                        form_id=inv_res.form_id,
+                        invoice=functions.InputInvoiceStarGift(user_id=entity, gift_id=int(tg_gift_id)),
+                    ))
+                    return True, f"telethon_gift_{wid}", "Подарок отправлен автоматически через Userbot"
+        except ImportError:
+            if not (NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK):
+                return False, "", "На сервере не установлена библиотека telethon (pip install telethon)"
+        except Exception as e:
+            log.warning("Telethon userbot payout #%s skipped: %s", wid, e)
+            if not (NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK):
+                return False, "", f"Ошибка Userbot Telegram: {str(e)[:120]}"
+
+    # 3. Signed Webhook for NFT_GIFT / TON / STARS (userbot transferStarGift, TON hot wallet, Stars payout)
     hook_url = ""
     if kind == "NFT_GIFT":
         hook_url = NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK
@@ -3995,16 +4432,20 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
         hook_url = AUTO_PAYOUT_WEBHOOK
 
     if not hook_url or HTTP_SESSION is None:
-        return False, "", "Авто-шлюз не настроен (ожидает ручной модерации)"
+        if kind == "NFT_GIFT":
+            return False, "", "Не подключён Userbot Telegram (API ID/Hash/Session) или шлюз NFT_PAYOUT_WEBHOOK"
+        if kind in ("TON", "GRAM"):
+            return False, "", "Не подключён шлюз отправки TON (TON_PAYOUT_WEBHOOK или AUTO_PAYOUT_WEBHOOK)"
+        return False, "", "Не подключён шлюз выплаты звёзд (AUTO_PAYOUT_WEBHOOK)"
 
     payload = {
         "withdrawalId": wid,
         "kind": kind,
         "giftSlug": slug,
-        "giftTitle": str(w_row.get("gift_title") or ""),
-        "starsAmount": float(w_row.get("stars_amount") or 0.0),
-        "rubEquiv": float(w_row.get("rub_equiv") or 0.0),
-        "tonEquiv": float(w_row.get("gram_equiv") or 0.0),
+        "giftTitle": gift_title,
+        "starsAmount": float(stars_override if stars_override is not None else (w_row.get("stars_amount") or 0.0)),
+        "rubEquiv": float(rub_override if rub_override is not None else (w_row.get("rub_equiv") or 0.0)),
+        "tonEquiv": float(ton_override if ton_override is not None else (w_row.get("gram_equiv") or 0.0)),
         "targetAddress": target,
         "tgUserId": u_tg_id,
     }
@@ -4012,7 +4453,7 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
     headers = {"Content-Type": "application/json"}
     if AUTO_PAYOUT_SECRET:
         sig = hmac.new(AUTO_PAYOUT_SECRET.encode("utf-8"), raw_body.encode("utf-8"), hashlib.sha256).hexdigest()
-        headers["X-CarbonUp-Signature"] = sig
+        headers["X-UrbanGifts-Signature"] = sig
     try:
         async with HTTP_SESSION.post(hook_url, data=raw_body.encode("utf-8"), headers=headers, timeout=aiohttp.ClientTimeout(total=15)) as r:
             js = await r.json(content_type=None)
@@ -4030,10 +4471,10 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
     if kind == "GRAM":
         kind = "TON"
     inv_id = int(b.get("inventoryId") or 0)
-    target = str(b.get("targetAddress") or "").strip()[:120]
+    raw_target = str(b.get("targetAddress") or "").strip()[:120]
     note = str(b.get("note") or "").strip()[:240]
-    if not target:
-        return _json_err("Укажите Telegram @username или TON-кошелёк для вывода")
+    if kind == "TON" and not raw_target:
+        return _json_err("Укажите TON / GRAM кошелёк для вывода")
 
     def _work() -> tuple[Optional[web.Response], int, Optional[dict[str, Any]], Optional[int], bool]:
         nonlocal kind
@@ -4048,6 +4489,21 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                 min_wd = max(MIN_WITHDRAW_STARS, float(sc.get("min_withdraw_stars") or MIN_WITHDRAW_STARS))
                 auto_flag = bool(sc.get("auto_withdrawals_flag", False))
                 ts = now_ms()
+
+                # Auto-resolve linked Telegram target for STARS and NFT_GIFT
+                if kind in ("NFT_GIFT", "STARS"):
+                    tg_un = str(u.get("tg_username") or "").strip().lstrip("@")
+                    tg_uid_val = u.get("tg_user_id")
+                    if tg_un:
+                        target = f"@{tg_un}"
+                    elif tg_uid_val:
+                        target = f"tg_id:{tg_uid_val}"
+                    elif raw_target:
+                        target = raw_target
+                    else:
+                        return _json_err("Привяжите Telegram в Настройках → Аккаунт для вывода Stars и NFT"), 0, None, None, False
+                else:
+                    target = raw_target
 
                 if kind == "NFT_GIFT":
                     cur.execute("SELECT id, status, prize_type, stars_value, gift_slug, title FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
@@ -4101,40 +4557,9 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                 u_tg = int(u_fresh["tg_user_id"]) if u_fresh.get("tg_user_id") else None
                 return None, wid, dict(w_row), u_tg, auto_flag
 
-    err_resp, wid, w_row, u_tg, auto_flag = await run_db(_work)
+    err_resp, wid, w_row, u_tg, _auto_flag = await run_db(_work)
     if err_resp is not None:
         return err_resp
-
-    auto_done = False
-    auto_note = ""
-    if auto_flag and w_row is not None:
-        ok_auto, tx_ref, msg_auto = await try_auto_execute_withdrawal(wid, w_row, u_tg)
-        if ok_auto:
-            auto_done = True
-            auto_note = msg_auto
-
-            def _mark_auto() -> dict[str, Any]:
-                with db_conn() as conn:
-                    with conn.cursor() as cur:
-                        ts2 = now_ms()
-                        cur.execute(
-                            "UPDATE carbonup_withdrawals SET status='APPROVED', admin_note=%s, auto_tx_ref=%s, processed_at=%s WHERE id=%s AND status='PENDING'",
-                            (msg_auto[:240], tx_ref[:160], ts2, wid),
-                        )
-                        if w_row.get("inventory_id"):
-                            cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts2, w_row["inventory_id"]))
-                        apply_economy_outflow(cur, float(w_row.get("stars_amount") or 0.0))
-                        uid2 = int(w_row["user_id"])
-                        create_notice(cur, uid2, f"Авто-вывод #{wid}", msg_auto, "SUCCESS")
-                        cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid2,))
-                        return serialize_user(cur, cur.fetchone())
-
-            u_ser = await run_db(_mark_auto)
-            if u_tg:
-                _schedule_tg_notify(u_tg, f"<b>Авто-вывод #{wid} выполнен!</b>\n{html_lib.escape(msg_auto)}")
-            return _json_ok({"withdrawalId": wid, "autoExecuted": True, "autoNote": auto_note, "user": u_ser})
-        else:
-            auto_note = msg_auto
 
     def _reload_u() -> dict[str, Any]:
         with db_conn() as conn:
@@ -4142,7 +4567,7 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                 u = _require_auth(request, cur)
                 return serialize_user(cur, u)
 
-    return _json_ok({"withdrawalId": wid, "autoExecuted": auto_done, "autoNote": auto_note, "user": await run_db(_reload_u)})
+    return _json_ok({"withdrawalId": wid, "autoExecuted": False, "autoNote": "Заявка создана и ждёт подтверждения администратора", "user": await run_db(_reload_u)})
 
 
 # ---- 5 Server-Backed Mini-Games ----
@@ -4240,6 +4665,7 @@ async def api_game_coinflip_play(request: web.Request) -> web.Response:
                 payout = round(bet * mult, 2) if won else 0.0
 
                 smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
+                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 ts = now_ms()
                 summary = f"{'Выпал Орёл' if outcome=='HEADS' else 'Выпала Решка'} • {'Победа' if won else 'Проигрыш'}"
                 cur.execute(
@@ -4321,6 +4747,7 @@ async def api_game_dice_play(request: web.Request) -> web.Response:
                     st_json = json.dumps({"roll": roll, "chance": chance, "direction": direction})
 
                 smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
+                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 ts = now_ms()
                 cur.execute(
                     """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
@@ -4362,7 +4789,7 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                 min_res = float(sc.get("min_reserve_stars") or 250.0)
                 lucky_boost = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
                 smart_on = bool(sc.get("smart_economy_flag", True))
-                spr = max(0.1, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
                 net_p = float(u.get("net_profit_stars") or 0.0)
                 debt = float(u.get("bait_debt_stars") or 0.0)
                 bal = float(u.get("stars_balance") or 0.0)
@@ -4410,6 +4837,7 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                 payout = round(bet * mult, 2)
                 bait_ex = round(max(0.0, payout - bet), 2) if (bait_trigger and payout > bet) else 0.0
                 smart_record_round(cur, uid, bet, payout, sc, bait_ex)
+                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 ts = now_ms()
                 cur.execute(
                     """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
@@ -4474,6 +4902,7 @@ async def api_game_mines_start(request: web.Request) -> web.Response:
                     (uid, bet, json.dumps(state), ts),
                 )
                 rid = int(cur.fetchone()["id"])
+                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, uid))
                 return _json_ok({"roundId": rid, "minesCount": mines_cnt, "revealed": [], "currentMult": 1.0, "nextMult": _mines_mult(1, mines_cnt, state["edge"]), "user": serialize_user(cur, cur.fetchone())})
 
@@ -4592,7 +5021,7 @@ async def api_game_crash_start(request: web.Request) -> web.Response:
                 edge = max(2.0, min(30.0, float(g["house_edge_pct"] or 8.0)))
                 boost_pct = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
                 smart_on = bool(sc.get("smart_economy_flag", True))
-                spr = max(0.1, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
                 debt = float(u.get("bait_debt_stars") or 0.0)
                 net_p = float(u.get("net_profit_stars") or 0.0)
                 bal = float(u.get("stars_balance") or 0.0)
@@ -4622,6 +5051,7 @@ async def api_game_crash_start(request: web.Request) -> web.Response:
                     (uid, bet, json.dumps(state), ts),
                 )
                 rid = int(cur.fetchone()["id"])
+                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, uid))
                 return _json_ok({"roundId": rid, "startedAt": ts, "serverNow": ts, "crashAt": crash_pt, "user": serialize_user(cur, cur.fetchone())})
 
@@ -4881,6 +5311,77 @@ async def api_notices_ack(request: web.Request) -> web.Response:
     return await run_db(_work)
 
 
+async def api_calendar_claim(request: web.Request) -> web.Response:
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _active_ban_check(u)
+                uid = int(u["rec_uid"])
+                sc = get_sys_config(cur)
+                cal_cfg = normalize_calendar_config(sc.get("calendar_config_json"))
+                if not cal_cfg.get("enabled", True):
+                    return _json_err("Календарь наград сейчас отключён")
+                days = cal_cfg.get("days") or []
+                if not days:
+                    return _json_err("Награды календаря ещё не настроены")
+                prog = normalize_calendar_progress(u, cal_cfg)
+                if prog["claimedToday"]:
+                    return _json_err("Сегодняшняя награда уже получена")
+                next_idx = prog["claimedStep"]
+                if next_idx >= len(days):
+                    next_idx = 0
+                step = days[next_idx]
+                missing = []
+                if prog["todayActiveSec"] < int(step["minTimeSec"]):
+                    missing.append(f"время {prog['todayActiveSec']}/{int(step['minTimeSec'])} сек.")
+                if prog["todayTopupRub"] < float(step["minTopupRub"]):
+                    missing.append(f"пополнение {prog['todayTopupRub']}/{float(step['minTopupRub'])} ₽")
+                if prog["todayGamesCount"] < int(step["minGamesCount"]):
+                    missing.append(f"игр {prog['todayGamesCount']}/{int(step['minGamesCount'])}")
+                if prog["todayGameBetStars"] < float(step["minGameBetStars"]):
+                    missing.append(f"оборот {prog['todayGameBetStars']}/{float(step['minGameBetStars'])} ⭐")
+                if missing:
+                    return _json_err("Условия не выполнены: " + ", ".join(missing))
+
+                rt = str(step.get("rewardType") or "STARS").upper()
+                sval = max(0.0, float(step.get("starsValue") or 0.0))
+                pdays = int(step.get("premDays") or 0)
+                gslug = str(step.get("giftSlug") or "").strip()
+                ts = now_ms()
+                today = msk_today_str()
+
+                if rt == "PREMIUM":
+                    grant_premium_days(cur, uid, -1 if pdays < 0 else max(1, pdays))
+                    apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
+                elif rt == "GIFT":
+                    preset = ALL_GIFT_PRESETS.get(gslug) or {}
+                    ptype = "NFT_GIFT" if any(g["slug"] == gslug for g in TG_NFT_GIFTS) else "REGULAR_GIFT"
+                    img_u = str(step.get("imageUrl") or "") or (f"/api/gift-art/{gslug}" if gslug else "/api/gift-art/reg_bear")
+                    rarity = str(preset.get("rarity") or "COMMON")
+                    gift_title = str(preset.get("title") or step.get("title") or "Подарок")
+                    cur.execute(
+                        """INSERT INTO carbonup_user_inventory
+                        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, created_at, updated_at)
+                        VALUES (%s,0,0,%s,%s,%s,%s,%s,%s,'HELD',%s,%s)""",
+                        (uid, ptype, gslug, gift_title, rarity, sval, img_u, ts, ts),
+                    )
+                    apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
+                else:
+                    cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (sval, uid))
+                    apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
+
+                new_prog = {"claimedStep": next_idx + 1, "lastClaimDate": today}
+                cur.execute(
+                    f"UPDATE carbonup_profiles SET calendar_progress_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                    (json.dumps(new_prog), uid),
+                )
+                u_fresh = cur.fetchone()
+                return _json_ok({"reward": step, "user": serialize_user(cur, u_fresh)})
+
+    return await run_db(_work)
+
+
 # ---- In-App Mini-Admin Handlers ----
 async def api_ma_users(request: web.Request) -> web.Response:
     q = str(request.query.get("q") or "").strip().lower()
@@ -4930,10 +5431,21 @@ async def api_ma_user_audit(request: web.Request) -> web.Response:
                 stars_ords = [{"payCode": r["pay_code"], "itemKind": r["item_kind"], "starsAmount": r["stars_amount"], "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
                 cur.execute("SELECT id, item_kind, gram_amount, rub_amount, credited_stars, status, created_at FROM carbonup_crypto_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
                 gram_ords = [{"id": r["id"], "itemKind": r["item_kind"], "gramAmount": float(r["gram_amount"]), "rubAmount": float(r["rub_amount"]), "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                cur.execute("SELECT id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at FROM carbonup_case_openings WHERE user_id=%s ORDER BY created_at DESC LIMIT 35", (target_uid,))
+                case_openings = [
+                    {
+                        "id": int(r["id"]), "caseId": int(r["case_id"]), "caseTitle": r["case_title"],
+                        "qty": int(r["qty"]), "totalCost": round(float(r["total_cost"] or 0.0), 2),
+                        "totalValue": round(float(r["total_value"] or 0.0), 2),
+                        "drops": safe_json_loads(r.get("drops_json"), []), "createdAt": r["created_at"],
+                    }
+                    for r in cur.fetchall()
+                ]
                 return _json_ok({
                     "user": serialize_user(cur, tu),
                     "inventory": inv,
                     "games": games,
+                    "caseOpenings": case_openings,
                     "withdrawals": wds,
                     "warnings": warns,
                     "changes": changes,
@@ -4970,9 +5482,19 @@ async def api_ma_user_action(request: web.Request) -> web.Response:
                     _require_admin_perm(u, "grantStars")
                     delta = float(b.get("delta") or 0.0)
                     if not is_adm and abs(delta) > float(perms.get("maxGrantStars") or 500):
-                        return _json_err("Превышен лимит выдачи ⭐")
+                        return _json_err("Превышен лимит выдачи/списания ⭐")
                     cur.execute(f"UPDATE carbonup_profiles SET stars_balance=GREATEST(0, stars_balance+%s) WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (delta, target_uid))
                     tu_fresh = cur.fetchone()
+                    if delta != 0:
+                        log_economy_ledger(
+                            cur,
+                            "ADMIN_ADJUST",
+                            "OUTFLOW" if delta > 0 else "INFLOW",
+                            abs(delta),
+                            0.0,
+                            target_uid,
+                            f"{'Выдача' if delta > 0 else 'Списание'} админом @{u['entry_tag']}",
+                        )
                 elif action == "premium":
                     _require_admin_perm(u, "grantPremium")
                     days = int(b.get("days") or 0)
@@ -5136,6 +5658,9 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 _require_admin_perm(u, "manageWithdrawals")
+                sc = get_sys_config(cur)
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                s_xtr = max(0.0001, float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR))
                 cur.execute(
                     """SELECT COUNT(*) AS cnt,
                         COALESCE(SUM(stars_amount),0) AS tot_stars,
@@ -5144,35 +5669,60 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
                     FROM carbonup_withdrawals WHERE status='PENDING'"""
                 )
                 pend_row = cur.fetchone() or {}
+                cur.execute(
+                    """SELECT kind, COUNT(*) AS cnt,
+                        COALESCE(SUM(stars_amount),0) AS st_sum,
+                        COALESCE(SUM(rub_equiv),0) AS rub_sum,
+                        COALESCE(SUM(gram_equiv),0) AS ton_sum
+                    FROM carbonup_withdrawals WHERE status='PENDING' GROUP BY kind"""
+                )
+                by_kind: dict[str, dict[str, Any]] = {}
+                for kr in cur.fetchall():
+                    kk = "TON" if str(kr["kind"] or "").upper() in ("TON", "GRAM") else str(kr["kind"] or "").upper()
+                    prev = by_kind.get(kk, {"count": 0, "stars": 0.0, "rub": 0.0, "ton": 0.0})
+                    by_kind[kk] = {
+                        "count": int(prev["count"]) + int(kr["cnt"] or 0),
+                        "stars": round(float(prev["stars"]) + float(kr["st_sum"] or 0.0), 2),
+                        "rub": round(float(prev["rub"]) + float(kr["rub_sum"] or 0.0), 2),
+                        "ton": round(float(prev["ton"]) + float(kr["ton_sum"] or 0.0), 4),
+                    }
+
                 if status_filter == "ALL":
                     cur.execute(
-                        """SELECT w.id, w.user_id, w.kind, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
+                        """SELECT w.id, w.user_id, w.kind, w.gift_slug, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
                             w.target_address, w.user_note, w.status, w.admin_note, w.auto_tx_ref, w.created_at, w.processed_at,
                             p.entry_tag, p.title_first
                         FROM carbonup_withdrawals w
-                        LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY w.created_at DESC LIMIT 80"""
+                        LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY w.created_at DESC LIMIT 120"""
                     )
                 else:
                     cur.execute(
-                        """SELECT w.id, w.user_id, w.kind, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
+                        """SELECT w.id, w.user_id, w.kind, w.gift_slug, w.gift_title, w.stars_amount, w.rub_equiv, w.gram_equiv,
                             w.target_address, w.user_note, w.status, w.admin_note, w.auto_tx_ref, w.created_at, w.processed_at,
                             p.entry_tag, p.title_first
                         FROM carbonup_withdrawals w
-                        LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id WHERE w.status=%s ORDER BY w.created_at ASC LIMIT 80""",
+                        LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id WHERE w.status=%s ORDER BY w.created_at ASC LIMIT 120""",
                         (status_filter,),
                     )
-                rows = [
-                    {
-                        "id": int(r["id"]), "userId": int(r["user_id"]), "userLogin": r.get("entry_tag") or "",
+                raw_rows = cur.fetchall()
+                profit_map = _compute_users_profit_map(cur, [int(r["user_id"]) for r in raw_rows], spr, s_xtr)
+                rows = []
+                for r in raw_rows:
+                    uid_r = int(r["user_id"])
+                    pm = profit_map.get(uid_r, {"topupRub": 0.0, "topupStars": 0.0, "approvedWdStars": 0.0, "profitScoreStars": 0.0, "profitScoreRub": 0.0})
+                    rows.append({
+                        "id": int(r["id"]), "userId": uid_r, "userLogin": r.get("entry_tag") or "",
                         "userName": r.get("title_first") or "", "kind": r["kind"],
+                        "giftSlug": r.get("gift_slug") or "",
                         "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]),
                         "rubEquiv": float(r["rub_equiv"]), "tonEquiv": float(r["gram_equiv"]), "gramEquiv": float(r["gram_equiv"]),
                         "targetAddress": r["target_address"], "userNote": r["user_note"],
                         "status": r["status"], "adminNote": r["admin_note"], "autoTxRef": r.get("auto_tx_ref") or "",
                         "createdAt": r["created_at"], "processedAt": r["processed_at"],
-                    }
-                    for r in cur.fetchall()
-                ]
+                        "profitScoreStars": pm["profitScoreStars"],
+                        "profitScoreRub": pm["profitScoreRub"],
+                        "topupRub": pm["topupRub"],
+                    })
                 return _json_ok({
                     "withdrawals": rows,
                     "totals": {
@@ -5180,7 +5730,9 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
                         "pendingStars": round(float(pend_row.get("tot_stars") or 0.0), 2),
                         "pendingRub": round(float(pend_row.get("tot_rub") or 0.0), 2),
                         "pendingTon": round(float(pend_row.get("tot_ton") or 0.0), 4),
+                        "byKind": by_kind,
                     },
+                    "gatewayStatus": get_gateway_status(),
                 })
 
     return await run_db(_work)
@@ -5260,6 +5812,259 @@ async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
     return _json_ok({"ok": True, "autoTxRef": auto_tx_ref})
 
 
+async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
+    b = safe_json_loads(await request.text(), {})
+    decision = str(b.get("decision") or "APPROVED").upper()
+    admin_note = str(b.get("adminNote") or "").strip()[:240]
+    if decision not in ("APPROVED", "REJECTED", "AUTO_BATCH"):
+        return _json_err("Неверное массовое действие")
+
+    if decision in ("APPROVED", "REJECTED"):
+        target_ids = [int(x) for x in (b.get("withdrawalIds") or []) if int(x or 0) > 0]
+
+        def _bulk_manual() -> tuple[Optional[web.Response], int, list[tuple[int, str]]]:
+            notifs: list[tuple[int, str]] = []
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    u = _require_auth(request, cur)
+                    _require_admin_perm(u, "manageWithdrawals")
+                    if target_ids:
+                        cur.execute(
+                            "SELECT id, user_id, status, inventory_id, gift_title, stars_amount FROM carbonup_withdrawals WHERE status='PENDING' AND id = ANY(%s) FOR UPDATE",
+                            (target_ids,),
+                        )
+                    else:
+                        cur.execute(
+                            "SELECT id, user_id, status, inventory_id, gift_title, stars_amount FROM carbonup_withdrawals WHERE status='PENDING' FOR UPDATE"
+                        )
+                    rows = cur.fetchall()
+                    if not rows:
+                        return _json_err("Нет ожидающих заявок"), 0, []
+                    ts = now_ms()
+                    for w in rows:
+                        wid = int(w["id"])
+                        uid = int(w["user_id"])
+                        cur.execute(
+                            "UPDATE carbonup_withdrawals SET status=%s, admin_id=%s, admin_note=%s, processed_at=%s WHERE id=%s",
+                            (decision, u["rec_uid"], admin_note, ts, wid),
+                        )
+                        if decision == "APPROVED":
+                            if w["inventory_id"]:
+                                cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                            apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                            n_body = f"Заявка #{wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) одобрена! {admin_note}".strip()
+                            create_notice(cur, uid, "Вывод одобрен", n_body, "SUCCESS")
+                            tg_msg = f"<b>Заявка на вывод #{wid} одобрена!</b>\n{html_lib.escape(n_body)}"
+                        else:
+                            if w["inventory_id"]:
+                                cur.execute("UPDATE carbonup_user_inventory SET status='HELD', withdrawal_id=NULL, updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                            else:
+                                cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (float(w["stars_amount"] or 0.0), uid))
+                            n_body = f"Заявка #{wid} отклонена, средства возвращены. {admin_note}".strip()
+                            create_notice(cur, uid, "Вывод отклонён", n_body, "WARN")
+                            tg_msg = f"<b>Заявка на вывод #{wid} отклонена</b>\n{html_lib.escape(n_body)}"
+                        cur.execute("SELECT tg_user_id, notify_withdrawals_tg FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                        pr = cur.fetchone()
+                        if pr and pr.get("tg_user_id") and pr.get("notify_withdrawals_tg", True):
+                            notifs.append((int(pr["tg_user_id"]), tg_msg))
+                    return None, len(rows), notifs
+
+        err_r, cnt, notifs = await run_db(_bulk_manual)
+        if err_r is not None:
+            return err_r
+        for tg_u, msg in notifs:
+            _schedule_tg_notify(tg_u, msg)
+        return _json_ok({"ok": True, "processedCount": cnt, "decision": decision})
+
+    # AUTO_BATCH: Budgeted auto-payout prioritized by player profit contribution
+    budget_stars = float(b.get("budgetStars") or 0.0)
+    allow_partial = bool(b.get("allowPartial", False))
+    allowed_kinds_raw = b.get("kinds") or ["STARS", "TON", "NFT_GIFT", "REGULAR_GIFT"]
+    allowed_kinds = {str(k).upper() for k in allowed_kinds_raw}
+    if "TON" in allowed_kinds:
+        allowed_kinds.add("GRAM")
+    explicit_items = b.get("items") or []  # optional [{id, starsAmount}]
+
+    def _plan_batch() -> tuple[Optional[web.Response], int, list[dict[str, Any]], float, float]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageWithdrawals")
+                sc = get_sys_config(cur)
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                s_xtr = max(0.0001, float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR))
+                cur.execute(
+                    """SELECT w.*, p.tg_user_id, p.entry_tag
+                    FROM carbonup_withdrawals w
+                    LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id
+                    WHERE w.status='PENDING' ORDER BY w.created_at ASC"""
+                )
+                all_pend = cur.fetchall()
+                if not all_pend:
+                    return _json_err("Нет ожидающих заявок на вывод"), 0, [], spr, 0.0
+                pmap = _compute_users_profit_map(cur, [int(r["user_id"]) for r in all_pend], spr, s_xtr)
+                by_id = {int(r["id"]): dict(r) for r in all_pend}
+                plan: list[dict[str, Any]] = []
+                if explicit_items:
+                    for it in explicit_items:
+                        wid_i = int(it.get("id") or 0)
+                        if wid_i in by_id:
+                            row = by_id[wid_i]
+                            orig_s = float(row["stars_amount"] or 0.0)
+                            pay_s = float(it.get("starsAmount") or orig_s)
+                            if pay_s <= 0:
+                                continue
+                            pay_s = min(orig_s, round(pay_s, 2))
+                            is_part = pay_s + 0.01 < orig_s and str(row["kind"] or "").upper() in ("STARS", "TON", "GRAM")
+                            if not is_part:
+                                pay_s = orig_s
+                            row["_payStars"] = pay_s
+                            row["_isPartial"] = is_part
+                            row["_profitScoreStars"] = pmap.get(int(row["user_id"]), {}).get("profitScoreStars", 0.0)
+                            plan.append(row)
+                else:
+                    filtered = [dict(r) for r in all_pend if str(r.get("kind") or "").upper() in allowed_kinds]
+                    for r in filtered:
+                        r["_profitScoreStars"] = pmap.get(int(r["user_id"]), {}).get("profitScoreStars", 0.0)
+                    filtered.sort(key=lambda x: (-float(x["_profitScoreStars"]), int(x.get("created_at") or 0), int(x["id"])))
+                    rem = max(0.0, budget_stars) if budget_stars > 0 else sum(float(x["stars_amount"] or 0.0) for x in filtered)
+                    for r in filtered:
+                        amt = float(r["stars_amount"] or 0.0)
+                        k = str(r.get("kind") or "").upper()
+                        if rem + 1e-6 >= amt:
+                            r["_payStars"] = amt
+                            r["_isPartial"] = False
+                            rem = max(0.0, rem - amt)
+                            plan.append(r)
+                        elif allow_partial and rem >= 1.0 and k in ("STARS", "TON", "GRAM"):
+                            r["_payStars"] = round(rem, 2)
+                            r["_isPartial"] = True
+                            rem = 0.0
+                            plan.append(r)
+                            break
+                ton_rub = max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                return None, int(u["rec_uid"]), plan, spr, ton_rub
+
+    err_p, adm_uid, plan_rows, spr_val, ton_rub_val = await run_db(_plan_batch)
+    if err_p is not None:
+        return err_p
+    if not plan_rows:
+        return _json_err("При заданном бюджете и фильтрах не выбрано ни одной заявки")
+
+    succeeded: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    tg_notifs: list[tuple[int, str]] = []
+
+    for row in plan_rows:
+        wid = int(row["id"])
+        orig_stars = max(0.01, float(row["stars_amount"] or 0.0))
+        pay_stars = float(row.get("_payStars") or orig_stars)
+        is_partial = bool(row.get("_isPartial"))
+        ratio = pay_stars / orig_stars
+        pay_rub = round(float(row.get("rub_equiv") or 0.0) * ratio, 2) if is_partial else float(row.get("rub_equiv") or 0.0)
+        pay_ton = round(float(row.get("gram_equiv") or 0.0) * ratio, 6) if is_partial else float(row.get("gram_equiv") or 0.0)
+        u_tg = int(row["tg_user_id"]) if row.get("tg_user_id") else None
+
+        ok_a, ref_a, msg_a = await try_auto_execute_withdrawal(
+            wid, row, u_tg,
+            stars_override=pay_stars if is_partial else None,
+            rub_override=pay_rub if is_partial else None,
+            ton_override=pay_ton if is_partial else None,
+        )
+        if not ok_a:
+            failed.append({
+                "id": wid,
+                "userLogin": row.get("entry_tag") or "",
+                "kind": row.get("kind") or "",
+                "starsAmount": pay_stars,
+                "reason": msg_a,
+            })
+            continue
+
+        def _commit_one(
+            _wid: int = wid,
+            _pay_stars: float = pay_stars,
+            _pay_rub: float = pay_rub,
+            _pay_ton: float = pay_ton,
+            _is_part: bool = is_partial,
+            _ref: str = ref_a,
+            _msg: str = msg_a,
+        ) -> Optional[tuple[int, str]]:
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT * FROM carbonup_withdrawals WHERE id=%s FOR UPDATE", (_wid,))
+                    w = cur.fetchone()
+                    if not w or w["status"] != "PENDING":
+                        return None
+                    ts = now_ms()
+                    uid_w = int(w["user_id"])
+                    orig_s = float(w["stars_amount"] or 0.0)
+                    note_txt = (admin_note or _msg)[:240]
+                    if _is_part and orig_s - _pay_stars >= 0.5 and not w.get("inventory_id"):
+                        rem_s = round(orig_s - _pay_stars, 2)
+                        rem_rub = round(max(0.0, float(w.get("rub_equiv") or 0.0) - _pay_rub), 2)
+                        rem_ton = round(max(0.0, float(w.get("gram_equiv") or 0.0) - _pay_ton), 6)
+                        cur.execute(
+                            "UPDATE carbonup_withdrawals SET stars_amount=%s, rub_equiv=%s, gram_equiv=%s WHERE id=%s",
+                            (rem_s, rem_rub, rem_ton, _wid),
+                        )
+                        cur.execute(
+                            """INSERT INTO carbonup_withdrawals
+                            (user_id, kind, gift_slug, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, admin_id, admin_note, auto_tx_ref, created_at, processed_at)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'APPROVED',%s,%s,%s,%s,%s)""",
+                            (
+                                uid_w, w["kind"], w.get("gift_slug") or "", w.get("gift_title") or "",
+                                _pay_stars, _pay_rub, _pay_ton, w.get("target_address") or "",
+                                f"Частичный авто-вывод по заявке #{_wid}", adm_uid, note_txt, _ref[:160], ts, ts,
+                            ),
+                        )
+                        apply_economy_outflow(cur, _pay_stars)
+                        n_body = f"По заявке #{_wid} автоматически отправлено {fmt_stars(_pay_stars)} ⭐ (остаток {fmt_stars(rem_s)} ⭐ ждёт очереди)."
+                        create_notice(cur, uid_w, f"Частичный авто-вывод #{_wid}", n_body, "SUCCESS")
+                        tg_m = f"<b>Частичный авто-вывод по заявке #{_wid}</b>\nОтправлено: {fmt_stars(_pay_stars)} ⭐. Остаток в очереди: {fmt_stars(rem_s)} ⭐."
+                    else:
+                        cur.execute(
+                            "UPDATE carbonup_withdrawals SET status='APPROVED', admin_id=%s, admin_note=%s, auto_tx_ref=%s, processed_at=%s WHERE id=%s",
+                            (adm_uid, note_txt, _ref[:160], ts, _wid),
+                        )
+                        if w.get("inventory_id"):
+                            cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                        apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                        n_body = f"Заявка #{_wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) отправлена автоматически! {note_txt}".strip()
+                        create_notice(cur, uid_w, f"Авто-вывод #{_wid}", n_body, "SUCCESS")
+                        tg_m = f"<b>Авто-вывод #{_wid} выполнен!</b>\n{html_lib.escape(n_body)}"
+                    cur.execute("SELECT tg_user_id, notify_withdrawals_tg FROM carbonup_profiles WHERE rec_uid=%s", (uid_w,))
+                    pr = cur.fetchone()
+                    if pr and pr.get("tg_user_id") and pr.get("notify_withdrawals_tg", True):
+                        return (int(pr["tg_user_id"]), tg_m)
+                    return None
+
+        ntf = await run_db(_commit_one)
+        if ntf:
+            tg_notifs.append(ntf)
+        succeeded.append({
+            "id": wid,
+            "userLogin": row.get("entry_tag") or "",
+            "starsAmount": pay_stars,
+            "autoTxRef": ref_a,
+            "partial": is_partial,
+        })
+
+    for tg_u, msg in tg_notifs:
+        _schedule_tg_notify(tg_u, msg)
+
+    paid_stars_sum = round(sum(float(x["starsAmount"]) for x in succeeded), 2)
+    return _json_ok({
+        "ok": True,
+        "decision": "AUTO_BATCH",
+        "succeededCount": len(succeeded),
+        "failedCount": len(failed),
+        "paidStarsSum": paid_stars_sum,
+        "succeeded": succeeded,
+        "failed": failed,
+    })
+
+
 async def api_ma_economy_update(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
 
@@ -5280,8 +6085,8 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                     "maxPayoutRatio": ("max_payout_ratio", 0.10, 0.95),
                     "minReserveStars": ("min_reserve_stars", 0.0, 1_000_000.0),
                     "luckyWinBoostPct": ("lucky_win_boost_pct", -50.0, 50.0),
-                    "starsPerRub": ("stars_per_rub", 0.1, 100.0),
-                    "starsPerXtr": ("stars_per_xtr", 0.1, 100.0),
+                    "starsPerRub": ("stars_per_rub", 0.0001, 100_000.0),
+                    "starsPerXtr": ("stars_per_xtr", 0.0001, 100_000.0),
                     "gramRubRate": ("gram_rub_rate", 0.0001, 100_000.0),
                     "tonRubRate": ("ton_rub_rate", 1.0, 100_000.0),
                     "minWithdrawStars": ("min_withdraw_stars", 100.0, 100_000.0),
@@ -5496,9 +6301,9 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                 if "stars30dPrice" in b:
                     updates.append("stars_30d_price=%s"); vals.append(max(1, int(b["stars30dPrice"])))
                 if "starsPerRub" in b:
-                    updates.append("stars_per_rub=%s"); vals.append(max(0.1, float(b["starsPerRub"])))
+                    updates.append("stars_per_rub=%s"); vals.append(max(0.0001, min(100_000.0, float(b["starsPerRub"]))))
                 if "starsPerXtr" in b:
-                    updates.append("stars_per_xtr=%s"); vals.append(max(0.1, float(b["starsPerXtr"])))
+                    updates.append("stars_per_xtr=%s"); vals.append(max(0.0001, min(100_000.0, float(b["starsPerXtr"]))))
                 if "gramRubRate" in b:
                     updates.append("gram_rub_rate=%s"); vals.append(max(0.0001, float(b["gramRubRate"])))
                 if "tonRubRate" in b:
@@ -5513,6 +6318,146 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                     cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
                     cache_del("sys_config")
                 return _json_ok({"settings": serialize_settings(get_sys_config(cur))})
+
+    return await run_db(_work)
+
+
+async def api_ma_calendar_save(request: web.Request) -> web.Response:
+    b = safe_json_loads(await request.text(), {})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageShop")
+                cal_clean = normalize_calendar_config(b)
+                cur.execute("UPDATE carbonup_system_config SET calendar_config_json=%s WHERE cfg_uid=1", (json.dumps(cal_clean, ensure_ascii=False),))
+                cache_del("sys_config")
+                return _json_ok({"calendar": cal_clean, "settings": serialize_settings(get_sys_config(cur))})
+
+    return await run_db(_work)
+
+
+async def api_ma_calendar_autofill(request: web.Request) -> web.Response:
+    b = safe_json_loads(await request.text(), {})
+    days_count = max(3, min(30, int(b.get("daysCount") or 7)))
+    profit_pct = max(10.0, min(90.0, float(b.get("targetHouseProfitPct") or 35.0)))
+    enabled = bool(b.get("enabled", True))
+    reset_miss = bool(b.get("resetOnMiss", True))
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageShop")
+                sc = get_sys_config(cur)
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                house_edge = max(5.0, float(sc.get("house_edge_pct") or 12.0)) / 100.0
+                # Ensure required turnover / topup guarantees target profit % after gift/star reward cost
+                profit_mult = 1.0 / max(0.10, 1.0 - (profit_pct / 100.0))
+                gifts_pool = TG_REGULAR_GIFTS + [g for g in TG_NFT_GIFTS if float(g["stars"]) <= 980]
+                gen_days = []
+                for idx in range(days_count):
+                    dnum = idx + 1
+                    prog_f = dnum / max(1, days_count)
+                    if dnum == days_count:
+                        sval = round(stars_from_rub(120.0, spr), 1)
+                        req_rub = round(rub_from_stars(sval, spr) * profit_mult * 0.8, 0)
+                        req_bet = round(sval / max(0.08, house_edge) * profit_mult * 0.45, 0)
+                        gen_days.append({
+                            "day": dnum, "title": "Premium 10 дн.", "rewardType": "PREMIUM",
+                            "starsValue": sval, "premDays": 10, "giftSlug": "",
+                            "imageUrl": "/api/gift-art/premium_crown",
+                            "minTimeSec": 240, "minTopupRub": req_rub, "minGamesCount": min(12, 2 + dnum), "minGameBetStars": req_bet,
+                        })
+                    elif dnum % 2 == 0 and gifts_pool:
+                        g_idx = min(len(gifts_pool) - 1, int(prog_f * len(gifts_pool) * 0.65))
+                        g = gifts_pool[g_idx]
+                        sval = float(g["stars"])
+                        req_bet = round((sval / max(0.08, house_edge)) * profit_mult * 0.35, 0)
+                        req_rub = round(rub_from_stars(sval, spr) * profit_mult * 0.55, 0) if dnum >= 4 else 0
+                        gen_days.append({
+                            "day": dnum, "title": g["title"], "rewardType": "GIFT",
+                            "starsValue": sval, "premDays": 0, "giftSlug": g["slug"],
+                            "imageUrl": f"/api/gift-art/{g['slug']}",
+                            "minTimeSec": min(300, 60 + dnum * 25), "minTopupRub": req_rub, "minGamesCount": max(1, dnum // 2), "minGameBetStars": req_bet,
+                        })
+                    else:
+                        sval = round(5.0 + dnum * 4.5, 1)
+                        req_bet = round((sval / max(0.08, house_edge)) * profit_mult * 0.35, 0)
+                        gen_days.append({
+                            "day": dnum, "title": f"Бонус {fmt_stars(sval)} ⭐", "rewardType": "STARS",
+                            "starsValue": sval, "premDays": 0, "giftSlug": "",
+                            "imageUrl": "/api/gift-art/stars_pack",
+                            "minTimeSec": min(240, 45 + dnum * 20), "minTopupRub": 0 if dnum <= 2 else round(rub_from_stars(sval, spr) * 1.4, 0),
+                            "minGamesCount": max(0, dnum - 1), "minGameBetStars": req_bet,
+                        })
+                cal_clean = normalize_calendar_config({"enabled": enabled, "resetOnMiss": reset_miss, "days": gen_days})
+                cur.execute("UPDATE carbonup_system_config SET calendar_config_json=%s WHERE cfg_uid=1", (json.dumps(cal_clean, ensure_ascii=False),))
+                cache_del("sys_config")
+                return _json_ok({"calendar": cal_clean, "settings": serialize_settings(get_sys_config(cur))})
+
+    return await run_db(_work)
+
+
+async def api_ma_economy_chart(request: web.Request) -> web.Response:
+    days = max(3, min(30, int(request.query.get("days") or 14)))
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageEconomy")
+                since_ms = now_ms() - days * 86_400_000
+                cur.execute(
+                    """SELECT
+                        TO_CHAR(TO_TIMESTAMP(created_at / 1000.0) AT TIME ZONE 'Europe/Moscow', 'YYYY-MM-DD') AS day_key,
+                        COALESCE(SUM(CASE WHEN direction='INFLOW' THEN stars_amount ELSE 0 END), 0) AS inflow,
+                        COALESCE(SUM(CASE WHEN direction='OUTFLOW' THEN stars_amount ELSE 0 END), 0) AS outflow,
+                        COUNT(*) AS events_cnt
+                    FROM carbonup_economy_ledger
+                    WHERE created_at >= %s
+                    GROUP BY day_key
+                    ORDER BY day_key ASC""",
+                    (since_ms,),
+                )
+                by_day = {str(r["day_key"]): r for r in cur.fetchall()}
+                points = []
+                now_dt = datetime.fromtimestamp(time.time() + 3 * 3600, tz=timezone.utc)
+                from datetime import timedelta
+                for i in range(days - 1, -1, -1):
+                    d_str = (now_dt - timedelta(days=i)).strftime("%Y-%m-%d")
+                    row = by_day.get(d_str) or {}
+                    inf = round(float(row.get("inflow") or 0.0), 2)
+                    outf = round(float(row.get("outflow") or 0.0), 2)
+                    points.append({
+                        "date": d_str,
+                        "label": d_str[8:10] + "." + d_str[5:7],
+                        "inflow": inf,
+                        "outflow": outf,
+                        "net": round(inf - outf, 2),
+                        "events": int(row.get("events_cnt") or 0),
+                    })
+                cur.execute(
+                    """SELECT l.id, l.user_id, l.source_type, l.direction, l.stars_amount, l.note, l.created_at, p.entry_tag
+                    FROM carbonup_economy_ledger l
+                    LEFT JOIN carbonup_profiles p ON p.rec_uid=l.user_id
+                    ORDER BY l.created_at DESC LIMIT 30"""
+                )
+                recent = [
+                    {
+                        "id": int(r["id"]),
+                        "userId": r["user_id"],
+                        "userLogin": r.get("entry_tag") or "",
+                        "sourceType": r["source_type"],
+                        "direction": r["direction"],
+                        "starsAmount": round(float(r["stars_amount"] or 0.0), 2),
+                        "note": r.get("note") or "",
+                        "createdAt": r["created_at"],
+                    }
+                    for r in cur.fetchall()
+                ]
+                return _json_ok({"days": days, "points": points, "recent": recent})
 
     return await run_db(_work)
 
@@ -5850,6 +6795,56 @@ async def api_web_adm_wd_resolve(request: web.Request) -> web.Response:
     return _json_ok({"ok": True})
 
 
+async def api_web_adm_wd_bulk_resolve(request: web.Request) -> web.Response:
+    b = safe_json_loads(await request.text(), {})
+    decision = str(b.get("decision") or "APPROVED").upper()
+    note = str(b.get("adminNote") or "").strip()[:240]
+    if decision not in ("APPROVED", "REJECTED"):
+        return _json_err("Неверное решение")
+
+    def _work() -> tuple[Optional[web.Response], int, list[tuple[int, str]]]:
+        notifs: list[tuple[int, str]] = []
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401), 0, []
+                cur.execute("SELECT id, user_id, status, inventory_id, stars_amount FROM carbonup_withdrawals WHERE status='PENDING' FOR UPDATE")
+                rows = cur.fetchall()
+                if not rows:
+                    return _json_err("Нет ожидающих заявок"), 0, []
+                ts = now_ms()
+                for w in rows:
+                    wid = int(w["id"])
+                    uid = int(w["user_id"])
+                    cur.execute("UPDATE carbonup_withdrawals SET status=%s, admin_note=%s, processed_at=%s WHERE id=%s", (decision, note, ts, wid))
+                    if decision == "APPROVED":
+                        if w["inventory_id"]:
+                            cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                        apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                        create_notice(cur, uid, "Вывод одобрен", f"Заявка #{wid} одобрена! {note}".strip(), "SUCCESS")
+                        tg_msg = f"<b>Вывод #{wid} одобрен!</b> {html_lib.escape(note)}"
+                    else:
+                        if w["inventory_id"]:
+                            cur.execute("UPDATE carbonup_user_inventory SET status='HELD', withdrawal_id=NULL, updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                        else:
+                            cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (float(w["stars_amount"] or 0.0), uid))
+                        create_notice(cur, uid, "Вывод отклонён", f"Заявка #{wid} отклонена, баланс возвращён. {note}".strip(), "WARN")
+                        tg_msg = f"<b>Вывод #{wid} отклонён</b>, средства возвращены. {html_lib.escape(note)}"
+                    cur.execute("SELECT tg_user_id, notify_withdrawals_tg FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                    pr = cur.fetchone()
+                    if pr and pr.get("tg_user_id") and pr.get("notify_withdrawals_tg", True):
+                        notifs.append((int(pr["tg_user_id"]), tg_msg))
+                return None, len(rows), notifs
+
+    err_resp, cnt, notifs = await run_db(_work)
+    if err_resp is not None:
+        return err_resp
+    for tg_u, msg in notifs:
+        _schedule_tg_notify(tg_u, msg)
+    return _json_ok({"ok": True, "processedCount": cnt})
+
+
 async def api_web_adm_broadcast(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     txt = str(b.get("text") or "").strip()
@@ -5916,6 +6911,12 @@ th{color:var(--cyan)}
 <div class="wrap" id="admRoot"></div>
 <script>
 const root = document.getElementById('admRoot');
+const STATUS_RU = {
+  PENDING:'В обработке', APPROVED:'Одобрено', REJECTED:'Отклонено', PAID:'Оплачено',
+  HELD:'В инвентаре', SOLD:'Продано', WITHDRAWN:'Выведено', WITHDRAW_PENDING:'На выводе',
+  NFT_GIFT:'NFT-подарок', REGULAR_GIFT:'Подарок', STARS:'Звёзды', TON:'TON / GRAM', GRAM:'TON / GRAM'
+};
+function ruStatus(v){ return STATUS_RU[String(v||'').toUpperCase()] || String(v||''); }
 async function admApi(p, o={}){
   const r = await fetch(p, Object.assign({headers:{'Content-Type':'application/json'}, credentials:'include'}, o));
   const d = await r.json().catch(()=>({}));
@@ -5939,7 +6940,13 @@ async function loadPortal(){
         <div class="card"><div style="color:var(--muted)">Ожидают вывода</div><div style="font-size:24px;font-weight:900;color:var(--gold)">${k.pendingWithdrawals}</div><div style="color:var(--muted)">Оплат Stars: ${k.starsPaidCount} (${k.xtrTotal} XTR)</div></div>
       </div>
       <div class="card">
-        <h3 style="margin-top:0">Заявки на вывод (ручная модерация)</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+          <h3 style="margin:0">Заявки на вывод</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-ok" onclick="bulkResWd('APPROVED')">Одобрить все</button>
+            <button class="btn btn-no" onclick="bulkResWd('REJECTED')">Отклонить все</button>
+          </div>
+        </div>
         <div style="overflow-x:auto">
         <table>
           <thead><tr><th>#</th><th>Игрок</th><th>Тип / Предмет</th><th>Сумма</th><th>Куда</th><th>Статус</th><th>Действия</th></tr></thead>
@@ -5947,10 +6954,10 @@ async function loadPortal(){
             ${(d.withdrawals||[]).map(w=>`<tr>
               <td>#${w.id}</td>
               <td>@${esc(w.login)}</td>
-              <td>${esc(w.giftTitle || w.kind)}</td>
+              <td>${esc(w.giftTitle || ruStatus(w.kind))}</td>
               <td>${w.starsAmount} ⭐</td>
               <td><code>${esc(w.targetAddress)}</code></td>
-              <td><span class="pill">${esc(w.status)}</span></td>
+              <td><span class="pill">${esc(ruStatus(w.status))}</span></td>
               <td>${w.status==='PENDING'?`<button class="btn btn-ok" onclick="resWd(${w.id},'APPROVED')">Одобрить</button> <button class="btn btn-no" onclick="resWd(${w.id},'REJECTED')">Отклонить</button>`:'—'}</td>
             </tr>`).join('')}
           </tbody>
@@ -5983,6 +6990,14 @@ async function resWd(id, decision){
   await admApi('/api/web-admin/withdrawals/'+id+'/resolve', {method:'POST', body:JSON.stringify({decision, adminNote:note})});
   loadPortal();
 }
+async function bulkResWd(decision){
+  const msg = decision==='APPROVED' ? 'Одобрить ВСЕ ожидающие заявки?' : 'Отклонить ВСЕ ожидающие заявки и вернуть средства игрокам?';
+  if(!confirm(msg)) return;
+  const note = prompt('Комментарий к массовой обработке (необязательно):', '') || '';
+  const r = await admApi('/api/web-admin/withdrawals/bulk-resolve', {method:'POST', body:JSON.stringify({decision, adminNote:note})});
+  alert('Обработано заявок: '+(r.processedCount||0));
+  loadPortal();
+}
 async function sendBc(){
   const t = document.getElementById('bcTxt').value.trim();
   if(!t) return;
@@ -5996,7 +7011,7 @@ loadPortal();
 
 
 # ==============================================================================
-# 10. MINI APP HTML / CSS / JS (URBAN GIFTS — RUBUP STYLE)
+# 10. MINI APP HTML / CSS / JS (URBAN GIFTS)
 # ==============================================================================
 MINI_APP_HTML = r"""<!DOCTYPE html>
 <html lang="ru">
@@ -6037,18 +7052,19 @@ body.light-theme .aurora-bg{opacity:.45}
 #tabStage{flex:1;display:flex;flex-direction:column;overflow:hidden;width:100%;max-width:100%}
 .screen-scroll{flex:1;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;width:100%;max-width:100%;
   padding:calc(12px + var(--safe-t)) 14px calc(108px + var(--safe-b)) 14px}
-.screen-scroll.with-top-banner{padding-top:calc(98px + var(--safe-t))}
+.screen-scroll.with-top-banner{padding-top:calc(94px + var(--safe-t))}
+.screen-scroll.with-settings-header{padding-top:calc(86px + var(--safe-t))}
 .tab-enter .screen-anim{animation:screenIn .24s cubic-bezier(.22,1,.36,1)}
 @keyframes screenIn{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
 
-/* Floating Top Greeting Banner (1:1 above non-settings screens, glides up smoothly on hide) */
+/* Floating Top Greeting Banner + Settings Compressed Mode + Dynamic Island Black Circle */
 .floating-user-banner{
   position:fixed;left:12px;right:12px;top:calc(8px + var(--safe-t));z-index:45;
   border-radius:22px;background:var(--card);border:1px solid var(--border);
   padding:10px 13px;overflow:hidden;
   box-shadow:0 12px 32px rgba(0,0,0,.46);
-  transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease,visibility .38s linear;
-  will-change:transform,opacity;
+  transition:left .34s cubic-bezier(.22,1,.36,1),right .34s cubic-bezier(.22,1,.36,1),width .34s cubic-bezier(.22,1,.36,1),height .34s cubic-bezier(.22,1,.36,1),border-radius .34s cubic-bezier(.22,1,.36,1),transform .34s cubic-bezier(.22,1,.36,1),padding .26s ease,opacity .22s ease,background .28s ease;
+  will-change:transform,opacity,left,right;
 }
 body.glass-on .floating-user-banner{
   background:linear-gradient(155deg,rgba(26,35,58,.82),rgba(13,18,31,.9));
@@ -6057,6 +7073,25 @@ body.glass-on .floating-user-banner{
   box-shadow:0 12px 30px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2);
 }
 body.light-theme.glass-on .floating-user-banner{background:rgba(255,255,255,.9);border:1px solid rgba(15,23,42,.12)}
+.floating-user-banner.in-settings{
+  left:60px;right:60px;padding:7px 10px;border-radius:18px;
+}
+.floating-user-banner.in-settings .banner-stars-val{font-size:15px}
+.floating-user-banner.island-collapsed{
+  left:50%!important;right:auto!important;width:36px;height:36px;padding:0!important;
+  transform:translateX(-50%) scale(1)!important;border-radius:50%!important;
+  background:#020306!important;border:1.5px solid rgba(255,255,255,.22)!important;
+  box-shadow:0 6px 20px rgba(0,0,0,.78),inset 0 0 8px rgba(34,211,238,.22)!important;
+  cursor:pointer;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+.floating-user-banner.island-collapsed .banner-inner{opacity:0;pointer-events:none;position:absolute;inset:0}
+.island-dot{display:none;width:100%;height:100%;align-items:center;justify-content:center;position:relative}
+.floating-user-banner.island-collapsed .island-dot{display:flex}
+.island-lens{width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 38% 35%,#1E293B,#020617 70%);border:1.5px solid rgba(56,189,248,.42)}
+.settings-side-nav{position:fixed;top:calc(14px + var(--safe-t));left:12px;right:12px;z-index:46;display:flex;align-items:center;justify-content:space-between;pointer-events:none}
+.settings-side-nav .icon-circle{pointer-events:auto;background:var(--card);box-shadow:0 8px 22px rgba(0,0,0,.4)}
+.gear-spin{transition:transform .42s cubic-bezier(.34,1.35,.64,1)}
+.gear-spin.rotated{transform:rotate(120deg)}
 .floating-user-banner.banner-hidden{
   transform:translateY(calc(-165% - var(--safe-t)));
   opacity:0;visibility:hidden;pointer-events:none;
@@ -6101,6 +7136,8 @@ body.light-theme.glass-on .gcard{background:rgba(255,255,255,.84);border:1px sol
 .inp, .sel, .txtarea{width:100%;max-width:100%;background:var(--obsidian);border:1px solid var(--border);border-radius:14px;
   padding:11px 13px;outline:none;color:var(--txt);transition:border-color .2s,box-shadow .2s}
 .inp:focus, .sel:focus, .txtarea:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(34,211,238,.12)}
+.inp-lbl{font-size:11.5px;font-weight:700;color:var(--txt2);margin:2px 0 3px 2px;display:block}
+.field-col{display:flex;flex-direction:column;gap:2px;min-width:0}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;font-size:12px;font-weight:600;
   background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--txt2);white-space:nowrap;transition:all .18s;flex-shrink:0}
 .chip.active{background:rgba(34,211,238,.18);border-color:var(--cyan);color:var(--cyan)}
@@ -6137,16 +7174,7 @@ body.light-theme .bottom-bar{background:rgba(255,255,255,.92);border-color:#CBD5
 .av-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .av-circle{border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;
   background:linear-gradient(135deg,#0891B2,#2563EB);border:2px solid rgba(34,211,238,.55);object-fit:cover}
-.av-ring{position:absolute;inset:-4px;border-radius:50%;pointer-events:none;border:2px dashed transparent}
-.av-ring.gold{border-color:#FACC15;animation:spinSlow 9s linear infinite}
-.av-ring.blue{border-color:#38BDF8;animation:spinSlow 7s linear infinite}
-.av-ring.pink{border-color:#F472B6;animation:spinSlow 6s linear infinite}
-.av-ring.emerald{border-color:#00E676;animation:spinSlow 5s linear infinite}
-.av-ring.cosmic{border-color:#A78BFA;box-shadow:0 0 12px rgba(167,139,250,.55);animation:spinSlow 4s linear infinite}
-.av-streak-badge{position:absolute;bottom:-3px;right:-4px;padding:1px 5px;border-radius:9px;font-size:9.5px;font-weight:900;
-  background:#070A11;border:1.5px solid #FACC15;color:#FACC15}
 .online-dot{position:absolute;bottom:1px;right:1px;width:11px;height:11px;border-radius:50%;background:#00E676;border:2px solid var(--void)}
-@keyframes spinSlow{to{transform:rotate(360deg)}}
 
 .daily-bubble-btn{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;font-size:12px;font-weight:800;
   background:linear-gradient(135deg,rgba(255,193,7,.26),rgba(34,211,238,.22));border:1px solid rgba(255,213,79,.65);color:#FFD54F;
@@ -6302,6 +7330,24 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(26,35,58,.78),rg
   background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2)}
 .ad-studio-preview{padding:10px;border-radius:18px;background:repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0 10px,transparent 10px 20px);
   border:1px solid var(--border)}
+
+/* Fullscreen Settings Hub + Droplet Origin Reveal + Calendar + GDZgo Checkout */
+.settings-hub-fs{position:fixed;inset:0;z-index:120;background:var(--void);display:flex;flex-direction:column;
+  padding-top:var(--safe-t);padding-bottom:var(--safe-b);overflow:hidden;animation:fadeIn .22s ease forwards}
+.droplet-stage{animation:dropletExpand .38s cubic-bezier(.22,1,.36,1) both;transform-origin:var(--ox,50%) var(--oy,0%)}
+@keyframes dropletExpand{
+  0%{opacity:.2;clip-path:circle(12px at var(--ox,50%) var(--oy,8%));transform:scale(.96)}
+  100%{opacity:1;clip-path:circle(150% at var(--ox,50%) var(--oy,8%));transform:scale(1)}
+}
+.checkout-fs{position:fixed;inset:0;z-index:130;background:linear-gradient(165deg,#272B33 0%,#1B1F27 100%);
+  color:#F8FAFC;display:flex;flex-direction:column;padding-top:var(--safe-t);padding-bottom:var(--safe-b);
+  overflow:hidden;transition:background .55s ease;animation:sheetUp .24s cubic-bezier(.22,1,.36,1) forwards}
+.checkout-fs.paid{background:linear-gradient(165deg,#064E3B 0%,#047857 100%)}
+.checkout-card{background:rgba(15,23,42,.42);border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:13px}
+.cal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.cal-day{border-radius:16px;padding:9px;background:var(--obsidian);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px;align-items:center;text-align:center}
+.cal-day.done{border-color:rgba(0,230,118,.5);background:rgba(0,230,118,.08)}
+.cal-day.current{border-color:var(--cyan);background:rgba(34,211,238,.12);box-shadow:0 0 14px rgba(34,211,238,.18)}
 </style>
 </head>
 <body class="glass-on">
@@ -6370,6 +7416,12 @@ const S = {
   layoutEditMode: false,
   _pendingSupportPrefill: null,
   activePollTimer: null,
+  caseOpenings: [],
+  adminEconChart: null,
+  adminEconDays: 14,
+  settingsHubSection: '',
+  islandCollapsed: false,
+  islandExpandedAtScroll: -1,
 };
 
 function _cacheKey(uid, k){ return `cu_ma_c_${uid}_${k}`; }
@@ -6379,6 +7431,7 @@ function saveUserCache(){
     const uid = S.user.id;
     const payload = {
       cases: S.cases || [],
+      caseOpenings: S.caseOpenings || [],
       games: S.games || [],
       gameHistory: S.gameHistory || [],
       inventory: S.inventory || [],
@@ -6397,6 +7450,7 @@ function hydrateUserCache(){
     if (!raw) return false;
     const p = JSON.parse(raw);
     if (!S.cases.length && Array.isArray(p.cases)) S.cases = p.cases;
+    if (!S.caseOpenings.length && Array.isArray(p.caseOpenings)) S.caseOpenings = p.caseOpenings;
     if (!S.games.length && Array.isArray(p.games)) S.games = p.games;
     if (!S.gameHistory.length && Array.isArray(p.gameHistory)) S.gameHistory = p.gameHistory;
     if (!S.inventory.length && Array.isArray(p.inventory)) S.inventory = p.inventory;
@@ -6414,6 +7468,7 @@ function applyBundle(b){
   if (typeof b.adminClaimable === 'boolean') S.adminClaimable = b.adminClaimable;
   if (Array.isArray(b.ads)) S.ads = b.ads;
   if (Array.isArray(b.cases)) S.cases = b.cases;
+  if (Array.isArray(b.caseOpenings)) S.caseOpenings = b.caseOpenings;
   if (Array.isArray(b.games)) S.games = b.games;
   if (Array.isArray(b.gameHistory)) S.gameHistory = b.gameHistory;
   if (Array.isArray(b.inventory)) S.inventory = b.inventory;
@@ -6479,6 +7534,10 @@ function ic(name, size=18, col=''){
     cam: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
     refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.09H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="3" fill="currentColor" fill-opacity=".14"/><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+    history: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/>',
+    chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+    minus: '<line x1="5" y1="12" x2="19" y2="12"/>',
   };
   return `<span class="ic-svg" style="width:${s}px;height:${s}px${col?`;color:${col}`:''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${P[name]||P.sparkles}</svg></span>`;
 }
@@ -6488,10 +7547,52 @@ function heroArt(name){
     paid: `<svg width="92" height="92" viewBox="0 0 92 92" fill="none"><circle cx="46" cy="46" r="44" fill="#00E676"/><polyline points="28 47 41 60 65 33" stroke="#03150B" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     ban: `<svg width="58" height="58" viewBox="0 0 58 58" fill="none"><circle cx="29" cy="29" r="26" fill="#EF4444" fill-opacity=".16" stroke="#EF4444" stroke-width="1.8"/><circle cx="29" cy="29" r="14" stroke="#FCA5A5" stroke-width="2.4"/><line x1="19" y1="19" x2="39" y2="39" stroke="#FCA5A5" stroke-width="2.4"/></svg>`,
     wrench: `<svg width="58" height="58" viewBox="0 0 58 58" fill="none"><circle cx="29" cy="29" r="26" fill="#38BDF8" fill-opacity=".16" stroke="#38BDF8" stroke-width="1.8"/><path d="M34 18a6.5 6.5 0 0 0-8.6 8.6l-8 8a2.3 2.3 0 0 0 3.3 3.3l8-8a6.5 6.5 0 0 0 8.6-8.6l-3.8 3.8-3.3-3.3z" stroke="#22D3EE" stroke-width="2"/></svg>`,
-    streak: `<svg width="68" height="68" viewBox="0 0 68 68" fill="none"><circle cx="34" cy="34" r="30" fill="#FACC15" fill-opacity=".16" stroke="#FACC15" stroke-width="1.8"/><path d="M37 14L22 36h12l-3 18 15-22H34l3-18z" fill="#FACC15" fill-opacity=".35" stroke="#FACC15" stroke-width="2.4"/></svg>`,
   };
   return H[name] || H.logo;
 }
+
+const STATUS_RU = {
+  HELD: 'В инвентаре',
+  SOLD: 'Продано',
+  WITHDRAW_PENDING: 'Ожидает вывода',
+  WITHDRAWN: 'Выведено',
+  PENDING: 'Ожидает',
+  APPROVED: 'Выполнено',
+  REJECTED: 'Отклонено',
+  PAID: 'Оплачено',
+  CREATED: 'Создан',
+  OPEN: 'Открыто',
+  IN_REVIEW: 'На рассмотрении',
+  TECH_SECTION: 'Тех. раздел',
+  STARS: 'Звёзды',
+  TON: 'TON / GRAM',
+  GRAM: 'TON / GRAM',
+  NFT_GIFT: 'NFT подарок',
+  REGULAR_GIFT: 'Обычный подарок',
+  PREMIUM: 'Premium',
+  GIFT: 'Подарок',
+  INFLOW: 'Приход',
+  OUTFLOW: 'Расход',
+  CASE: 'Кейс',
+  GAME: 'Игра',
+  SELL_GIFT: 'Продажа подарка',
+  TOPUP: 'Пополнение',
+  CALENDAR: 'Календарь',
+  ADMIN_ADJUST: 'Правка админа',
+  WITHDRAWAL: 'Вывод',
+};
+function ruStatus(v){
+  const k = String(v || '').trim().toUpperCase();
+  return STATUS_RU[k] || String(v || '');
+}
+function fmtDateTime(ms){
+  const n = Number(ms || 0);
+  if (!n) return '—';
+  const d = new Date(n);
+  const pad = x => String(x).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth()+1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function renderFieldLabel(lbl){ return `<span class="inp-lbl">${esc(lbl)}</span>`; }
 
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmtStars(v){
@@ -6544,9 +7645,11 @@ function closeModal(immediate=false){
   if (bd){ bd.classList.add('closing'); setTimeout(()=>{ if(mr.contains(bd)) mr.innerHTML=''; syncTgBackButton(); }, 185); }
 }
 function closeSupportFullscreen(){ const fs=document.getElementById('supportFsOverlay'); if(fs) fs.remove(); syncTgBackButton(); }
+function closeSettingsHubOverlay(){ const el=document.getElementById('settingsHubOverlay'); if(el) el.remove(); S.settingsHubSection=''; const gr=document.getElementById('settingsGearBtn'); if(gr) gr.classList.remove('rotated'); syncTgBackButton(); }
+function closeCheckoutOverlay(){ if(S._tonAutoTimer){clearInterval(S._tonAutoTimer);S._tonAutoTimer=null;} const el=document.getElementById('checkoutFsOverlay'); if(el) el.remove(); syncTgBackButton(); }
 function syncTgBackButton(){
   if (!tgApp || !tgApp.BackButton) return;
-  const hasFs = !!document.getElementById('supportFsOverlay');
+  const hasFs = !!(document.getElementById('supportFsOverlay') || document.getElementById('settingsHubOverlay') || document.getElementById('checkoutFsOverlay'));
   const hasModal = !!(document.getElementById('modalRoot')?.innerHTML);
   const canBack = hasFs || hasModal || !!S.activeCaseId || !!S.activeGameKey || (S.tab==='admin' && S.adminSection!=='menu');
   try{ if(canBack) tgApp.BackButton.show(); else tgApp.BackButton.hide(); }catch(_){}
@@ -6555,6 +7658,8 @@ if (tgApp && tgApp.BackButton){
   tgApp.BackButton.onClick(()=>{
     const ov = document.getElementById('caseOpenOverlay');
     if (ov && !S.caseOpening) { ov.remove(); return; }
+    if (document.getElementById('checkoutFsOverlay')) return closeCheckoutOverlay();
+    if (document.getElementById('settingsHubOverlay')) return closeSettingsHubOverlay();
     if (document.getElementById('supportFsOverlay')) return closeSupportFullscreen();
     if (document.getElementById('modalRoot')?.innerHTML) return closeModal();
     if (S.tab==='cases' && S.activeCaseId){ S.activeCaseId=0; S.caseSpinResult=null; render(); return; }
@@ -6645,15 +7750,6 @@ function showPaymentSuccessOverlay(title, subtitle){
     draw();
   }
 }
-function showStreakMilestoneOverlay(days){
-  const or = document.getElementById('overlayRoot');
-  or.innerHTML = `<div class="vortex-overlay" id="vortexStreak" style="background:radial-gradient(circle at center,rgba(250,204,21,.22),rgba(4,9,18,.96))">
-    <div class="vortex-inner">${heroArt('streak')}<h2 style="margin:14px 0 6px;color:#FFD54F">Серия ${days} дней!</h2>
-      <p style="color:#E2E8F0;margin:0 0 18px">Открыта новая неоновая рамка профиля!</p>
-      <button class="btn btn-gold" style="width:100%" onclick="document.getElementById('overlayRoot').innerHTML=''">Супер</button>
-    </div></div>`;
-  playSuccessChime();
-}
 
 function bindIosFileInput(id, onFiles){
   const attach = (inp)=>{
@@ -6716,27 +7812,16 @@ function renderRoleBadgeHtml(u){
   if (role === 'MODERATOR') return `<span class="badge b-mod">MODERATOR</span>`;
   return '';
 }
-function streakRingClass(days){
-  if (days >= 67) return 'cosmic';
-  if (days >= 30) return 'emerald';
-  if (days >= 20) return 'pink';
-  if (days >= 10) return 'blue';
-  if (days >= 3) return 'gold';
-  return '';
-}
-function renderAvatarHtml(u, size=42, showOnline=false, showStreak=true){
+function renderAvatarHtml(u, size=42, showOnline=false){
   const url = u.avatarUrl ? blobUrl(u.avatarUrl) : '';
-  const name = u.fullName || u.login || 'U';
+  const name = u.firstName || u.fullName || u.login || 'U';
   const init = esc(name.trim().slice(0,2).toUpperCase());
   const accMap = {cyan:'#0891B2,#2563EB',gold:'#D97706,#F59E0B',violet:'#7C3AED,#EC4899',emerald:'#059669,#10B981',rose:'#E11D48,#FB7185'};
   const grad = accMap[u.avatarAccent || 'cyan'] || accMap.cyan;
-  const sd = u.streakDays || 0;
-  const ring = streakRingClass(sd);
   return `<div class="av-wrap" style="width:${size}px;height:${size}px">
-    ${ring ? `<div class="av-ring ${ring}"></div>` : ''}
     ${url ? `<img class="av-circle" loading="lazy" decoding="async" src="${url}" style="width:${size}px;height:${size}px" alt="avatar" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"/>` : ''}
     <div class="av-circle" style="width:${size}px;height:${size}px;background:linear-gradient(135deg,${grad});font-size:${Math.round(size*.36)}px;${url?'display:none':''}">${init}</div>
-    ${showStreak && sd>=3 ? `<div class="av-streak-badge" style="display:inline-flex;align-items:center;gap:2px">${ic('bolt',9,'#FACC15')}${sd}</div>` : (showOnline && u.online ? `<div class="online-dot"></div>` : '')}
+    ${showOnline && u.online ? `<div class="online-dot"></div>` : ''}
   </div>`;
 }
 function renderToggleHtml(attrsStr, checked, disabled=false){
@@ -6902,62 +7987,98 @@ function startSeasonalRenderer(){
 }
 
 // ============================================================================
-// FLOATING TOP GREETING BANNER (In-place DOM updates so hide slides smoothly up)
+// FLOATING TOP GREETING BANNER + DYNAMIC ISLAND + SETTINGS SIDE HEADER
 // ============================================================================
+function _toggleIslandExpand(e){
+  if (!S.islandCollapsed) return;
+  if (e) e.stopPropagation();
+  const scroller = document.querySelector('#tabStage .screen-scroll');
+  S.islandExpandedAtScroll = scroller ? scroller.scrollTop : 0;
+  S.islandCollapsed = false;
+  syncTopGreetingBanner();
+}
+function handleStageScroll(el){
+  if (!el) return;
+  const st = el.scrollTop || 0;
+  if (S.islandExpandedAtScroll >= 0){
+    if (st - S.islandExpandedAtScroll >= 60){
+      S.islandExpandedAtScroll = -1;
+      S.islandCollapsed = true;
+      syncTopGreetingBanner();
+    } else if (st <= 16){
+      S.islandExpandedAtScroll = -1;
+    }
+    return;
+  }
+  const shouldCollapse = st >= 72;
+  if (shouldCollapse !== S.islandCollapsed){
+    S.islandCollapsed = shouldCollapse;
+    syncTopGreetingBanner();
+  }
+}
 function syncTopGreetingBanner(){
   const host = document.getElementById('topBannerHost');
   if (!host || !S.user) return;
   const u = S.user;
-  const hidden = (S.tab === 'settings') || (S.activeCaseId > 0) || !!S.activeGameKey || (S.tab === 'admin' && S.adminSection !== 'menu');
+  const inSettings = (S.tab === 'settings' && !S.activeCaseId && !S.activeGameKey);
+  const inAdminSub = (S.tab === 'admin' && S.adminSection !== 'menu');
+  const hidden = inAdminSub;
   const showDaily = u.isPremium && u.lastBonusDay !== mskTodayStr();
   const premLabel = u.isPremium ? (u.isPremiumLifetime ? 'VIP Навсегда' : 'Premium') : '';
-  const sig = `${u.id}|${u.avatarUrl||''}|${u.avatarAccent||''}|${u.streakDays||0}`;
+  const sig = `${u.id}|${u.avatarUrl||''}|${u.avatarAccent||''}|${inSettings?'s':'n'}`;
 
   let banner = document.getElementById('floatingUserBanner');
   if (!banner){
-    host.innerHTML = `<div id="floatingUserBanner" class="floating-user-banner ${hidden?'banner-hidden':''}">
-      <div class="between" style="position:relative;z-index:1;gap:10px">
-        <div class="row" style="gap:10px;flex:1;min-width:0">
-          <div id="flBannerAv" data-sig="${esc(sig)}">${renderAvatarHtml(u, 44, true, true)}</div>
-          <div class="col" style="gap:2px;min-width:0">
-            <div id="flBannerNickRow" class="row" style="gap:5px;flex-wrap:wrap"></div>
-            <div class="row" style="gap:10px">
+    host.innerHTML = `<div id="settingsSideNav" class="settings-side-nav" style="display:none">
+        <button class="icon-circle" title="Поддержка и жалобы" onclick="openSupportWindow()">${ic('headphones',18)}</button>
+        <button id="settingsGearBtn" class="icon-circle" title="Настройки" onclick="triggerGearSettingsHub()">${ic('settings',18,'#22D3EE')}</button>
+      </div>
+      <div id="floatingUserBanner" class="floating-user-banner ${hidden?'banner-hidden':''}">
+        <div class="island-dot" title="Развернуть панель"><div class="island-lens"></div></div>
+        <div class="between banner-inner" style="position:relative;z-index:1;gap:8px">
+          <div class="row" style="gap:9px;flex:1;min-width:0">
+            <div id="flBannerAv" data-sig="${esc(sig)}">${renderAvatarHtml(u, inSettings?36:44, true)}</div>
+            <div class="col" style="gap:1px;min-width:0">
+              <div id="flBannerNickRow" class="row" style="gap:5px;flex-wrap:wrap"></div>
               <div id="flBannerStars" class="banner-stars-val"></div>
-              <span id="flBannerStreak" class="muted row" style="gap:3px;font-size:11px"></span>
             </div>
           </div>
+          <div id="flBannerAction" class="row" style="gap:6px;flex-shrink:0"></div>
         </div>
-        <div id="flBannerAction" class="row" style="gap:6px;flex-shrink:0"></div>
-      </div>
-    </div>`;
+      </div>`;
     banner = document.getElementById('floatingUserBanner');
+    banner.addEventListener('click', _toggleIslandExpand);
   }
 
+  const sNav = document.getElementById('settingsSideNav');
+  if (sNav) sNav.style.display = inSettings ? 'flex' : 'none';
+  const gBtn = document.getElementById('settingsGearBtn');
+  if (gBtn) gBtn.classList.add('gear-spin');
+
   banner.classList.toggle('banner-hidden', !!hidden);
+  banner.classList.toggle('in-settings', !!inSettings && !S.islandCollapsed);
+  banner.classList.toggle('island-collapsed', !!S.islandCollapsed && !hidden);
+
   const avHost = document.getElementById('flBannerAv');
   if (avHost && avHost.getAttribute('data-sig') !== sig){
     avHost.setAttribute('data-sig', sig);
-    avHost.innerHTML = renderAvatarHtml(u, 44, true, true);
+    avHost.innerHTML = renderAvatarHtml(u, inSettings?36:44, true);
   }
   const nr = document.getElementById('flBannerNickRow');
-  const nextNick = `<span style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Привет, ${renderNickHtml(u.firstName||u.login, u.nickColor1, u.nickColor2)}</span>${renderRoleBadgeHtml(u)}${premLabel?`<span class="badge b-prem">${esc(premLabel)}</span>`:''}`;
+  const nextNick = `<span style="font-size:${inSettings?'12.5px':'13.5px'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Привет, ${renderNickHtml(u.firstName||u.login, u.nickColor1, u.nickColor2)}</span>${premLabel?`<span class="badge b-prem">${esc(premLabel)}</span>`:''}`;
   if (nr && nr.innerHTML !== nextNick) nr.innerHTML = nextNick;
 
   const stEl = document.getElementById('flBannerStars');
-  const nextStars = `${ic('star',17,'#FFD54F')}<span>${fmtStars(u.stars)}</span>`;
+  const nextStars = `${ic('star',inSettings?15:17,'#FFD54F')}<span>${fmtStars(u.stars)}</span>`;
   if (stEl && stEl.innerHTML !== nextStars) stEl.innerHTML = nextStars;
 
-  const strEl = document.getElementById('flBannerStreak');
-  const nextStreak = `${ic('bolt',12,'#FACC15')}${u.streakDays||0} дн.`;
-  if (strEl && strEl.innerHTML !== nextStreak) strEl.innerHTML = nextStreak;
-
   const actHost = document.getElementById('flBannerAction');
-  const modeKey = showDaily ? 'daily' : 'topup';
+  const modeKey = (showDaily ? 'daily' : 'topup') + (inSettings ? '_s' : '');
   if (actHost && actHost.getAttribute('data-mode') !== modeKey){
     actHost.setAttribute('data-mode', modeKey);
     actHost.innerHTML = showDaily
-      ? `<button class="daily-bubble-btn" id="bannerDailyBtn" onclick="claimDailyStarsBanner(this)">${ic('star',13,'#FFD54F')}+3</button>`
-      : `<button class="btn btn-gold btn-sm" onclick="openShopStarsWindow()">${ic('plus',13,'#110D00')}<span>Пополнить</span></button>`;
+      ? `<button class="daily-bubble-btn" id="bannerDailyBtn" onclick="event.stopPropagation();claimDailyStarsBanner(this)">${ic('star',13,'#FFD54F')}+3</button>`
+      : `<button class="btn btn-gold btn-sm" onclick="event.stopPropagation();openShopStarsWindow()">${ic('plus',13,'#110D00')}${inSettings?'':`<span>Пополнить</span>`}</button>`;
   }
 }
 async function claimDailyStarsBanner(btn){
@@ -6992,8 +8113,8 @@ function renderAuthGate(){
         <button class="seg-btn" onclick="switchAuthMode('reg',this)">Регистрация</button>
       </div>
       <div id="authFormBody" class="col" style="gap:8px">
-        <input id="auLogin" class="inp" placeholder="Логин"/>
-        <input id="auPass" type="password" class="inp" placeholder="Пароль"/>
+        <div class="field-col">${renderFieldLabel('Логин')}<input id="auLogin" class="inp" placeholder="Введите логин"/></div>
+        <div class="field-col">${renderFieldLabel('Пароль')}<input id="auPass" type="password" class="inp" placeholder="Введите пароль"/></div>
         <button class="btn btn-cyan" onclick="submitAuth('login')">Войти</button>
       </div>
       ${!disTg ? `<button class="btn btn-ghost" onclick="startTgTwoCodeAuth('LOGIN')">${ic('telegram',17,'#38BDF8')}<span>Войти через Telegram (по коду)</span></button>` : ''}
@@ -7007,8 +8128,8 @@ function switchAuthMode(m, btn){
   btn.classList.add('active');
   seg.querySelector('.seg-thumb').style.transform = m==='reg' ? 'translateX(100%)' : 'translateX(0)';
   document.getElementById('authFormBody').innerHTML = m==='login'
-    ? `<input id="auLogin" class="inp" placeholder="Логин"/><input id="auPass" type="password" class="inp" placeholder="Пароль"/><button class="btn btn-cyan" onclick="submitAuth('login')">Войти</button>`
-    : `<input id="auLogin" class="inp" placeholder="Придумайте логин (например admin)"/><input id="auPass" type="password" class="inp" placeholder="Пароль"/><input id="auFirst" class="inp" placeholder="Ваше имя"/><input id="auRef" class="inp" placeholder="Реферальный код (если есть)"/><button class="btn btn-cyan" onclick="submitAuth('reg')">Создать аккаунт</button>`;
+    ? `<div class="field-col">${renderFieldLabel('Логин')}<input id="auLogin" class="inp" placeholder="Введите логин"/></div><div class="field-col">${renderFieldLabel('Пароль')}<input id="auPass" type="password" class="inp" placeholder="Введите пароль"/></div><button class="btn btn-cyan" onclick="submitAuth('login')">Войти</button>`
+    : `<div class="field-col">${renderFieldLabel('Придумайте логин')}<input id="auLogin" class="inp" placeholder="Например: admin"/></div><div class="field-col">${renderFieldLabel('Пароль')}<input id="auPass" type="password" class="inp" placeholder="Минимум 4 символа"/></div><div class="field-col">${renderFieldLabel('Ваше имя')}<input id="auFirst" class="inp" placeholder="Как к вам обращаться"/></div><div class="field-col">${renderFieldLabel('Реферальный код (если есть)')}<input id="auRef" class="inp" placeholder="7 цифр"/></div><button class="btn btn-cyan" onclick="submitAuth('reg')">Создать аккаунт</button>`;
 }
 async function submitAuth(m){
   try{
@@ -7338,8 +8459,8 @@ function openAdEditorModal(idOrObj){
         <div class="gcard col" style="gap:8px">
           <b>1. Расположение и режим</b>
           <div class="row">
-            <select class="sel" onchange="window._adUpd('pageKey',this.value)">${AD_PAGES.map(p=>`<option value="${p.key}" ${ea.pageKey===p.key?'selected':''}>${esc(p.title)}</option>`).join('')}</select>
-            <select class="sel" onchange="window._adUpd('slotPos',this.value)">${AD_POSITIONS.map(p=>`<option value="${p.key}" ${ea.slotPos===p.key?'selected':''}>${esc(p.title)}</option>`).join('')}</select>
+            <div class="field-col" style="flex:1">${renderFieldLabel('Страница')}<select class="sel" onchange="window._adUpd('pageKey',this.value)">${AD_PAGES.map(p=>`<option value="${p.key}" ${ea.pageKey===p.key?'selected':''}>${esc(p.title)}</option>`).join('')}</select></div>
+            <div class="field-col" style="flex:1">${renderFieldLabel('Позиция')}<select class="sel" onchange="window._adUpd('slotPos',this.value)">${AD_POSITIONS.map(p=>`<option value="${p.key}" ${ea.slotPos===p.key?'selected':''}>${esc(p.title)}</option>`).join('')}</select></div>
           </div>
           <label class="between"><span>Реклама найдена (иначе: «Тут может быть ваша реклама»)</span>${renderToggleHtml(`onchange="window._adUpd('hasAd',this.checked,true)"`, ea.hasAd)}</label>
           <label class="between"><span>Показывать блок на странице</span>${renderToggleHtml(`onchange="window._adUpd('isActive',this.checked,true)"`, ea.isActive)}</label>
@@ -7347,13 +8468,13 @@ function openAdEditorModal(idOrObj){
 
         ${ea.hasAd ? `<div class="gcard col" style="gap:8px">
           <b>2. Контент рекламы</b>
-          <input class="inp" placeholder="Заголовок рекламы" value="${esc(ea.adTitle)}" oninput="window._adUpd('adTitle',this.value)"/>
-          <textarea class="txtarea" rows="2" placeholder="Описание / текст" oninput="window._adUpd('adText',this.value)">${esc(ea.adText)}</textarea>
-          <div class="row"><input class="inp" placeholder="Текст кнопки" value="${esc(ea.adCta)}" oninput="window._adUpd('adCta',this.value)"/><input class="inp" placeholder="Ссылка https://... или t.me/..." value="${esc(ea.adTargetUrl)}" oninput="window._adUpd('adTargetUrl',this.value)"/></div>
-          <div class="row"><input class="inp" placeholder="URL картинки или загрузите" value="${esc(ea.adImageUrl)}" oninput="window._adUpd('adImageUrl',this.value)"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="adStudioImgInp" class="ios-file-inp" type="file" accept="image/*"/></label></div>
+          <div class="field-col">${renderFieldLabel('Заголовок рекламы')}<input class="inp" placeholder="Например: Партнёр URBAN GIFTS" value="${esc(ea.adTitle)}" oninput="window._adUpd('adTitle',this.value)"/></div>
+          <div class="field-col">${renderFieldLabel('Описание / текст')}<textarea class="txtarea" rows="2" placeholder="Краткий текст предложения" oninput="window._adUpd('adText',this.value)">${esc(ea.adText)}</textarea></div>
+          <div class="row"><div class="field-col" style="flex:1">${renderFieldLabel('Текст кнопки')}<input class="inp" placeholder="Перейти" value="${esc(ea.adCta)}" oninput="window._adUpd('adCta',this.value)"/></div><div class="field-col" style="flex:1">${renderFieldLabel('Ссылка (https:// или t.me/)')}<input class="inp" placeholder="https://..." value="${esc(ea.adTargetUrl)}" oninput="window._adUpd('adTargetUrl',this.value)"/></div></div>
+          <div class="row" style="align-items:flex-end"><div class="field-col" style="flex:1">${renderFieldLabel('Картинка (URL или загрузка)')}<input class="inp" placeholder="https://..." value="${esc(ea.adImageUrl)}" oninput="window._adUpd('adImageUrl',this.value)"/></div><label class="ios-file-btn btn btn-ghost btn-sm" style="margin-bottom:2px">Фото<input id="adStudioImgInp" class="ios-file-inp" type="file" accept="image/*"/></label></div>
           <div class="row">
-            <select class="sel" onchange="window._adStyleUpd('imgLayout',this.value)"><option value="left" ${s.imgLayout==='left'?'selected':''}>Фото слева</option><option value="top" ${s.imgLayout==='top'?'selected':''}>Баннер сверху</option><option value="bg" ${s.imgLayout==='bg'?'selected':''}>Фон на весь блок</option></select>
-            <select class="sel" onchange="window._adStyleUpd('imgFit',this.value)"><option value="cover" ${s.imgFit==='cover'?'selected':''}>Cover (заполнить)</option><option value="contain" ${s.imgFit==='contain'?'selected':''}>Contain (целиком)</option></select>
+            <div class="field-col" style="flex:1">${renderFieldLabel('Макет фото')}<select class="sel" onchange="window._adStyleUpd('imgLayout',this.value)"><option value="left" ${s.imgLayout==='left'?'selected':''}>Фото слева</option><option value="top" ${s.imgLayout==='top'?'selected':''}>Баннер сверху</option><option value="bg" ${s.imgLayout==='bg'?'selected':''}>Фон на весь блок</option></select></div>
+            <div class="field-col" style="flex:1">${renderFieldLabel('Масштаб фото')}<select class="sel" onchange="window._adStyleUpd('imgFit',this.value)"><option value="cover" ${s.imgFit==='cover'?'selected':''}>Cover (заполнить)</option><option value="contain" ${s.imgFit==='contain'?'selected':''}>Contain (целиком)</option></select></div>
           </div>
         </div>` : ''}
 
@@ -7439,10 +8560,14 @@ function prefetchCaseImages(c){
 async function loadCasesData(){
   S._invLoading = true;
   try{
-    const [cr, ir, wr] = await Promise.all([api('/api/cases'), api('/api/inventory'), api('/api/withdrawals/my')]);
+    const [cr, ir, wr, or] = await Promise.all([
+      api('/api/cases'), api('/api/inventory'), api('/api/withdrawals/my'),
+      api('/api/cases/openings/my').catch(()=>({openings:S.caseOpenings||[]}))
+    ]);
     S.cases = cr.cases || [];
     S.inventory = ir.items || [];
     S.withdrawals = wr.withdrawals || [];
+    if (Array.isArray(or.openings)) S.caseOpenings = or.openings;
     S.cases.slice(0, 6).forEach(prefetchCaseImages);
     saveUserCache();
   }finally{ S._invLoading = false; }
@@ -7450,9 +8575,13 @@ async function loadCasesData(){
 async function refreshInventorySilently(){
   S._invLoading = true;
   try{
-    const [ir, wr] = await Promise.all([api('/api/inventory'), api('/api/withdrawals/my')]);
+    const [ir, wr, or] = await Promise.all([
+      api('/api/inventory'), api('/api/withdrawals/my'),
+      api('/api/cases/openings/my').catch(()=>({openings:S.caseOpenings||[]}))
+    ]);
     S.inventory = ir.items || [];
     S.withdrawals = wr.withdrawals || [];
+    if (Array.isArray(or.openings)) S.caseOpenings = or.openings;
     saveUserCache();
     if (document.getElementById('invModalSheet')){
       const held = (S.inventory||[]).filter(x=>x.status==='HELD');
@@ -7463,6 +8592,30 @@ async function refreshInventorySilently(){
     }
   }catch(_){}
   finally{ S._invLoading = false; }
+}
+
+function renderCaseOpeningsHistoryHtml(limit=12){
+  const list = (S.caseOpenings || []).slice(0, limit);
+  if (!list.length) return `<div class="muted">Открытий кейсов пока не было</div>`;
+  return list.map(o=>{
+    const drops = Array.isArray(o.drops) ? o.drops : [];
+    const profit = roundStars(Number(o.totalValue||0) - Number(o.totalCost||0));
+    return `<details class="gcard" style="padding:10px">
+      <summary style="list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="min-width:0">
+          <div style="font-weight:800;font-size:13px">${esc(o.caseTitle)} (${o.qty}x)</div>
+          <div class="muted" style="font-size:11px">${fmtDateTime(o.createdAt)} • Потрачено ${fmtStars(o.totalCost)} зв.</div>
+        </div>
+        <div class="col" style="align-items:flex-end;gap:2px;flex-shrink:0">
+          <span style="font-weight:900;color:${profit>=0?'#00E676':'#F8FAFC'}">+${fmtStars(o.totalValue)} зв.</span>
+          <span class="muted" style="font-size:10.5px">${drops.length} дропов</span>
+        </div>
+      </summary>
+      <div class="wrap" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)">
+        ${drops.map(d=>`<span class="badge rar-${esc(d.rarity||'COMMON')}" style="background:rgba(255,255,255,.05);border:1px solid var(--border)">${esc(d.title)} • ${fmtStars(d.starsValue)} зв.</span>`).join('')}
+      </div>
+    </details>`;
+  }).join('');
 }
 
 function renderCasesScreen(stage){
@@ -7485,24 +8638,24 @@ function renderCasesScreen(stage){
   </div>`;
   stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('cases')}
-    <div class="between">
-      <button class="icon-circle" title="Поддержка" onclick="openSupportWindow()">${ic('headphones',18)}</button>
-      <div class="h2">Кейсы</div>
-      <button class="icon-circle" title="Уведомления" onclick="openNoticesModal()">${ic('bell',18)}${S.unseenNoticeCount>0?'<span class="icon-badge-dot"></span>':''}</button>
-    </div>
+    <div class="between"><div class="h2">Кейсы</div><span class="muted" style="font-size:11px">URBAN GIFTS</span></div>
     ${renderAdZone('cases','TOP')}
-    <div class="gcard between" style="overflow:hidden">
-      <div class="row" style="position:relative;z-index:1;gap:10px">
+    <div class="gcard between" style="overflow:hidden;flex-wrap:wrap;gap:10px">
+      <div class="row" style="position:relative;z-index:1;gap:10px;flex:1;min-width:170px">
         ${ic('gift',22,'#22D3EE')}
-        <div><div style="font-weight:800;font-size:14.5px">Подарки и NFT</div><div class="muted">Выбивайте редкие дропы и звёзды</div></div>
+        <div style="min-width:0"><div style="font-weight:800;font-size:14.5px">Подарки и NFT</div><div class="muted">Выбивайте редкие дропы и звёзды</div></div>
       </div>
-      <button class="btn btn-cyan btn-sm" style="position:relative;z-index:1" onclick="openInventoryModal()">
-        ${ic('wallet',14,'#04101B')}<span>Инвентарь (${heldCount})</span>
+      <button class="btn btn-cyan btn-sm" style="position:relative;z-index:1;flex-shrink:0" onclick="openInventoryModal()">
+        ${ic('wallet',14,'#04101B')}<span>Вывод / Инвентарь (${heldCount})</span>
       </button>
     </div>
     ${renderAdZone('cases','AFTER_HEADER')}
     ${renderAdAwareBody('cases', gridHtml)}
     ${renderAdZone('cases','BETWEEN')}
+    <div class="gcard col" style="gap:8px">
+      <div class="between"><b class="row" style="gap:6px">${ic('history',15,'#22D3EE')}<span>История открытий кейсов</span></b><span class="muted">${(S.caseOpenings||[]).length}</span></div>
+      ${renderCaseOpeningsHistoryHtml(10)}
+    </div>
     ${renderAdZone('cases','BOTTOM')}
   </div>`;
 }
@@ -7512,6 +8665,8 @@ function openCaseDetail(cid){
   S.caseQty = 1;
   S.caseSpinResult = null;
   S.caseOpening = false;
+  S.islandCollapsed = false;
+  S.islandExpandedAtScroll = -1;
   const c = (S.cases||[]).find(x=>x.id===cid);
   if (c) prefetchCaseImages(c);
   render();
@@ -7550,7 +8705,7 @@ function renderCaseDetailView(stage){
     ${renderAdZone('case_detail','TOP')}
     <div class="between">
       <button class="btn btn-ghost btn-sm" onclick="S.activeCaseId=0;S.caseSpinResult=null;render()">${ic('arrowL',15)}<span>Все кейсы</span></button>
-      <button class="btn btn-cyan btn-sm" onclick="openInventoryModal()">${ic('wallet',14,'#04101B')}<span>Инвентарь (${heldCount})</span></button>
+      <button class="btn btn-cyan btn-sm" onclick="openInventoryModal()">${ic('wallet',14,'#04101B')}<span>Вывод / Инвентарь (${heldCount})</span></button>
     </div>
     ${renderAdZone('case_detail','AFTER_HEADER')}
     ${renderAdAwareBody('case_detail', mainBlock)}
@@ -7710,6 +8865,7 @@ async function spinSelectedCase(){
       renderTheaterDropOffer(S.caseSpinResult, c);
       syncTopGreetingBanner();
       api('/api/inventory').then(ir=>{ if(ir && Array.isArray(ir.items)){ S.inventory=ir.items; saveUserCache(); } }).catch(()=>{});
+      api('/api/cases/openings/my').then(or=>{ if(or && Array.isArray(or.openings)){ S.caseOpenings=or.openings; saveUserCache(); } }).catch(()=>{});
     }, landMs);
   }catch(e){
     _stopPreSpin();
@@ -7846,36 +9002,38 @@ function _renderWdHistHtml(){
   const list = S.withdrawals || [];
   if (!list.length) return `<div class="muted">Заявок пока нет</div>`;
   return list.map(w=>{
-    const kLbl = w.kind === 'GRAM' ? 'TON' : w.kind;
+    const kLbl = ruStatus(w.kind === 'GRAM' ? 'TON' : w.kind);
     return `
-    <div class="between" style="padding:7px 0;border-bottom:1px solid rgba(148,163,184,.14)">
-      <div>
+    <div class="between" style="padding:7px 0;border-bottom:1px solid rgba(148,163,184,.14);gap:8px">
+      <div style="min-width:0">
         <div style="font-weight:700;font-size:12.5px">${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв. ('+kLbl+')'))}</div>
-        <div class="muted">${esc(w.targetAddress)} ${w.adminNote?'• '+esc(w.adminNote):''}</div>
+        <div class="muted">${fmtDateTime(w.createdAt)} • ${esc(w.targetAddress)} ${w.adminNote?'• '+esc(w.adminNote):''}</div>
       </div>
-      <span class="badge ${w.status==='APPROVED'?'b-mod':(w.status==='REJECTED'?'b-admin':'b-gold')}">${esc(w.status)}</span>
+      <span class="badge ${w.status==='APPROVED'?'b-mod':(w.status==='REJECTED'?'b-admin':'b-gold')}">${esc(ruStatus(w.status))}</span>
     </div>`;
   }).join('');
 }
 function openInventoryModal(){
+  const u = S.user || {};
   const held = (S.inventory||[]).filter(x=>x.status==='HELD');
   const st = S.settings || {};
-  const spr = Number(st.starsPerRub || 1.3);
+  const spr = Number(st.starsPerRub || 1.0);
   const tonRate = Math.max(10, Number(st.tonRubRate || 250));
   const minW = Math.max(100, Number(st.minWithdrawStars || 100));
-  const minTonRub = Number(st.minWithdrawTonRub || 100);
+  const minTonRub = Number(st.minWithdrawTonRub || 200);
   const minTonStars = Math.ceil(minTonRub * spr);
   const minNft = Number(st.minWithdrawNftStars || 300);
   const nftReady = held.filter(x=>x.prizeType==='NFT_GIFT' && Number(x.starsValue||0) >= minNft);
   const nftSum = roundStars(nftReady.reduce((a,x)=>a+Number(x.starsValue||0), 0));
   const invSum = roundStars(held.reduce((a,x)=>a+Number(x.starsValue||0), 0));
-  const balStars = Number((S.user && S.user.stars) || 0);
+  const balStars = Number(u.stars || 0);
   const balRub = roundStars(balStars / spr);
   const balTon = Math.round((balRub / tonRate) * 10000) / 10000;
   const pendList = (S.withdrawals || []).filter(w=>w.status==='PENDING');
   const totalReadyStars = roundStars(balStars + nftSum);
+  const linkedTg = u.tgUsername ? ('@' + u.tgUsername) : (u.tgUserId ? ('Telegram ID ' + u.tgUserId) : '');
   openModal(`<div class="modal-sheet" id="invModalSheet"><div class="sheet-handle"></div>
-    <div class="modal-hdr"><b>Инвентарь и Вывод</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+    <div class="modal-hdr"><b>Вывод / Инвентарь</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:12px">
       <div class="gcard col" style="gap:6px;border-color:rgba(0,230,118,.42)">
         <div class="between"><b>Всего готово к выводу</b><span class="badge b-mod">${fmtStars(totalReadyStars)} зв. экв.</span></div>
@@ -7894,11 +9052,30 @@ function openInventoryModal(){
 
       <div class="gcard col" style="gap:8px">
         <b>Вывод Звёзд / TON</b>
-        <div id="wdLimitHint" class="muted">Stars от ${minW} зв. • TON от ${minTonRub} ₽ (~${minTonStars} зв.) • NFT от ${minNft} зв.</div>
-        <select id="wdKind" class="sel" onchange="window._updWdKindUi()"><option value="STARS">Звёзды в Telegram (@username)</option><option value="TON">TON на кошелёк (Tonkeeper / @wallet)</option></select>
-        <input id="wdAmt" type="number" class="inp" placeholder="Сумма в звёздах (мин. ${minW})" value="${minW}"/>
-        <input id="wdAddr" class="inp" placeholder="Telegram @username или TON-адрес"/>
-        <input id="wdNote" class="inp" placeholder="Комментарий (необязательно)"/>
+        <div id="wdLimitHint" class="muted">Звёзды от ${minW} зв. • TON от ${minTonRub} ₽ (~${minTonStars} зв.) • NFT от ${minNft} зв.</div>
+        <div class="field-col">
+          ${renderFieldLabel('Способ вывода')}
+          <select id="wdKind" class="sel" onchange="window._updWdKindUi()"><option value="STARS">Звёзды на привязанный Telegram</option><option value="TON">TON / GRAM на внешний кошелёк</option></select>
+        </div>
+        <div class="field-col">
+          ${renderFieldLabel('Сумма в звёздах')}
+          <input id="wdAmt" type="number" class="inp" placeholder="Минимум ${minW}" value="${minW}"/>
+        </div>
+        <div id="wdTgAutoBox" class="gcard" style="padding:10px;border-color:${linkedTg?'rgba(34,211,238,.45)':'rgba(239,68,68,.45)'}">
+          <div class="between">
+            <span class="muted">Получатель Telegram (авто):</span>
+            <b>${linkedTg ? esc(linkedTg) : 'Не привязан'}</b>
+          </div>
+          ${!linkedTg ? `<button class="btn btn-cyan btn-sm" style="margin-top:8px;width:100%" onclick="closeModal(true);startTgTwoCodeAuth('LINK')">Привязать Telegram сейчас</button>` : ''}
+        </div>
+        <div id="wdTonAddrWrap" class="field-col" style="display:none">
+          ${renderFieldLabel('Адрес кошелька TON / GRAM')}
+          <input id="wdAddr" class="inp" placeholder="UQ... или EQ..."/>
+        </div>
+        <div class="field-col">
+          ${renderFieldLabel('Комментарий (необязательно)')}
+          <input id="wdNote" class="inp" placeholder="Примечание к заявке"/>
+        </div>
         <button class="btn btn-emerald" onclick="submitManualWithdrawal()">Отправить заявку на вывод</button>
       </div>
 
@@ -7906,34 +9083,49 @@ function openInventoryModal(){
         <b>История заявок (${(S.withdrawals||[]).length})</b>
         <div id="wdHistBody" class="col">${_renderWdHistHtml()}</div>
       </div>
+
+      <div class="gcard col" style="gap:8px">
+        <b>История открытий кейсов (${(S.caseOpenings||[]).length})</b>
+        ${renderCaseOpeningsHistoryHtml(12)}
+      </div>
     </div>
   </div>`);
   window._updWdKindUi = ()=>{
     const k = document.getElementById('wdKind')?.value || 'STARS';
     const amtInp = document.getElementById('wdAmt');
-    const addrInp = document.getElementById('wdAddr');
+    const tgBox = document.getElementById('wdTgAutoBox');
+    const tonWrap = document.getElementById('wdTonAddrWrap');
     if (k === 'TON'){
       if (amtInp && Number(amtInp.value) < minTonStars) amtInp.value = minTonStars;
-      if (addrInp) addrInp.placeholder = 'Адрес TON-кошелька (UQ... / EQ...)';
+      if (tgBox) tgBox.style.display = 'none';
+      if (tonWrap) tonWrap.style.display = 'flex';
     } else {
       if (amtInp && Number(amtInp.value) < minW) amtInp.value = minW;
-      if (addrInp) addrInp.placeholder = 'Ваш @username в Telegram';
+      if (tgBox) tgBox.style.display = 'block';
+      if (tonWrap) tonWrap.style.display = 'none';
     }
   };
   refreshInventorySilently();
 }
 function openWithdrawNftSheet(invId, title){
+  const u = S.user || {};
+  const linkedTg = u.tgUsername ? ('@' + u.tgUsername) : (u.tgUserId ? ('Telegram ID ' + u.tgUserId) : '');
   openModal(`<div class="modal-dialog"><div class="modal-hdr"><b>Вывод NFT: ${esc(title)}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:10px">
-      <div class="muted">Укажите ваш @username или числовой Telegram ID. Если подключён шлюз юзербота, отправка произойдёт автоматически.</div>
-      <input id="wdNftAddr" class="inp" placeholder="Ваш @username в Telegram"/>
-      <input id="wdNftNote" class="inp" placeholder="Примечание (необязательно)"/>
-      <button class="btn btn-cyan" onclick="submitNftWithdrawal(${invId})">Создать заявку на вывод</button>
+      <div class="gcard" style="padding:10px;border-color:${linkedTg?'rgba(34,211,238,.45)':'rgba(239,68,68,.45)'}">
+        <div class="between"><span class="muted">Получатель (привязанный Telegram):</span><b>${linkedTg?esc(linkedTg):'Не привязан'}</b></div>
+      </div>
+      ${!linkedTg
+        ? `<div class="muted">Для автоматической отправки NFT привяжите Telegram к аккаунту.</div>
+           <button class="btn btn-cyan" onclick="closeModal(true);startTgTwoCodeAuth('LINK')">${ic('telegram',16,'#04101B')}<span>Привязать Telegram</span></button>`
+        : `<div class="field-col">${renderFieldLabel('Примечание (необязательно)')}<input id="wdNftNote" class="inp" placeholder="Комментарий к выводу"/></div>
+           <button class="btn btn-cyan" onclick="submitNftWithdrawal(${invId})">Вывести на ${esc(linkedTg)}</button>`}
     </div></div>`);
 }
 async function submitNftWithdrawal(invId){
   try{
-    const r = await api('/api/withdrawals/create', { method:'POST', body:JSON.stringify({ kind:'NFT_GIFT', inventoryId:invId, targetAddress:document.getElementById('wdNftAddr').value, note:document.getElementById('wdNftNote').value }) });
+    const noteEl = document.getElementById('wdNftNote');
+    const r = await api('/api/withdrawals/create', { method:'POST', body:JSON.stringify({ kind:'NFT_GIFT', inventoryId:invId, note: noteEl ? noteEl.value : '' }) });
     S.user = r.user; toast(r.autoExecuted ? 'NFT отправлен автоматически!' : 'Заявка на вывод NFT создана!');
     S.inventory = (S.inventory||[]).map(x=>x.id===invId ? Object.assign({},x,{status: r.autoExecuted ? 'WITHDRAWN' : 'WITHDRAW_PENDING'}) : x);
     saveUserCache();
@@ -7943,11 +9135,13 @@ async function submitNftWithdrawal(invId){
 }
 async function submitManualWithdrawal(){
   try{
+    const kind = document.getElementById('wdKind').value;
+    const targetAddress = kind === 'TON' ? (document.getElementById('wdAddr')?.value || '') : '';
     const r = await api('/api/withdrawals/create', { method:'POST', body:JSON.stringify({
-      kind: document.getElementById('wdKind').value,
+      kind,
       starsAmount: Number(document.getElementById('wdAmt').value),
-      targetAddress: document.getElementById('wdAddr').value,
-      note: document.getElementById('wdNote').value,
+      targetAddress,
+      note: document.getElementById('wdNote')?.value || '',
     }) });
     S.user = r.user; toast(r.autoExecuted ? 'Вывод выполнен автоматически!' : 'Заявка на вывод создана!');
     syncTopGreetingBanner(); openInventoryModal();
@@ -8046,11 +9240,7 @@ function renderGamesScreen(stage){
   </div>`;
   stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('games')}
-    <div class="between">
-      <button class="icon-circle" title="Поддержка" onclick="openSupportWindow()">${ic('headphones',18)}</button>
-      <div class="h2">Игры</div>
-      <button class="icon-circle" title="Уведомления" onclick="openNoticesModal()">${ic('bell',18)}${S.unseenNoticeCount>0?'<span class="icon-badge-dot"></span>':''}</button>
-    </div>
+    <div class="between"><div class="h2">Игры</div><span class="muted" style="font-size:11px">URBAN GIFTS</span></div>
     ${renderAdZone('games','TOP')}
     <div class="row" style="gap:8px">${ic('gamepad',20,'#22D3EE')}<div class="muted">Серверная генерация и мгновенный расчёт побед</div></div>
     ${renderAdZone('games','AFTER_HEADER')}
@@ -8060,7 +9250,7 @@ function renderGamesScreen(stage){
       <b>Последние раунды</b>
       ${!(S.gameHistory||[]).length?`<div class="muted">Вы ещё не играли</div>`:S.gameHistory.slice(0,10).map(h=>`
         <div class="between" style="padding:6px 0;border-bottom:1px solid rgba(148,163,184,.12)">
-          <div><div style="font-weight:700;font-size:12.5px">${esc(h.summary)}</div><div class="muted">Ставка: ${fmtStars(h.bet)} зв.</div></div>
+          <div><div style="font-weight:700;font-size:12.5px">${esc(h.summary)}</div><div class="muted">${fmtDateTime(h.createdAt)} • Ставка: ${fmtStars(h.bet)} зв.</div></div>
           <span style="font-weight:900;color:${h.payout>0?'#00E676':'#94A3B8'}">${h.payout>0?'+'+fmtStars(h.payout):'0'} зв.</span>
         </div>
       `).join('')}
@@ -8070,6 +9260,8 @@ function renderGamesScreen(stage){
 }
 function openGameView(key){
   S.activeGameKey = key;
+  S.islandCollapsed = false;
+  S.islandExpandedAtScroll = -1;
   if (!S._diceMode) S._diceMode = 'HIGH';
   if (!S._diceExact) S._diceExact = 6;
   if (!S._wheelRisk) S._wheelRisk = 'MEDIUM';
@@ -8123,7 +9315,7 @@ function renderActiveGameView(stage){
               </div>
             </div>
             <input id="minesCnt" type="range" min="1" max="15" value="${mc}" oninput="S._minesCount=Number(this.value);document.getElementById('minesCntLbl').textContent=this.value"/>
-            <input id="gBet" type="number" class="inp" value="${g.minBet}"/>
+            <div class="field-col">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${g.minBet}"/></div>
             ${_betPresetsHtml(g)}
             <button class="btn btn-cyan" onclick="minesStart()">Начать игру</button>
           </div>`}
@@ -8137,7 +9329,7 @@ function renderActiveGameView(stage){
         </div>
       </div>
       <div id="coinRes" class="muted">Выберите сторону и сделайте бросок</div>
-      <input id="gBet" type="number" class="inp" value="${g.minBet}"/>
+      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${g.minBet}"/></div>
       ${_betPresetsHtml(g)}
       <div class="row" style="width:100%">
         <button class="btn btn-gold" style="flex:1" onclick="playCoinflip('HEADS')">Орёл</button>
@@ -8154,7 +9346,7 @@ function renderActiveGameView(stage){
         ${[['LOW','1–3 (x1.88)'],['HIGH','4–6 (x1.88)'],['EVEN','Чёт (x1.88)'],['ODD','Нечет (x1.88)'],['EXACT','Точное (x5.64)']].map(([k,lbl])=>`<button type="button" class="chip ${dm===k?'active':''}" onclick="S._diceMode='${k}';render()">${lbl}</button>`).join('')}
       </div>
       ${dm==='EXACT' ? `<div class="row" style="gap:6px;width:100%">${[1,2,3,4,5,6].map(n=>`<button type="button" class="chip ${ex===n?'active':''}" style="flex:1;justify-content:center" onclick="S._diceExact=${n};render()">${n}</button>`).join('')}</div>` : ''}
-      <input id="gBet" type="number" class="inp" value="${g.minBet}"/>
+      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${g.minBet}"/></div>
       ${_betPresetsHtml(g)}
       <button class="btn btn-cyan" style="width:100%" onclick="playDiceMode()">Бросить кубик</button>
     </div>`;
@@ -8169,7 +9361,7 @@ function renderActiveGameView(stage){
       <div class="row" style="width:100%;gap:6px">
         ${[['LOW','Низкий'],['MEDIUM','Средний'],['HIGH','Высокий']].map(([k,lbl])=>`<button type="button" class="chip ${wr===k?'active':''}" style="flex:1;justify-content:center" onclick="S._wheelRisk='${k}';render()">${lbl}</button>`).join('')}
       </div>
-      <input id="gBet" type="number" class="inp" value="${Math.max(10, g.minBet)}"/>
+      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${Math.max(10, g.minBet)}"/></div>
       ${_betPresetsHtml(g)}
       <button id="wheelSpinBtn" class="btn btn-gold" style="width:100%" onclick="playWheel()">Крутить колесо</button>
     </div>`;
@@ -8383,15 +9575,8 @@ async function playCrashToggle(){
 }
 
 // ============================================================================
-// TAB 4: SETTINGS (1:1 GDZgo Profile, 4-Slot Crop, Appearance, Shop, Notices, Support)
+// TAB 4: SETTINGS (URBAN GIFTS Profile, Check-in Calendar, Gear Hub, Shop)
 // ============================================================================
-const AVATAR_ACCENTS_JS = [
-  ['cyan','#0891B2,#2563EB'],
-  ['gold','#D97706,#F59E0B'],
-  ['violet','#7C3AED,#EC4899'],
-  ['emerald','#059669,#10B981'],
-  ['rose','#E11D48,#FB7185'],
-];
 async function loadSettingsData(){
   const [ref, so] = await Promise.all([api('/api/referrals/my'), api('/api/stars/my-orders')]);
   S.referrals = ref;
@@ -8399,14 +9584,90 @@ async function loadSettingsData(){
   saveUserCache();
 }
 
+function renderCalendarBlockHtml(){
+  const u = S.user || {};
+  const st = S.settings || {};
+  const cal = st.calendar || {};
+  if (cal.enabled === false) return '';
+  const days = Array.isArray(cal.days) ? cal.days : [];
+  if (!days.length) return '';
+  const prog = u.calendarProgress || { claimedStep:0, claimedToday:false, todayActiveSec:0, todayTopupRub:0, todayGamesCount:0, todayGameBetStars:0 };
+  const stepIdx = prog.claimedStep >= days.length ? 0 : Math.max(0, Number(prog.claimedStep || 0));
+  const curDay = days[stepIdx];
+  const reqs = [];
+  if (curDay && !prog.claimedToday){
+    if (Number(curDay.minTimeSec||0) > 0){
+      const cur = Math.min(Number(curDay.minTimeSec), Number(prog.todayActiveSec||0));
+      reqs.push({ lbl:'Время в приложении', cur:`${cur}с`, need:`${curDay.minTimeSec}с`, ok: Number(prog.todayActiveSec||0) >= Number(curDay.minTimeSec) });
+    }
+    if (Number(curDay.minTopupRub||0) > 0){
+      const cur = Math.min(Number(curDay.minTopupRub), Number(prog.todayTopupRub||0));
+      reqs.push({ lbl:'Пополнение сегодня', cur:`${fmtStars(cur)} ₽`, need:`${fmtStars(curDay.minTopupRub)} ₽`, ok: Number(prog.todayTopupRub||0) >= Number(curDay.minTopupRub) });
+    }
+    if (Number(curDay.minGamesCount||0) > 0){
+      const cur = Math.min(Number(curDay.minGamesCount), Number(prog.todayGamesCount||0));
+      reqs.push({ lbl:'Игр сегодня', cur:String(cur), need:String(curDay.minGamesCount), ok: Number(prog.todayGamesCount||0) >= Number(curDay.minGamesCount) });
+    }
+    if (Number(curDay.minGameBetStars||0) > 0){
+      const cur = Math.min(Number(curDay.minGameBetStars), Number(prog.todayGameBetStars||0));
+      reqs.push({ lbl:'Оборот ставок', cur:`${fmtStars(cur)} зв.`, need:`${fmtStars(curDay.minGameBetStars)} зв.`, ok: Number(prog.todayGameBetStars||0) >= Number(curDay.minGameBetStars) });
+    }
+  }
+  const allMet = !prog.claimedToday && reqs.every(r=>r.ok);
+  return `<div class="gcard col" style="gap:9px;border-color:rgba(34,211,238,.45)">
+    <div class="between">
+      <b class="row" style="gap:7px">${ic('calendar',17,'#22D3EE')}<span>Календарь наград</span></b>
+      <span class="badge b-gold">День ${prog.claimedToday ? Math.min(days.length, Number(prog.claimedStep||0)) : (stepIdx+1)} / ${days.length}</span>
+    </div>
+    <div class="cal-grid">
+      ${days.map((d, i)=>{
+        const done = i < Number(prog.claimedStep || 0);
+        const cur = !prog.claimedToday && i === stepIdx;
+        const rType = String(d.rewardType || 'STARS').toUpperCase();
+        const rIc = rType === 'PREMIUM' ? ic('crown',16,'#FFD54F') : (rType === 'GIFT' ? ic('gift',16,'#38BDF8') : ic('star',16,'#FFD54F'));
+        return `<div class="cal-day ${done?'done':(cur?'current':'')}">
+          <span class="muted" style="font-size:10.5px;font-weight:700">День ${d.day}</span>
+          ${rIc}
+          <b style="font-size:11.5px;line-height:1.2">${esc(d.title||'Награда')}</b>
+          ${done ? `<span class="badge" style="background:rgba(0,230,118,.18);color:#00E676">Забрано</span>` : (cur ? `<span class="badge" style="background:rgba(34,211,238,.18);color:#22D3EE">Сегодня</span>` : `<span class="muted" style="font-size:10px">${ic('lock',11)}</span>`)}
+        </div>`;
+      }).join('')}
+    </div>
+    ${prog.claimedToday ? `
+      <div class="gcard between" style="padding:8px 10px;border-color:rgba(0,230,118,.4);background:rgba(0,230,118,.08)">
+        <span style="font-size:12.5px;color:#6EE7B7;font-weight:700">Награда за сегодня уже получена! Возвращайтесь завтра.</span>
+        ${ic('check',16,'#00E676')}
+      </div>
+    ` : (curDay ? `<div class="col" style="gap:7px">
+      ${reqs.length ? `<div class="col" style="gap:4px">
+        <div class="muted" style="font-size:11px">Условия дня ${curDay.day}:</div>
+        <div class="wrap" style="gap:6px">
+          ${reqs.map(q=>`<span class="badge" style="background:${q.ok?'rgba(0,230,118,.16)':'rgba(148,163,184,.14)'};color:${q.ok?'#00E676':'var(--txt2)'};border:1px solid ${q.ok?'rgba(0,230,118,.45)':'var(--border)'}">${esc(q.lbl)}: ${esc(q.cur)} / ${esc(q.need)}</span>`).join('')}
+        </div>
+      </div>` : ''}
+      <button class="btn ${allMet?'btn-emerald':'btn-cyan'} btn-sm" onclick="claimCalendarReward()">${ic('gift',15,allMet?'#03150B':'#04101B')}<span>Забрать награду: ${esc(curDay.title||'Бонус')}</span></button>
+    </div>` : '')}
+  </div>`;
+}
+
+async function claimCalendarReward(){
+  try{
+    const r = await api('/api/calendar/claim', { method:'POST' });
+    S.user = r.user;
+    saveUserCache();
+    syncTopGreetingBanner();
+    const rw = r.reward || {};
+    triggerWinCelebration('Награда календаря получена!', String(rw.title || 'Бонус зачислен'), 1.2);
+    render();
+  }catch(e){ toast((e&&e.message)||'Условия ещё не выполнены', 'err'); }
+}
+
 function renderSettingsScreen(stage){
   const u = S.user, st = S.settings || {};
-  const pct = Math.min(100, Math.round(((u.todayActiveSec||0)/180)*100));
   const stab = (S.settingsTab === 'shop') ? 'shop' : 'appearance';
   const stabIdx = stab === 'shop' ? 1 : 0;
   const refCode = (S.referrals && S.referrals.referralCode) || u.referralCode || '0000000';
   const disc = Number(st.premDiscountPct || 0);
-  const spr = st.starsPerRub || 1.3;
   const s10 = st.premStars10d || 120, s30 = st.premStars30d || 240;
   const seasons = [
     ['snow', 'Новогодний снег', st.snowEnabled],
@@ -8419,7 +9680,7 @@ function renderSettingsScreen(stage){
   const sm = getPageSurroundMeta('settings');
   const setBodyHtml = `<div class="col" style="gap:${sm.gap}px">
     <div class="row" style="gap:8px">
-      <button class="btn btn-cyan btn-sm" style="flex:1" onclick="openInventoryModal()">${ic('wallet',14,'#04101B')}<span>Инвентарь / Вывод</span></button>
+      <button class="btn btn-cyan btn-sm" style="flex:1" onclick="openInventoryModal()">${ic('wallet',14,'#04101B')}<span>Вывод / Инвентарь</span></button>
       <button class="btn btn-gold btn-sm" style="flex:1" onclick="openShopStarsWindow()">${ic('plus',14,'#110D00')}<span>Пополнить</span></button>
     </div>
 
@@ -8450,6 +9711,8 @@ function renderSettingsScreen(stage){
           <button class="btn btn-gold btn-sm" onclick="claimDailyStarsBanner(this)">+3 зв.</button>
         </div>`:''}
 
+        ${renderCalendarBlockHtml()}
+
         <div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.5)">
           <div class="between">
             <div class="row" style="gap:8px">${ic('crown',20,'#FFD54F')}<div>
@@ -8466,7 +9729,7 @@ function renderSettingsScreen(stage){
         <div class="gcard pressable between" style="border-color:rgba(34,211,238,.45)" onclick="openShopStarsWindow()">
           <div class="row" style="gap:10px">
             ${ic('star',22,'#FFD54F')}
-            <div><b>Пополнение звёзд</b><div class="muted">1 RUB = ${spr} зв. • Telegram Stars &amp; TON</div></div>
+            <div><b>Пополнение звёзд</b><div class="muted">Оплата звёздами Telegram и TON / GRAM</div></div>
           </div>
           ${ic('arrowR',16,'#22D3EE')}
         </div>
@@ -8483,7 +9746,7 @@ function renderSettingsScreen(stage){
             <button class="btn btn-cyan btn-sm" style="flex:1" onclick="openMyReferralsModal()">${ic('users',14,'#04101B')}<span>Рефералы (${(S.referrals&&S.referrals.invitedCount)||0})</span></button>
           </div>
           <div class="muted">Заработано: <b>${fmtStars(u.referralEarnedStars)} зв.</b></div>
-          ${!u.referredById ? `<div class="row"><input id="refApplyInp" class="inp" maxlength="7" placeholder="Введите 7-значный код друга"/><button class="btn btn-cyan btn-sm" onclick="applyReferralCode()">OK</button></div>` : ''}
+          ${!u.referredById ? `<div class="field-col">${renderFieldLabel('Код друга (7 цифр)')}<div class="row"><input id="refApplyInp" class="inp" maxlength="7" placeholder="Введите код друга"/><button class="btn btn-cyan btn-sm" onclick="applyReferralCode()">OK</button></div></div>` : ''}
         </div>
       </div>
     `}
@@ -8491,46 +9754,23 @@ function renderSettingsScreen(stage){
     ${renderAdZone('settings','BETWEEN')}
   </div>`;
 
-  stage.innerHTML = `<div class="screen-scroll screen-anim col" style="gap:${sm.gap}px">
+  stage.innerHTML = `<div class="screen-scroll with-settings-header screen-anim col" style="gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('settings')}
-    <div class="between" style="gap:10px">
-      <button class="icon-circle" title="Поддержка и жалобы" onclick="openSupportWindow()">${ic('headphones',18)}</button>
-      <div style="flex:1;text-align:center;min-width:0">
-        <div style="font-size:16.5px;font-weight:800">Настройки и профиль</div>
-        <div class="muted" style="font-size:11px">Профиль, оформление и приватность</div>
-      </div>
-      <button class="icon-circle" title="Уведомления" onclick="openNoticesModal()">${ic('bell',18)}${S.unseenNoticeCount>0?`<span class="icon-badge-dot">${S.unseenNoticeCount>9?'9+':S.unseenNoticeCount}</span>`:''}</button>
-    </div>
-
     ${renderAdZone('settings','TOP')}
 
-    <div class="gcard col" style="overflow:hidden;min-height:178px;padding:16px;position:relative">
-      <div class="row" style="position:relative;z-index:1;align-items:flex-start">
-        <div style="cursor:pointer" onclick="openAvatarAndStreakModal()">${renderAvatarHtml(u, 64, false, true)}</div>
-        <div style="flex:1;min-width:0">
-          <div class="row" style="gap:6px">
-            <span style="font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${renderNickHtml(u.fullName||u.login, u.nickColor1, u.nickColor2)}</span>
-            <button class="btn btn-ghost btn-sm" style="min-height:26px;padding:0 7px;flex-shrink:0" onclick="openEditNameModal()">${ic('edit',13)}</button>
-          </div>
-          <div class="muted">@${esc(u.login)} ${renderRoleBadgeHtml(u)}</div>
-          <div class="row" style="margin-top:8px;gap:6px">
-            ${AVATAR_ACCENTS_JS.map(([key, grad])=>`
-              <button title="Цвет аватара" onclick="setAvatarAccent('${key}')" style="width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,${grad});border:2px solid ${u.avatarAccent===key?'#FFFFFF':'rgba(255,255,255,.25)'};box-shadow:${u.avatarAccent===key?'0 0 8px rgba(34,211,238,.6)':'none'}"></button>
-            `).join('')}
-          </div>
+    <div class="gcard col" style="overflow:hidden;padding:15px;gap:12px">
+      <div class="row" style="gap:12px;align-items:center">
+        ${renderAvatarHtml(u, 62, false)}
+        <div class="col" style="flex:1;min-width:0;gap:3px">
+          <span style="font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${renderNickHtml(u.firstName||u.login, u.nickColor1, u.nickColor2)}</span>
+          <div class="row" style="gap:6px;flex-wrap:wrap"><span class="muted">@${esc(u.login)}</span>${renderRoleBadgeHtml(u)}</div>
         </div>
+        <button class="btn btn-ghost btn-sm" style="flex-shrink:0" onclick="openSettingsHubOverlay('profile', event)">${ic('edit',14,'#22D3EE')}<span>Изменить</span></button>
       </div>
-
-      <div class="between" style="position:relative;z-index:2;margin-top:auto;padding-top:12px;align-items:flex-end">
-        <div class="wrap" style="flex:1">
-          <span class="badge b-gold">${ic('star',12,'#FFD54F')} ${fmtStars(u.stars)}</span>
-          ${u.isPremium ? `<span class="badge b-prem">${ic('crown',12,'#FFD54F')} ${u.isPremiumLifetime?'VIP Навсегда':'PREMIUM'}</span>` : ''}
-          <button class="badge" style="background:rgba(239,68,68,.18);color:#FCA5A5;border:1px solid rgba(239,68,68,.4)" onclick="openMyWarningsModal()">${ic('alert',12,'#FCA5A5')} Предупр.: ${u.warningCount||0}/3</button>
-          <span class="badge" style="background:rgba(250,204,21,.15);color:#FACC15;cursor:pointer" onclick="openAvatarAndStreakModal()">${ic('bolt',12,'#FACC15')} ${u.streakDays||0} дн. (${pct}%)</span>
-        </div>
-        <div style="position:relative;flex-shrink:0">
-          <button class="btn btn-ghost btn-sm" id="editDropBtn" onclick="toggleEditDropdown(event)">Изменить ${ic('chevD',13)}</button>
-        </div>
+      <div class="wrap" style="gap:6px">
+        <span class="badge b-gold">${ic('star',12,'#FFD54F')} ${fmtStars(u.stars)}</span>
+        ${u.isPremium ? `<span class="badge b-prem">${ic('crown',12,'#FFD54F')} ${u.isPremiumLifetime?'VIP Навсегда':'PREMIUM'}</span>` : ''}
+        <button class="badge" style="background:rgba(239,68,68,.18);color:#FCA5A5;border:1px solid rgba(239,68,68,.4)" onclick="openMyWarningsModal()">${ic('alert',12,'#FCA5A5')} Предупр.: ${u.warningCount||0}/3</button>
       </div>
     </div>
 
@@ -8541,137 +9781,101 @@ function renderSettingsScreen(stage){
 }
 function toggleSeason(k, v){ S.localSeasons[k]=v; localStorage.setItem('carbonup_seasons', JSON.stringify(S.localSeasons)); startSeasonalRenderer(); }
 
-function closeEditDropMenu(){ const m=document.getElementById('editDropMenu'); if(m) m.remove(); }
-function toggleEditDropdown(e){
-  if (e) e.stopPropagation();
-  const old = document.getElementById('editDropMenu');
-  if (old){ old.remove(); return; }
-  const btn = document.getElementById('editDropBtn');
-  if (!btn) return;
-  const r = btn.getBoundingClientRect();
-  const pop = document.createElement('div');
-  pop.id = 'editDropMenu';
-  pop.className = 'menu-pop compact';
-  pop.style.left = Math.max(12, Math.min(window.innerWidth - 230, r.right - 220)) + 'px';
-  pop.style.top = Math.min(window.innerHeight - 280, r.bottom + 6) + 'px';
-  pop.style.right = 'auto'; pop.style.bottom = 'auto'; pop.style.zIndex = '220';
-  pop.innerHTML = `
-    <button class="menu-item" onclick="closeEditDropMenu();openEditNameModal()"><span class="row" style="gap:8px">${ic('edit',15,'#22D3EE')}<span>Имя, фамилия и цвет ника</span></span></button>
-    <button class="menu-item" onclick="closeEditDropMenu();openAvatarAndStreakModal()"><span class="row" style="gap:8px">${ic('cam',15,'#A78BFA')}<span>Фото профиля</span></span></button>
-    <button class="menu-item" onclick="closeEditDropMenu();openAccountModal()"><span class="row" style="gap:8px">${ic('user',15,'#38BDF8')}<span>Аккаунт</span></span></button>
-    <button class="menu-item" onclick="closeEditDropMenu();openAppearanceModal()"><span class="row" style="gap:8px">${ic('sparkles',15,'#FBBF24')}<span>Оформление</span></span></button>
-    <button class="menu-item" onclick="closeEditDropMenu();openPrivacyModal()"><span class="row" style="gap:8px">${ic('lock',15,'#94A3B8')}<span>Конфиденциальность</span></span></button>
-  `;
-  document.body.appendChild(pop);
+function triggerGearSettingsHub(){
+  const btn = document.getElementById('settingsGearBtn');
+  if (btn) btn.classList.add('rotated');
   setTimeout(()=>{
-    const off = (ev)=>{ if (!pop.contains(ev.target) && ev.target!==btn){ pop.remove(); document.removeEventListener('click', off); } };
-    document.addEventListener('click', off);
-  }, 10);
+    openSettingsHubOverlay(S.settingsHubSection || 'profile', btn ? { currentTarget: btn } : null);
+  }, 150);
 }
 
-async function setAvatarAccent(key){ await saveProfilePatch({ avatarAccent: key }); render(); }
-function openEditNameModal(){
-  const u = S.user;
-  let c1 = u.nickColor1 || '', c2 = u.nickColor2 || '';
-  const draw = ()=>{
-    const fn = document.getElementById('enFirst')?.value ?? (u.firstName||'');
-    const ln = document.getElementById('enLast')?.value ?? (u.lastName||'');
-    const bio = document.getElementById('enBio')?.value ?? (u.bio||'');
-    openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-      <div class="modal-hdr"><b class="row" style="gap:6px">${ic('edit',15,'#22D3EE')}<span>Имя, фамилия и цвет ника</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-      <div class="modal-body col" style="gap:9px">
-        <div class="gcard" style="text-align:center;font-size:18px">${renderNickHtml((fn+' '+ln).trim()||u.login, c1, c2)}</div>
-        <div class="row"><input id="enFirst" class="inp" placeholder="Имя" value="${esc(fn)}"/><input id="enLast" class="inp" placeholder="Фамилия" value="${esc(ln)}"/></div>
-        <input id="enBio" class="inp" placeholder="О себе (био)" value="${esc(bio)}"/>
-        <div class="muted">Цвет / начало градиента ника:</div>
-        <div class="wrap">${NICK_SWATCHES.map(sw=>`<button class="chip ${c1===sw[0]?'active':''}" onclick="window._setNickC(1,'${sw[0]}')" style="border-color:${sw[0]||'var(--border)'}">${sw[0]?`<span style="width:12px;height:12px;border-radius:50%;background:${sw[0]};display:inline-block"></span>`:''}${esc(sw[1])}</button>`).join('')}</div>
-        <div class="muted">Конец градиента (2-цветный перелив):</div>
-        <div class="wrap">${NICK_SWATCHES.map(sw=>`<button class="chip ${c2===sw[0]?'active':''}" onclick="window._setNickC(2,'${sw[0]}')">${sw[0]?`<span style="width:12px;height:12px;border-radius:50%;background:${sw[0]};display:inline-block"></span>`:''}${sw[0]?esc(sw[1]):'Однотонный'}</button>`).join('')}</div>
-        <button class="btn btn-cyan" onclick="window._saveNameNick()">Сохранить</button>
-      </div></div>`);
-    window._setNickC = (slot, hex)=>{ if(slot===1) c1=hex; else c2=hex; draw(); };
-    window._saveNameNick = async ()=>{
-      await saveProfilePatch({
-        firstName: document.getElementById('enFirst').value,
-        lastName: document.getElementById('enLast').value,
-        bio: document.getElementById('enBio').value,
-        nickColor1: c1, nickColor2: c2,
-      });
-      closeModal(); render();
-    };
-  };
-  draw();
+const HUB_SECS = [
+  { key:'profile', lbl:'Профиль', ic:'user' },
+  { key:'account', lbl:'Аккаунт', ic:'shield' },
+  { key:'appearance', lbl:'Оформление', ic:'sparkles' },
+  { key:'privacy', lbl:'Приватность', ic:'lock' },
+];
+
+function _hubOriginForElement(stageEl, srcEl){
+  if (!stageEl || !srcEl || !srcEl.getBoundingClientRect) return { ox:'50%', oy:'0%' };
+  const sr = stageEl.getBoundingClientRect();
+  const br = srcEl.getBoundingClientRect();
+  const x = Math.max(8, Math.min(sr.width - 8, (br.left + br.width/2) - sr.left));
+  const y = Math.max(0, Math.min(sr.height - 8, (br.top + br.height/2) - sr.top));
+  return { ox: Math.round(x) + 'px', oy: Math.round(y) + 'px' };
 }
 
-function openAvatarAndStreakModal(){
-  const u = S.user;
-  const pct = Math.min(100, Math.round(((u.todayActiveSec||0)/180)*100));
-  const ms = [3, 10, 20, 30, 67];
-  openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('cam',15,'#A78BFA')}<span>Фото профиля и молния</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-    <div class="modal-body col" style="align-items:center;text-align:center;gap:12px">
-      ${renderAvatarHtml(u, 94, false, true)}
-      <div class="h2 row" style="gap:6px;justify-content:center">${ic('bolt',18,'#FACC15')}<span>Серия: ${u.streakDays||0} дн.</span></div>
-      <div class="gcard col" style="width:100%;gap:6px">
-        <div class="between"><span class="muted">Сегодняшний таймер (180 сек)</span><b>${Math.min(180,u.todayActiveSec||0)} / 180с</b></div>
-        <div style="height:8px;border-radius:4px;background:var(--navy);overflow:hidden"><div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#FACC15,#22D3EE)"></div></div>
-        <div class="muted" style="text-align:left">Пороги молнии и неоновые рамки:</div>
-        <div class="wrap" style="justify-content:center">
-          ${ms.map(d=>{
-            const unlocked = (u.streakDays||0) >= d;
-            return `<button class="chip ${unlocked?'active':''}" onclick="${unlocked?`showStreakMilestoneOverlay(${d})`:`toast('Достигните серии ${d} дней')`}">${unlocked?ic('bolt',12,'#FACC15'):ic('lock',12)}<span>${d} дн.</span></button>`;
-          }).join('')}
+function renderSettingsHubContent(stageEl, originEl=null){
+  if (!stageEl) return;
+  const u = S.user || {}, st = S.settings || {};
+  const sec = S.settingsHubSection || 'profile';
+  const org = _hubOriginForElement(stageEl, originEl || document.querySelector(`#hubSegBox .seg-btn[data-sec="${sec}"]`));
+  stageEl.style.setProperty('--ox', org.ox);
+  stageEl.style.setProperty('--oy', org.oy);
+  stageEl.classList.remove('droplet-stage');
+  void stageEl.offsetWidth;
+  stageEl.classList.add('droplet-stage');
+
+  let html = '';
+  if (sec === 'profile'){
+    const fn = window._hubDraftName != null ? window._hubDraftName : (u.firstName || '');
+    const c1 = window._hubC1 != null ? window._hubC1 : (u.nickColor1 || '');
+    const c2 = window._hubC2 != null ? window._hubC2 : (u.nickColor2 || '');
+    html = `<div class="col" style="gap:11px">
+      <div class="gcard row" style="gap:12px;align-items:center">
+        ${renderAvatarHtml(u, 54, false)}
+        <div class="col" style="gap:2px;flex:1;min-width:0">
+          <b>Имя и цвет ника</b>
+          <div class="muted">Фото профиля синхронизируется автоматически из привязанного Telegram</div>
         </div>
       </div>
-      <div class="btn btn-cyan ios-file-btn" style="width:100%">${ic('cam',16,'#04101B')}<span>Загрузить новое фото профиля</span><input type="file" accept="image/*" id="avFileInp" class="ios-file-inp"/></div>
-      ${u.hasAvatar?`<button class="btn btn-danger" style="width:100%" onclick="saveProfilePatch({avatarBase64:''}).then(()=>{closeModal();render();})">Удалить фото</button>`:''}
-    </div></div>`);
-  bindIosFileInput('avFileInp', async files => {
-    const f = files[0]; if(!f) return;
-    const b64 = await fileToBase64(f);
-    await saveProfilePatch({ avatarBase64: b64 });
-    closeModal(); render();
-  });
-}
-
-function openAccountModal(){
-  const u = S.user;
-  openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('user',15,'#38BDF8')}<span>Аккаунт</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-    <div class="modal-body col" style="gap:10px">
-      <div class="gcard col" style="gap:6px">
+      <div class="gcard" style="text-align:center;font-size:19px;padding:14px">${renderNickHtml((fn||'').trim() || u.login, c1, c2)}</div>
+      <div class="gcard col" style="gap:9px">
+        <div class="field-col">${renderFieldLabel('Ваше имя')}<input id="enFirst" class="inp" maxlength="40" placeholder="Введите имя" value="${esc(fn)}" oninput="window._hubDraftName=this.value"/></div>
+        <div class="muted" style="font-size:11.5px">Цвет / начало градиента ника:</div>
+        <div class="wrap">${NICK_SWATCHES.map(sw=>`<button class="chip ${c1===sw[0]?'active':''}" onclick="window._setHubNickC(1,'${sw[0]}')" style="border-color:${sw[0]||'var(--border)'}">${sw[0]?`<span style="width:12px;height:12px;border-radius:50%;background:${sw[0]};display:inline-block"></span>`:''}${esc(sw[1])}</button>`).join('')}</div>
+        <div class="muted" style="font-size:11.5px">Конец градиента (2-цветный перелив):</div>
+        <div class="wrap">${NICK_SWATCHES.map(sw=>`<button class="chip ${c2===sw[0]?'active':''}" onclick="window._setHubNickC(2,'${sw[0]}')">${sw[0]?`<span style="width:12px;height:12px;border-radius:50%;background:${sw[0]};display:inline-block"></span>`:''}${sw[0]?esc(sw[1]):'Однотонный'}</button>`).join('')}</div>
+        <button class="btn btn-cyan" onclick="window._saveHubProfile()">Сохранить профиль</button>
+      </div>
+    </div>`;
+  } else if (sec === 'account'){
+    html = `<div class="col" style="gap:10px">
+      <div class="gcard col" style="gap:8px">
         <div class="between"><span class="muted">Логин</span><b>@${esc(u.login)}</b></div>
-        <div class="between"><span class="muted">Telegram</span><b>${u.tgUserId ? 'Привязан (ID '+u.tgUserId+')' : 'Не привязан'}</b></div>
+        <div class="between"><span class="muted">Telegram</span><b>${u.tgUserId ? ((u.tgUsername?'@'+esc(u.tgUsername)+' • ':'')+'ID '+u.tgUserId) : 'Не привязан'}</b></div>
         <div class="between"><span class="muted">Код безопасности</span><code style="color:var(--cyan);font-size:15px;font-weight:900">${esc(u.securityCode||'—')}</code></div>
+        <div class="between"><span class="muted">Предупреждения</span><button class="badge" style="background:rgba(239,68,68,.18);color:#FCA5A5;border:1px solid rgba(239,68,68,.4)" onclick="openMyWarningsModal()">${ic('alert',12,'#FCA5A5')} ${u.warningCount||0}/3</button></div>
       </div>
+      <button class="btn btn-ghost between" onclick="openNoticesModal()"><span class="row" style="gap:8px">${ic('bell',16,'#22D3EE')}<span>Уведомления</span></span>${S.unseenNoticeCount>0?`<span class="badge b-gold">${S.unseenNoticeCount} новых</span>`:`<span class="muted">Открыть</span>`}</button>
       ${u.tgUserId
-        ? `<button class="btn btn-danger" onclick="unlinkTg().then(openAccountModal)">Отвязать Telegram</button>`
-        : `<button class="btn btn-cyan" onclick="startTgTwoCodeAuth('LINK')">${ic('telegram',16,'#04101B')}<span>Привязать Telegram</span></button>`}
-      <button class="btn btn-ghost" onclick="openEditNameModal()">${ic('edit',15)}<span>Изменить имя и описание</span></button>
-      <button class="btn btn-danger" onclick="closeModal(true);doLogout()">Выйти из аккаунта</button>
-    </div></div>`);
-}
-
-function openAppearanceModal(){
-  const st = S.settings || {};
-  openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('sparkles',15,'#FBBF24')}<span>Оформление</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-    <div class="modal-body col" style="gap:10px">
-      <div class="seg-box">
-        <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(${S.localTheme==='light'?'100%':'0%'})"></div>
-        <button class="seg-btn ${S.localTheme==='dark'?'active':''}" onclick="S.localTheme='dark';localStorage.setItem('carbonup_theme','dark');applyThemeAndGlass();openAppearanceModal()">Тёмная</button>
-        <button class="seg-btn ${S.localTheme==='light'?'active':''}" onclick="S.localTheme='light';localStorage.setItem('carbonup_theme','light');applyThemeAndGlass();openAppearanceModal()">Светлая</button>
+        ? `<button class="btn btn-danger" onclick="unlinkTg().then(()=>renderSettingsHubContent(document.getElementById('settingsHubStage')))">Отвязать Telegram</button>`
+        : `<button class="btn btn-cyan" onclick="closeSettingsHubOverlay();startTgTwoCodeAuth('LINK')">${ic('telegram',16,'#04101B')}<span>Привязать Telegram</span></button>`}
+      <button class="btn btn-danger" onclick="closeSettingsHubOverlay();doLogout()">Выйти из аккаунта</button>
+    </div>`;
+  } else if (sec === 'appearance'){
+    const seasons = [
+      ['snow', 'Новогодний снег', st.snowEnabled],
+      ['halloween', 'Хэллоуин', st.halloweenEnabled],
+      ['summer', 'Лето', st.summerEnabled],
+      ['spring', 'Весна', st.springEnabled],
+      ['autumn', 'Осень', st.autumnEnabled],
+    ].filter(x=>x[2]);
+    html = `<div class="col" style="gap:10px">
+      <div class="gcard col" style="gap:8px">
+        <b>Тема приложения</b>
+        <div class="seg-box">
+          <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(${S.localTheme==='light'?'100%':'0%'})"></div>
+          <button class="seg-btn ${S.localTheme==='dark'?'active':''}" onclick="S.localTheme='dark';localStorage.setItem('carbonup_theme','dark');applyThemeAndGlass();renderSettingsHubContent(document.getElementById('settingsHubStage'),this)">Тёмная</button>
+          <button class="seg-btn ${S.localTheme==='light'?'active':''}" onclick="S.localTheme='light';localStorage.setItem('carbonup_theme','light');applyThemeAndGlass();renderSettingsHubContent(document.getElementById('settingsHubStage'),this)">Светлая</button>
+        </div>
       </div>
-      <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b>Жидкое стекло</b><div class="muted">Полупрозрачное размытие панелей</div></div>${renderToggleHtml(`onchange="S.localGlassOn=this.checked;localStorage.setItem('carbonup_glass',this.checked?'1':'0');applyThemeAndGlass()"`, S.localGlassOn&&!st.forceDisableGlassMiniApp, st.forceDisableGlassMiniApp)}</label>
-      <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b>Плавающие тумблеры и слайдеры</b><div class="muted">Зажмите и перетащите тумблер или слайдер</div></div>${renderToggleHtml(`onchange="S.localFloatingControls=this.checked;localStorage.setItem('carbonup_floating',this.checked?'1':'0');applyThemeAndGlass();openAppearanceModal()"`, S.localFloatingControls&&!st.forceDisableFloatingMiniApp, st.forceDisableFloatingMiniApp)}</label>
-    </div></div>`);
-}
-
-function openPrivacyModal(){
-  const u = S.user;
-  openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('lock',15,'#94A3B8')}<span>Конфиденциальность и пароль</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-    <div class="modal-body col" style="gap:10px">
+      <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b>Жидкое стекло</b><div class="muted">${st.forceDisableGlassMiniApp?'Принудительно отключено админом':'Полупрозрачное размытие панелей'}</div></div>${renderToggleHtml(`onchange="S.localGlassOn=this.checked;localStorage.setItem('carbonup_glass',this.checked?'1':'0');applyThemeAndGlass()"`, S.localGlassOn&&!st.forceDisableGlassMiniApp, st.forceDisableGlassMiniApp)}</label>
+      <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b>Плавающие тумблеры и слайдеры</b><div class="muted">${st.forceDisableFloatingMiniApp?'Принудительно отключено админом':'Зажмите и перетащите тумблер или слайдер'}</div></div>${renderToggleHtml(`onchange="S.localFloatingControls=this.checked;localStorage.setItem('carbonup_floating',this.checked?'1':'0');applyThemeAndGlass();render()"`, S.localFloatingControls&&!st.forceDisableFloatingMiniApp, st.forceDisableFloatingMiniApp)}</label>
+      ${seasons.length ? `<div class="muted">Сезонные эффекты:</div>` + seasons.map(([k,lbl])=>`<label class="gcard between" style="cursor:pointer"><b>${lbl}</b>${renderToggleHtml(`onchange="toggleSeason('${k}',this.checked)"`, S.localSeasons[k]!==false)}</label>`).join('') : ''}
+    </div>`;
+  } else {
+    html = `<div class="col" style="gap:10px">
       <div class="gcard col" style="gap:8px">
         <label class="between"><span>Показывать статус «В сети»</span>${renderToggleHtml(`onchange="saveProfilePatch({privacyOnline:this.checked})"`, u.privacyOnline)}</label>
         <label class="between"><span>Уведомления о выводах в Telegram</span>${renderToggleHtml(`onchange="saveProfilePatch({notifyWithdrawalsTg:this.checked})"`, u.notifyWithdrawalsTg)}</label>
@@ -8681,12 +9885,83 @@ function openPrivacyModal(){
       </div>
       <div class="gcard col" style="gap:8px">
         <b>Смена пароля</b>
-        <input id="pwOld" type="password" class="inp" placeholder="Текущий пароль"/>
-        <input id="pwNew" type="password" class="inp" placeholder="Новый пароль (от 4 символов)"/>
+        <div class="field-col">${renderFieldLabel('Текущий пароль')}<input id="pwOld" type="password" class="inp" placeholder="Введите текущий пароль"/></div>
+        <div class="field-col">${renderFieldLabel('Новый пароль (от 4 символов)')}<input id="pwNew" type="password" class="inp" placeholder="Введите новый пароль"/></div>
         <button class="btn btn-cyan" onclick="changeMyPassword()">Обновить пароль</button>
       </div>
-    </div></div>`);
+    </div>`;
+  }
+  stageEl.innerHTML = html;
+  bindFloatingInteractiveControls(stageEl);
 }
+
+window._setHubNickC = (slot, hex)=>{
+  if (slot === 1) window._hubC1 = hex;
+  else window._hubC2 = hex;
+  renderSettingsHubContent(document.getElementById('settingsHubStage'));
+};
+window._saveHubProfile = async ()=>{
+  const fnEl = document.getElementById('enFirst');
+  const firstName = fnEl ? fnEl.value : (window._hubDraftName || '');
+  await saveProfilePatch({
+    firstName,
+    nickColor1: window._hubC1 ?? (S.user?.nickColor1 || ''),
+    nickColor2: window._hubC2 ?? (S.user?.nickColor2 || ''),
+  });
+  renderSettingsHubContent(document.getElementById('settingsHubStage'));
+  render();
+};
+
+function switchSettingsHubSection(secKey, evt=null){
+  S.settingsHubSection = secKey;
+  const seg = document.getElementById('hubSegBox');
+  if (seg){
+    const idx = Math.max(0, HUB_SECS.findIndex(x=>x.key===secKey));
+    const thumb = seg.querySelector('.seg-thumb');
+    if (thumb) thumb.style.transform = `translateX(${idx*100}%)`;
+    seg.querySelectorAll('.seg-btn').forEach(b=>b.classList.toggle('active', b.getAttribute('data-sec')===secKey));
+  }
+  const srcBtn = evt && evt.currentTarget ? evt.currentTarget : document.querySelector(`#hubSegBox .seg-btn[data-sec="${secKey}"]`);
+  renderSettingsHubContent(document.getElementById('settingsHubStage'), srcBtn);
+}
+
+function openSettingsHubOverlay(initialSec='profile', evt=null){
+  closeModal(true);
+  S.settingsHubSection = HUB_SECS.some(x=>x.key===initialSec) ? initialSec : 'profile';
+  const u = S.user || {};
+  window._hubDraftName = u.firstName || '';
+  window._hubC1 = u.nickColor1 || '';
+  window._hubC2 = u.nickColor2 || '';
+
+  let el = document.getElementById('settingsHubOverlay');
+  if (!el){
+    el = document.createElement('div');
+    el.id = 'settingsHubOverlay';
+    el.className = 'settings-hub-fs';
+    document.body.appendChild(el);
+  }
+  const idx = Math.max(0, HUB_SECS.findIndex(x=>x.key===S.settingsHubSection));
+  el.innerHTML = `<div class="modal-hdr" style="padding:12px 16px">
+      <b class="row" style="gap:8px;font-size:17px">${ic('settings',18,'#22D3EE')}<span>Настройки</span></b>
+      <button class="icon-circle" onclick="closeSettingsHubOverlay()">${ic('close',16)}</button>
+    </div>
+    <div style="padding:10px 14px 4px;flex-shrink:0">
+      <div class="seg-box" id="hubSegBox">
+        <div class="seg-thumb" style="width:calc(25% - 3px);transform:translateX(${idx*100}%)"></div>
+        ${HUB_SECS.map(sc=>`<button class="seg-btn ${S.settingsHubSection===sc.key?'active':''}" data-sec="${sc.key}" style="padding:9px 4px;font-size:11.5px;gap:4px" onclick="switchSettingsHubSection('${sc.key}',event)">${ic(sc.ic,13)}<span>${sc.lbl}</span></button>`).join('')}
+      </div>
+    </div>
+    <div id="settingsHubStage" class="modal-body" style="padding:10px 14px 28px"></div>`;
+  bindFloatingInteractiveControls(el);
+  renderSettingsHubContent(document.getElementById('settingsHubStage'), evt && evt.currentTarget ? evt.currentTarget : null);
+  syncTgBackButton();
+}
+
+function openEditNameModal(){ openSettingsHubOverlay('profile'); }
+function openAccountModal(){ openSettingsHubOverlay('account'); }
+function openAppearanceModal(){ openSettingsHubOverlay('appearance'); }
+function openPrivacyModal(){ openSettingsHubOverlay('privacy'); }
+
 async function changeMyPassword(){
   const oldPassword = document.getElementById('pwOld').value;
   const newPassword = document.getElementById('pwNew').value;
@@ -8705,7 +9980,7 @@ async function openMyWarningsModal(){
       <div class="modal-body col" style="gap:8px">
         ${!list.length ? '<div class="muted" style="text-align:center;padding:20px">У вас нет активных предупреждений</div>' : list.map(w=>`
           <div class="gcard col" style="gap:4px;border-color:rgba(239,68,68,.38)">
-            <div class="between"><b>${esc(w.issuer||'Администратор')}</b><span class="muted">${new Date(w.createdAt).toLocaleDateString('ru-RU')}</span></div>
+            <div class="between"><b>${esc(w.issuer||'Администратор')}</b><span class="muted">${fmtDateTime(w.createdAt)}</span></div>
             <div>${esc(w.reason)}</div>
           </div>
         `).join('')}
@@ -8762,60 +10037,151 @@ function openShopStarsWindow(){
   const st = S.settings || {};
   const disStars = !!st.payStarsDisabledTg;
   const disTon = !!st.payGramDisabledTg;
-  const tonRate = Number(st.tonRubRate || 250);
   openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b>Пополнение баланса</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:12px">
       ${!disStars?`<div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.45)">
-        <b>Telegram Stars (XTR)</b>
-        <div class="muted">1 XTR = ${st.starsPerXtr||1.3} зв. в приложении</div>
-        <div class="row"><input id="xtrAmtInp" type="number" class="inp" value="100" min="5"/><button class="btn btn-gold" onclick="payByTgStars()">Оплатить</button></div>
+        <b class="row" style="gap:7px">${ic('star',18,'#FFD54F')}<span>Звёздами</span></b>
+        <div class="field-col">${renderFieldLabel('Сумма (XTR)')}<div class="row"><input id="xtrAmtInp" type="number" class="inp" value="100" min="5"/><button class="btn btn-gold" onclick="payByTgStars()">Оплатить</button></div></div>
         <div class="wrap">${[50,150,500,1000].map(v=>`<button class="chip" onclick="document.getElementById('xtrAmtInp').value=${v}">${v} XTR</button>`).join('')}</div>
       </div>`:''}
       ${!disTon?`<div class="gcard col" style="gap:8px;border-color:rgba(34,211,238,.45)">
-        <b>TON (Tonkeeper / @wallet / TON Wallet)</b>
-        <div class="muted">1 RUB = ${st.starsPerRub||1.3} зв. • 1 TON ≈ ${tonRate.toFixed(2)} ₽</div>
-        <div class="row"><input id="tonRubInp" type="number" class="inp" value="150" min="10"/><button class="btn btn-cyan" onclick="payByTon()">Оплатить</button></div>
+        <b class="row" style="gap:7px">${ic('wallet',18,'#22D3EE')}<span>TON / GRAM</span></b>
+        <div class="field-col">${renderFieldLabel('Сумма в рублях (₽)')}<div class="row"><input id="tonRubInp" type="number" class="inp" value="150" min="0.01" step="any"/><button class="btn btn-cyan" onclick="payByTon()">Оплатить</button></div></div>
         <div class="wrap">${[100,300,500,1000].map(v=>`<button class="chip" onclick="document.getElementById('tonRubInp').value=${v}">${v} ₽</button>`).join('')}</div>
       </div>`:''}
-      <div id="payCheckoutArea"></div>
     </div></div>`);
 }
-async function payByTgStars(){
-  try{
-    const xtr = Number(document.getElementById('xtrAmtInp').value || 100);
-    const r = await api('/api/stars/create-order', { method:'POST', body:JSON.stringify({ itemKind:'STARS', starsAmount:xtr }) });
-    if (tgApp && tgApp.openInvoice && r.invoiceUrl){
-      tgApp.openInvoice(r.invoiceUrl, async (st)=>{
-        if (st === 'paid'){
-          const b = await api('/api/bootstrap', { method:'POST', body:JSON.stringify({}) });
-          if (b.user){ S.user = b.user; saveUserCache(); syncTopGreetingBanner(); closeModal(); showPaymentSuccessOverlay('Оплата Stars прошла!', `+${fmtStars(r.creditedStars||xtr)} зв. начислены`); }
-        }
-      });
-    } else if (r.invoiceUrl){ window.open(r.invoiceUrl, '_blank'); }
-    else { toast('Счёт создан: '+r.payCode); }
-  }catch(e){ toast(e.message,'err'); }
-}
-async function payByTon(){
-  try{
-    if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
-    const rubAmount = Number(document.getElementById('tonRubInp')?.value || 150);
-    const r = await api('/api/crypto/create-order', { method:'POST', body:JSON.stringify({ itemKind:'STARS', rubAmount }) });
-    const tonAmt = r.tonAmount || r.gramAmount;
-    const area = document.getElementById('payCheckoutArea');
-    area.innerHTML = `<div class="gcard col" style="gap:9px;border-color:var(--cyan)">
-      <div class="between"><b>Счёт #${r.orderId}: ${tonAmt} TON</b><span class="badge b-gold">+${fmtStars(r.creditedStars)} зв.</span></div>
-      <div class="between"><span class="muted">Кошелёк: <code id="tonWalletTxt">${esc(r.walletAddress)}</code></span><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(r.walletAddress)}');toast('Кошелёк скопирован')">${ic('copy',13)}</button></div>
-      <div class="between"><span class="muted">Комментарий: <code>${esc(r.comment)}</code></span><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(r.comment)}');toast('Комментарий скопирован')">${ic('copy',13)}</button></div>
-      <div class="wrap" style="gap:6px">
-        <a class="btn btn-cyan btn-sm" style="flex:1" href="${esc(r.tonkeeperUrl)}" target="_blank">Tonkeeper</a>
-        <a class="btn btn-ghost btn-sm" style="flex:1" href="${esc(r.tgWalletUrl)}" target="_blank">@wallet</a>
-        <a class="btn btn-ghost btn-sm" style="flex:1" href="${esc(r.gramOpenUrl)}" target="_blank">TON Wallet</a>
-      </div>
-      <button class="btn btn-emerald" onclick="verifyTonOrder(${r.orderId})">Проверить оплату</button>
-      <div id="tonAutoPollStatus" class="muted" style="text-align:center;font-size:11.5px">Авто-проверка перевода активна...</div>
-      ${r.sandbox?`<button class="btn btn-gold btn-sm" onclick="simSandboxTon(${r.orderId})">Тестовая оплата (Sandbox)</button>`:''}
+
+function _markCheckoutPaid(msgTitle, msgSub){
+  if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
+  const fs = document.getElementById('checkoutFsOverlay');
+  if (!fs){
+    triggerWinCelebration(msgTitle, msgSub, 1.3);
+    return;
+  }
+  fs.classList.add('paid');
+  const body = document.getElementById('checkoutFsBody');
+  if (body){
+    body.innerHTML = `<div class="col" style="gap:14px;align-items:center;text-align:center;margin:auto 0;padding:18px 8px">
+      ${heroArt('paid')}
+      <div style="font-size:22px;font-weight:900;color:#ECFDF5">${esc(msgTitle)}</div>
+      <div style="font-size:14.5px;color:#A7F3D0">${esc(msgSub)}</div>
+      <button class="btn btn-emerald" style="width:100%;max-width:340px;margin-top:8px" onclick="closeCheckoutOverlay()">Готово</button>
     </div>`;
+  }
+  playSuccessChime();
+}
+
+function payViaTgWallet(){
+  const r = S._checkoutTonOrder;
+  if (!r) return;
+  const rel = String(r.tgWalletUrl || '');
+  const full = rel.startsWith('http') ? rel : (window.location.origin + rel);
+  if (tgApp && tgApp.openLink){ tgApp.openLink(full); return; }
+  window.open(full, '_blank');
+}
+
+function openCheckoutOverlay(mode, r){
+  closeModal(true);
+  if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
+  S._checkoutTonOrder = r;
+  const old = document.getElementById('checkoutFsOverlay'); if (old) old.remove();
+  const el = document.createElement('div');
+  el.id = 'checkoutFsOverlay';
+  el.className = 'checkout-fs';
+
+  if (mode === 'STARS'){
+    const xtrAmt = r.starsAmount || 100;
+    const cred = r.creditedStars || xtrAmt;
+    el.innerHTML = `<div class="modal-hdr" style="border-color:rgba(255,255,255,.12)">
+        <b class="row" style="gap:8px">${ic('star',18,'#FFD54F')}<span>Оплата звёздами #${esc(r.payCode)}</span></b>
+        <button class="icon-circle" onclick="closeCheckoutOverlay()">${ic('close',16)}</button>
+      </div>
+      <div id="checkoutFsBody" class="modal-body col" style="gap:14px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="checkout-card col" style="gap:4px">
+            <span class="muted">Получаешь</span>
+            <b style="font-size:21px;color:#FFD54F">+${fmtStars(cred)} зв.</b>
+          </div>
+          <div class="checkout-card col" style="gap:4px">
+            <span class="muted">Платишь</span>
+            <b style="font-size:21px;color:#F8FAFC">${xtrAmt} XTR</b>
+          </div>
+        </div>
+        <div class="checkout-card col" style="gap:8px">
+          <div style="font-weight:800">Безопасная оплата в Telegram</div>
+          <div class="muted">Нажмите кнопку ниже для подтверждения платежа. Зачисление происходит мгновенно после оплаты.</div>
+        </div>
+        <button class="btn" style="background:#22D3EE;color:#04101B;font-weight:900" onclick="triggerStarsCheckoutPay()">${ic('star',17,'#04101B')}<span>Оплатить ${xtrAmt} XTR</span></button>
+        <button class="btn btn-ghost" onclick="refreshStarsCheckoutBalance()">Проверить баланс</button>
+      </div>`;
+    window.triggerStarsCheckoutPay = ()=>{
+      if (tgApp && tgApp.openInvoice && r.invoiceUrl){
+        tgApp.openInvoice(r.invoiceUrl, async (status)=>{
+          if (status === 'paid'){
+            const b = await api('/api/bootstrap', { method:'POST', body:JSON.stringify({}) });
+            if (b.user){ S.user = b.user; saveUserCache(); syncTopGreetingBanner(); }
+            _markCheckoutPaid('Оплата Stars прошла!', `+${fmtStars(cred)} зв. зачислены на баланс`);
+          }
+        });
+      } else if (r.invoiceUrl){
+        window.open(r.invoiceUrl, '_blank');
+      } else {
+        toast('Счёт создан: ' + r.payCode);
+      }
+    };
+    window.refreshStarsCheckoutBalance = async ()=>{
+      const prev = Number(S.user?.stars || 0);
+      const b = await api('/api/bootstrap', { method:'POST', body:JSON.stringify({}) });
+      if (b.user){ S.user = b.user; saveUserCache(); syncTopGreetingBanner(); }
+      if (Number(S.user?.stars || 0) > prev) _markCheckoutPaid('Баланс пополнен!', `+${fmtStars(cred)} зв. на вашем счёте`);
+      else toast('Ожидание подтверждения оплаты в Telegram...');
+    };
+  } else {
+    const tonAmt = r.tonAmount || r.gramAmount;
+    el.innerHTML = `<div class="modal-hdr" style="border-color:rgba(255,255,255,.12)">
+        <b class="row" style="gap:8px">${ic('wallet',18,'#22D3EE')}<span>Оплата TON / GRAM #${r.orderId}</span></b>
+        <button class="icon-circle" onclick="closeCheckoutOverlay()">${ic('close',16)}</button>
+      </div>
+      <div id="checkoutFsBody" class="modal-body col" style="gap:12px">
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+          <div class="checkout-card col" style="gap:3px;padding:10px">
+            <span class="muted" style="font-size:11px">Получаешь</span>
+            <b style="font-size:15px;color:#FFD54F">+${fmtStars(r.creditedStars)} зв.</b>
+          </div>
+          <div class="checkout-card col" style="gap:3px;padding:10px">
+            <span class="muted" style="font-size:11px">Платишь ₽</span>
+            <b style="font-size:15px;color:#F8FAFC">${fmtStars(r.rubAmount)} ₽</b>
+          </div>
+          <div class="checkout-card col" style="gap:3px;padding:10px">
+            <span class="muted" style="font-size:11px">TON / GRAM</span>
+            <b style="font-size:15px;color:#22D3EE">${tonAmt}</b>
+          </div>
+        </div>
+
+        <div class="checkout-card col" style="gap:9px">
+          <div class="between" style="gap:8px">
+            <div class="col" style="gap:2px;min-width:0;flex:1"><span class="muted">Кошелёк получателя</span><code style="font-size:12px;word-break:break-all">${esc(r.walletAddress)}</code></div>
+            <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(r.walletAddress)}');toast('Кошелёк скопирован')">${ic('copy',14)}</button>
+          </div>
+          <div class="between" style="gap:8px">
+            <div class="col" style="gap:2px;min-width:0;flex:1"><span class="muted">Обязательный комментарий</span><code style="font-size:14px;font-weight:900;color:#22D3EE">${esc(r.comment)}</code></div>
+            <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(r.comment)}');toast('Комментарий скопирован')">${ic('copy',14)}</button>
+          </div>
+        </div>
+
+        <div class="col" style="gap:8px">
+          <a class="btn" style="background:#22D3EE;color:#04101B;font-weight:900" href="${esc(r.tonkeeperUrl)}" target="_blank">Tonkeeper</a>
+          <button class="btn" style="background:#22D3EE;color:#04101B;font-weight:900" onclick="payViaTgWallet()">Telegram кошелек</button>
+          <a class="btn" style="background:#22D3EE;color:#04101B;font-weight:900" href="${esc(r.gramOpenUrl)}" target="_blank">GRAM кошелек</a>
+        </div>
+
+        <button class="btn btn-emerald" onclick="verifyTonOrder(${r.orderId})">Проверить оплату</button>
+        ${r.sandbox?`<button class="btn btn-gold btn-sm" onclick="simSandboxTon(${r.orderId})">Тестовая оплата (Sandbox)</button>`:''}
+        <div id="tonAutoPollStatus" class="muted" style="text-align:center;font-size:12px">Ожидаем подтверждение перевода в сети TON...</div>
+      </div>`;
+
     S._tonAutoTimer = setInterval(async ()=>{
       if (!document.getElementById('tonAutoPollStatus')){
         clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; return;
@@ -8823,28 +10189,43 @@ async function payByTon(){
       try{
         const res = await api(`/api/crypto/orders/${r.orderId}/verify`, { method:'POST' });
         if (res.paid){
-          clearInterval(S._tonAutoTimer); S._tonAutoTimer = null;
-          S.user = res.user; saveUserCache(); syncTopGreetingBanner(); closeModal();
-          showPaymentSuccessOverlay('Оплата TON зачислена!', res.message);
+          S.user = res.user; saveUserCache(); syncTopGreetingBanner();
+          _markCheckoutPaid('Оплата TON зачислена!', res.message || `+${fmtStars(r.creditedStars)} зв. начислены`);
         }
       }catch(_){}
     }, 3500);
+  }
+
+  document.body.appendChild(el);
+  syncTgBackButton();
+}
+
+async function payByTgStars(){
+  try{
+    const xtr = Number(document.getElementById('xtrAmtInp').value || 100);
+    const r = await api('/api/stars/create-order', { method:'POST', body:JSON.stringify({ itemKind:'STARS', starsAmount:xtr }) });
+    openCheckoutOverlay('STARS', r);
+  }catch(e){ toast(e.message,'err'); }
+}
+async function payByTon(){
+  try{
+    const rubAmount = Number(document.getElementById('tonRubInp')?.value || 150);
+    const r = await api('/api/crypto/create-order', { method:'POST', body:JSON.stringify({ itemKind:'STARS', rubAmount }) });
+    openCheckoutOverlay('TON', r);
   }catch(e){ toast(e.message,'err'); }
 }
 async function verifyTonOrder(oid){
   const r = await api(`/api/crypto/orders/${oid}/verify`, { method:'POST' });
   if (r.paid){
-    if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
-    S.user=r.user; saveUserCache(); syncTopGreetingBanner(); closeModal();
-    showPaymentSuccessOverlay('Оплата TON зачислена!', r.message);
+    S.user=r.user; saveUserCache(); syncTopGreetingBanner();
+    _markCheckoutPaid('Оплата TON зачислена!', r.message);
   } else toast(r.message);
 }
 async function simSandboxTon(oid){
   const r = await api(`/api/crypto/orders/${oid}/sandbox-sim`, { method:'POST' });
   if (r.paid){
-    if (S._tonAutoTimer){ clearInterval(S._tonAutoTimer); S._tonAutoTimer = null; }
-    S.user=r.user; saveUserCache(); syncTopGreetingBanner(); closeModal();
-    showPaymentSuccessOverlay('Тестовая оплата прошла!', r.message);
+    S.user=r.user; saveUserCache(); syncTopGreetingBanner();
+    _markCheckoutPaid('Тестовая оплата прошла!', r.message);
   }
 }
 
@@ -8923,14 +10304,14 @@ async function openSupportWindow(defaultKind='SUPPORT', adId=0){
     <div class="modal-hdr"><b>Поддержка и жалобы</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:10px">
       <div class="gcard col" style="gap:8px">
-        <select id="supKindSel" class="sel">
+        <div class="field-col">${renderFieldLabel('Тип обращения')}<select id="supKindSel" class="sel">
           <option value="SUPPORT" ${defaultKind==='SUPPORT'?'selected':''}>Тех. вопрос / Предложение</option>
           <option value="REPORT" ${defaultKind==='REPORT'?'selected':''}>Жалоба на пользователя / ошибку</option>
           <option value="BAN_APPEAL" ${defaultKind==='BAN_APPEAL'?'selected':''}>Апелляция на блокировку</option>
           <option value="AD_COOP" ${defaultKind==='AD_COOP'?'selected':''}>Сотрудничество по рекламе</option>
-        </select>
-        <input id="supSubj" class="inp" placeholder="Тема обращения" value="${esc(defSubj)}"/>
-        <textarea id="supMsg" class="txtarea" rows="3" placeholder="Опишите ваш вопрос подробно...">${esc(defMsg)}</textarea>
+        </select></div>
+        <div class="field-col">${renderFieldLabel('Тема обращения')}<input id="supSubj" class="inp" placeholder="Краткая тема" value="${esc(defSubj)}"/></div>
+        <div class="field-col">${renderFieldLabel('Подробное описание')}<textarea id="supMsg" class="txtarea" rows="3" placeholder="Опишите ваш вопрос подробно...">${esc(defMsg)}</textarea></div>
         <div class="row" style="gap:8px">
           <label class="ios-file-btn btn btn-ghost btn-sm" style="flex:1">${ic('cam',14)}<span id="supMediaLbl">Прикрепить фото</span><input id="supMediaInp" class="ios-file-inp" type="file" accept="image/*"/></label>
           <button class="btn btn-cyan btn-sm" style="flex:1" onclick="submitSupportTicket()">Отправить</button>
@@ -8985,13 +10366,13 @@ function openTicketFullscreen(tid, isAdmin=false){
       ${t.replyText?`<div class="gcard col" style="gap:6px;border-color:rgba(16,185,129,.45)"><b>Ответ ${t.adminName?esc(t.adminName):'поддержки'}</b><div style="white-space:pre-wrap">${esc(t.replyText)}</div></div>`:'<div class="muted">Ожидает ответа оператора...</div>'}
       ${isAdmin ? `<div class="gcard col" style="gap:8px;border-color:rgba(34,211,238,.4)">
         <b>Ответ модератора / администратора</b>
-        <select id="admSupSt" class="sel">
+        <div class="field-col">${renderFieldLabel('Статус тикета')}<select id="admSupSt" class="sel">
           <option value="IN_REVIEW" ${t.status==='IN_REVIEW'?'selected':''}>На рассмотрении</option>
           <option value="APPROVED" ${t.status==='APPROVED'?'selected':''}>Одобрено / Решено</option>
           <option value="REJECTED" ${t.status==='REJECTED'?'selected':''}>Отказано</option>
           <option value="TECH_SECTION" ${t.status==='TECH_SECTION'?'selected':''}>В тех. раздел</option>
-        </select>
-        <textarea id="admSupRep" class="txtarea" rows="3" placeholder="Текст ответа пользователю...">${esc(t.replyText||'')}</textarea>
+        </select></div>
+        <div class="field-col">${renderFieldLabel('Текст ответа')}<textarea id="admSupRep" class="txtarea" rows="3" placeholder="Текст ответа пользователю...">${esc(t.replyText||'')}</textarea></div>
         <label class="between"><span>Скрыть мой ник в ответе</span>${renderToggleHtml(`id="admSupHide"`, !!S._hideSupportNick)}</label>
         <button class="btn btn-emerald" onclick="submitAdmSupportFs(${t.id})">Отправить ответ</button>
       </div>` : ''}
@@ -9040,11 +10421,12 @@ function renderAdminHubScreen(stage){
   const aCols = activeAds.some(a=>Number((a.style||{}).pushGridCols)===2) ? 2 : 1;
   const items = [
     { id:'ads', ok:can('manageAds'), ic:'sparkles', t:'Реклама и Макеты', d:'Области на любой странице, авто-адаптация и режим редактирования', col:'#22D3EE' },
-    { id:'users', ok:can('manageUsers'), ic:'users', t:'Пользователи', d:'Поиск, аудит (8 вкладок), баланс, Premium, баны', col:'#38BDF8' },
+    { id:'users', ok:can('manageUsers'), ic:'users', t:'Пользователи', d:'Поиск, аудит (9 вкладок), баланс, Premium, баны', col:'#38BDF8' },
     { id:'cases', ok:can('manageCases'), ic:'gift', t:'Кейсы и Призы', d:'Создание, редактирование дропов, веса и картинки', col:'#FFC107' },
     { id:'games', ok:can('manageGames'), ic:'gamepad', t:'Игры', d:'Доступность (Вкл / Ограничена / Скрыта), лимиты, edge', col:'#00E676' },
     { id:'withdrawals', ok:can('manageWithdrawals'), ic:'wallet', t:'Заявки на вывод', d:'Очередь на вывод, итоги и авто-отправка', col:'#F472B6' },
-    { id:'economy', ok:can('manageEconomy'), ic:'scale', t:'Экономика и Курсы', d:'Баланс -50..+50, Smart Economy, TON и курсы', col:'#38BDF8' },
+    { id:'economy', ok:can('manageEconomy'), ic:'scale', t:'Экономика и Курсы', d:'Баланс -50..+50, график прибыли, Smart Economy и курсы', col:'#38BDF8' },
+    { id:'calendar', ok:can('manageShop'), ic:'calendar', t:'Календарь наград', d:'Ежедневные задания, призы и автозаполнение с выгодой', col:'#22D3EE' },
     { id:'support', ok:can('manageSupport'), ic:'headphones', t:'Техподдержка', d:'Жалобы, тех. раздел, фото и ответы', col:'#10B981' },
     { id:'security', ok:can('manageSecurity'), ic:'key', t:'Код безопасности', d:'Поиск аккаунта по 5-значному коду', col:'#FACC15' },
     { id:'lip', ok:can('viewLipAccounts'), ic:'wifi', t:'lip-аккаунты', d:'Общие Wi-Fi сети и мультиаккаунты', col:'#FB923C' },
@@ -9061,10 +10443,8 @@ function renderAdminHubScreen(stage){
   </div>`;
   stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('admin')}
-    <div class="between">
-      <button class="icon-circle" title="Поддержка" onclick="openSupportWindow()">${ic('headphones',18)}</button>
+    <div style="text-align:center">
       <div class="h2">Админ-панель</div>
-      <button class="icon-circle" title="Уведомления" onclick="openNoticesModal()">${ic('bell',18)}${S.unseenNoticeCount>0?'<span class="icon-badge-dot"></span>':''}</button>
     </div>
     ${renderAdZone('admin','TOP')}
     ${renderAdZone('admin','AFTER_HEADER')}
@@ -9078,11 +10458,14 @@ async function openAdminSec(sec){
   S.adminSection = sec;
   S.adminSelectedUser = null;
   S._admLoading = true;
+  S.islandCollapsed = false;
+  S.islandExpandedAtScroll = -1;
   render();
   try{
     if (sec==='ads'){ await loadAdsData(true); }
     if (sec==='users'){ const r=await api('/api/mini-admin/users'); S.adminUsers=r.users||[]; }
-    if (sec==='withdrawals'){ const r=await api('/api/mini-admin/withdrawals?status=PENDING'); S.adminWithdrawals=r.withdrawals||[]; S.adminWithdrawalTotals=r.totals||null; }
+    if (sec==='withdrawals'){ const r=await api('/api/mini-admin/withdrawals?status=PENDING'); S.adminWithdrawals=r.withdrawals||[]; S.adminWithdrawalTotals=r.totals||null; S.adminGatewayStatus=r.gatewayStatus||null; }
+    if (sec==='economy'){ const r=await api('/api/mini-admin/economy/chart?days='+(S.adminEconDays||14)); S.adminEconChart=r; }
     if (sec==='support'){ const r=await api('/api/mini-admin/support'); S.adminSupport=r.tickets||[]; }
   }catch(e){ toast((e&&e.message)||'Ошибка загрузки','err'); }
   S._admLoading = false;
@@ -9096,6 +10479,7 @@ function renderAdminSubscreen(stage){
   if (S.adminSection === 'games') return renderAdminGamesSub(stage);
   if (S.adminSection === 'withdrawals') return renderAdminWithdrawalsSub(stage);
   if (S.adminSection === 'economy') return renderAdminEconomySub(stage);
+  if (S.adminSection === 'calendar') return renderAdminCalendarSub(stage);
   if (S.adminSection === 'support') return renderAdminSupportSub(stage);
   if (S.adminSection === 'security') return renderAdminSecuritySub(stage);
   if (S.adminSection === 'lip') return renderAdminLipSub(stage);
@@ -9112,40 +10496,56 @@ function adminSubShell(title, innerHtml){
 function renderAdminUsersSub(stage){
   if (S.adminSelectedUser){
     const au = S.adminSelectedUser, ad = S.adminAuditData || {};
-    const tabs = [['info','Инфо'],['inv','Инвентарь'],['games','Игры'],['wds','Выводы'],['warns','Преды'],['chg','Профиль'],['net','Онлайн/Wi-Fi'],['pay','Stars/TON']];
+    const tabs = [['info','Инфо'],['inv','Инвентарь'],['openings','Кейсы'],['games','Игры'],['wds','Выводы'],['warns','Преды'],['chg','Профиль'],['net','Онлайн/Wi-Fi'],['pay','Stars/TON']];
     let tb = '';
     if (S.adminAuditTab==='info'){
-      tb = `<div class="gcard col" style="gap:8px">
+      tb = `<div class="gcard col" style="gap:9px">
         <div class="between"><span>Баланс</span><b>${fmtStars(au.stars)} зв.</b></div>
-        <div class="row"><input id="admDeltaStars" type="number" class="inp" placeholder="+/- звёзд" value="100"/><button class="btn btn-gold btn-sm" onclick="admUserAct(${au.id},{action:'stars',delta:Number(document.getElementById('admDeltaStars').value)})">Изменить зв.</button></div>
+        <div class="field-col">${renderFieldLabel('Сумма звёзд')}<input id="admDeltaStars" type="number" class="inp" placeholder="Например 100" value="100"/></div>
+        <div class="row" style="gap:6px">
+          <button class="btn btn-danger btn-sm" style="flex:1" onclick="admUserAct(${au.id},{action:'stars',delta:-Math.abs(Number(document.getElementById('admDeltaStars').value||0))})">Списать</button>
+          <button class="btn btn-emerald btn-sm" style="flex:1" onclick="admUserAct(${au.id},{action:'stars',delta:Math.abs(Number(document.getElementById('admDeltaStars').value||0))})">Выдать</button>
+        </div>
+        <div class="row" style="gap:6px">
+          <button class="btn btn-ghost btn-sm" style="flex:1;color:#FCA5A5" onclick="admUserAct(${au.id},{action:'stars',delta:-100})">-100</button>
+          <button class="btn btn-ghost btn-sm" style="flex:1;color:#FCA5A5" onclick="admUserAct(${au.id},{action:'stars',delta:-50})">-50</button>
+          <button class="btn btn-ghost btn-sm" style="flex:1;color:#6EE7B7" onclick="admUserAct(${au.id},{action:'stars',delta:50})">+50</button>
+          <button class="btn btn-ghost btn-sm" style="flex:1;color:#6EE7B7" onclick="admUserAct(${au.id},{action:'stars',delta:100})">+100</button>
+        </div>
         <div class="wrap">
           <button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:10})">+10д Prem</button>
           <button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:30})">+30д Prem</button>
           <button class="btn btn-gold btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:-1})">Prem Навсегда</button>
           <button class="btn btn-danger btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:0})">Снять Prem</button>
         </div>
-        ${S.user.isAdmin?`<div class="row"><select id="admRoleSel" class="sel"><option value="USER" ${au.role==='USER'?'selected':''}>USER</option><option value="MODERATOR" ${au.role==='MODERATOR'?'selected':''}>MODERATOR</option><option value="ADMIN" ${au.role==='ADMIN'?'selected':''}>ADMIN</option></select><button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'role',role:document.getElementById('admRoleSel').value})">Роль</button></div>`:''}
+        ${S.user.isAdmin?`<div class="field-col">${renderFieldLabel('Роль пользователя')}<div class="row"><select id="admRoleSel" class="sel"><option value="USER" ${au.role==='USER'?'selected':''}>USER</option><option value="MODERATOR" ${au.role==='MODERATOR'?'selected':''}>MODERATOR</option><option value="ADMIN" ${au.role==='ADMIN'?'selected':''}>ADMIN</option></select><button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'role',role:document.getElementById('admRoleSel').value})">Назначить</button></div></div>`:''}
         <div class="row">
           <button class="btn btn-ghost btn-sm" onclick="admWarnPrompt(${au.id})">Пред</button>
           ${au.isBanned?`<button class="btn btn-emerald btn-sm" onclick="admUserAct(${au.id},{action:'ban',hours:-1})">Разбан</button>`:`<button class="btn btn-danger btn-sm" onclick="admBanPrompt(${au.id})">Бан</button>`}
         </div>
       </div>`;
     } else if (S.adminAuditTab==='inv'){
-      tb = (ad.inventory||[]).map(x=>`<div class="gcard between"><span>${esc(x.title)}</span><span class="muted">${fmtStars(x.starsValue)} зв. • ${x.status}</span></div>`).join('') || '<div class="muted">Пусто</div>';
+      tb = (ad.inventory||[]).map(x=>`<div class="gcard between"><div><b>${esc(x.title)}</b><div class="muted">${fmtDateTime(x.createdAt)}</div></div><span class="muted">${fmtStars(x.starsValue)} зв. • ${esc(ruStatus(x.status))}</span></div>`).join('') || '<div class="muted">Пусто</div>';
+    } else if (S.adminAuditTab==='openings'){
+      tb = (ad.caseOpenings||[]).map(o=>`<div class="gcard col" style="gap:4px">
+        <div class="between"><b>${esc(o.caseTitle)} (x${o.qty||1})</b><span class="badge b-gold">${fmtStars(o.totalCost)} -> ${fmtStars(o.totalValue)} зв.</span></div>
+        <div class="wrap" style="gap:5px">${(o.drops||[]).map(d=>`<span class="badge" style="background:rgba(34,211,238,.12);color:#22D3EE">${esc(d.title||'Приз')} (${fmtStars(d.starsValue||0)} зв.)</span>`).join('')}</div>
+        <div class="muted">${fmtDateTime(o.createdAt)}</div>
+      </div>`).join('') || '<div class="muted">Кейсы не открывались</div>';
     } else if (S.adminAuditTab==='games'){
-      tb = (ad.games||[]).map(x=>`<div class="gcard between"><span>${esc(x.summary)}</span><span>${fmtStars(x.bet)} -> ${fmtStars(x.payout)}</span></div>`).join('') || '<div class="muted">Нет игр</div>';
+      tb = (ad.games||[]).map(x=>`<div class="gcard between"><div><b>${esc(x.summary)}</b><div class="muted">${fmtDateTime(x.createdAt)}</div></div><span>${fmtStars(x.bet)} -> ${fmtStars(x.payout)}</span></div>`).join('') || '<div class="muted">Нет игр</div>';
     } else if (S.adminAuditTab==='wds'){
-      tb = (ad.withdrawals||[]).map(x=>`<div class="gcard between"><span>#${x.id} ${esc(x.giftTitle||x.starsAmount+' зв.')}</span><span>${x.status}</span></div>`).join('') || '<div class="muted">Нет выводов</div>';
+      tb = (ad.withdrawals||[]).map(x=>`<div class="gcard between"><div><b>#${x.id} ${esc(x.giftTitle||x.starsAmount+' зв.')}</b><div class="muted">${esc(ruStatus(x.kind==='GRAM'?'TON':x.kind))} • ${fmtDateTime(x.createdAt)}</div></div><span>${esc(ruStatus(x.status))}</span></div>`).join('') || '<div class="muted">Нет выводов</div>';
     } else if (S.adminAuditTab==='warns'){
-      tb = (ad.warnings||[]).map(x=>`<div class="gcard">${esc(x.reason)}</div>`).join('') || '<div class="muted">Нет предупреждений</div>';
+      tb = (ad.warnings||[]).map(x=>`<div class="gcard col" style="gap:3px"><div>${esc(x.reason)}</div><div class="muted">${fmtDateTime(x.createdAt)}</div></div>`).join('') || '<div class="muted">Нет предупреждений</div>';
     } else if (S.adminAuditTab==='chg'){
-      tb = (ad.changes||[]).map(x=>`<div class="gcard">${esc(x.field)}: ${esc(x.oldVal)} -> ${esc(x.newVal)}</div>`).join('') || '<div class="muted">Нет изменений</div>';
+      tb = (ad.changes||[]).map(x=>`<div class="gcard col" style="gap:3px"><div>${esc(x.field)}: ${esc(x.oldVal)} -> ${esc(x.newVal)}</div><div class="muted">${fmtDateTime(x.changedAt)}</div></div>`).join('') || '<div class="muted">Нет изменений</div>';
     } else if (S.adminAuditTab==='net'){
       const n = ad.network||{};
       tb = `<div class="gcard col"><div>Модель: ${esc(n.deviceModel||'-')}</div><div>ОС: ${esc(n.deviceOs||'-')}</div><div>Wi-Fi: ${esc(n.lastWifi||'-')}</div></div>`;
     } else {
-      tb = [...(ad.starsOrders||[]).map(o=>`<div class="gcard between"><span>Stars ${esc(o.payCode)}</span><span>${o.starsAmount} XTR (${o.status})</span></div>`),
-            ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><span>TON #${o.id}</span><span>${o.gramAmount} TON (${o.status})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>';
+      tb = [...(ad.starsOrders||[]).map(o=>`<div class="gcard between"><div><b>Stars ${esc(o.payCode)}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.starsAmount} XTR (${esc(ruStatus(o.status))})</span></div>`),
+            ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><div><b>TON #${o.id}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.gramAmount} TON (${esc(ruStatus(o.status))})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>';
     }
     stage.innerHTML = adminSubShell(`Аудит @${au.login}`, `
       <button class="btn btn-ghost btn-sm" onclick="S.adminSelectedUser=null;render()">Назад к списку</button>
@@ -9155,10 +10555,10 @@ function renderAdminUsersSub(stage){
     return;
   }
   stage.innerHTML = adminSubShell('Пользователи', `
-    <div class="row"><input id="admUserQ" class="inp" placeholder="Поиск по логину, имени, ID, коду"/><button class="btn btn-cyan btn-sm" onclick="searchAdmUsers()">Найти</button></div>
+    <div class="field-col">${renderFieldLabel('Поиск пользователя')}<div class="row"><input id="admUserQ" class="inp" placeholder="Логин, имя, ID или код"/><button class="btn btn-cyan btn-sm" onclick="searchAdmUsers()">Найти</button></div></div>
     ${S._admLoading && !(S.adminUsers||[]).length ? '<div class="gcard muted" style="text-align:center;padding:24px">Загрузка списка пользователей...</div>' :
     (S.adminUsers||[]).map(u=>`<div class="gcard pressable between" onclick="openAdmAudit(${u.id})">
-      <div><b>@${esc(u.login)}</b> ${renderRoleBadgeHtml(u)}<div class="muted">${esc(u.fullName)} • ${fmtStars(u.stars)} зв.</div></div>
+      <div><b>@${esc(u.login)}</b> ${renderRoleBadgeHtml(u)}<div class="muted">${esc(u.firstName||u.fullName)} • ${fmtStars(u.stars)} зв.</div></div>
       ${ic('arrowR',16)}
     </div>`).join('')}
   `);
@@ -9204,35 +10604,35 @@ function openAdmCaseEditor(cid){
     openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
       <div class="modal-hdr"><b>${ec.id?'Редактор кейса':'Новый кейс'}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
       <div class="modal-body col" style="gap:8px">
-        <input class="inp" placeholder="Название" value="${esc(ec.title)}" oninput="window._editCase.title=this.value"/>
-        <input class="inp" placeholder="Описание" value="${esc(ec.subtitle)}" oninput="window._editCase.subtitle=this.value"/>
+        <div class="field-col">${renderFieldLabel('Название кейса')}<input class="inp" placeholder="Название" value="${esc(ec.title)}" oninput="window._editCase.title=this.value"/></div>
+        <div class="field-col">${renderFieldLabel('Описание кейса')}<input class="inp" placeholder="Описание" value="${esc(ec.subtitle)}" oninput="window._editCase.subtitle=this.value"/></div>
         <div class="row">
-          <label style="flex:1"><div class="muted">Цена кейса (зв.)</div><input type="number" class="inp" value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value)"/></label>
-          <label style="flex:1"><div class="muted">Скидка на подарки (%)</div><input type="number" min="0" max="60" class="inp" value="${ec.priceDiscountPct??15}" oninput="window._setCaseDisc(this.value)"/></label>
-          <label style="flex:1"><div class="muted">Бейдж</div><input class="inp" placeholder="VIP/ХИТ" value="${esc(ec.badgeText||'')}" oninput="window._editCase.badgeText=this.value"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('Цена (зв.)')}<input type="number" class="inp" value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value)"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('Скидка подарков (%)')}<input type="number" min="0" max="60" class="inp" value="${ec.priceDiscountPct??15}" oninput="window._setCaseDisc(this.value)"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('Бейдж')}<input class="inp" placeholder="VIP/ХИТ" value="${esc(ec.badgeText||'')}" oninput="window._editCase.badgeText=this.value"/></label>
         </div>
-        <div class="row"><input class="inp" placeholder="URL или загрузите фото" value="${esc(ec.imageUrl)}" oninput="window._editCase.imageUrl=this.value"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="admCaseImg" class="ios-file-inp" type="file" accept="image/*"/></label></div>
+        <div class="field-col">${renderFieldLabel('Изображение (URL или файл)')}<div class="row"><input class="inp" placeholder="URL или загрузите фото" value="${esc(ec.imageUrl)}" oninput="window._editCase.imageUrl=this.value"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="admCaseImg" class="ios-file-inp" type="file" accept="image/*"/></label></div></div>
         <div class="between"><b>Призы (${ec.prizes.length})</b><button class="btn btn-cyan btn-sm" onclick="window._addCasePrize()">+ Приз</button></div>
         <div class="muted" style="font-size:11px">Цены подарков берутся с TG / Fragment / MRKT с учётом скидки кейса (-${ec.priceDiscountPct??15}%) и блокируются от ручного искажения.</div>
         ${ec.prizes.map((p,i)=>{
           const isGift = p.prizeType === 'NFT_GIFT' || p.prizeType === 'REGULAR_GIFT';
           return `<div class="gcard col" style="gap:5px;padding:8px">
           <div class="row">
-            <select class="sel" onchange="window._setPrizeType(${i},this.value)">
+            <div class="field-col" style="flex:1">${renderFieldLabel('Тип')}<select class="sel" onchange="window._setPrizeType(${i},this.value)">
               <option value="NFT_GIFT" ${p.prizeType==='NFT_GIFT'?'selected':''}>NFT подарок</option>
               <option value="REGULAR_GIFT" ${p.prizeType==='REGULAR_GIFT'?'selected':''}>Обычный подарок</option>
               <option value="STARS" ${p.prizeType==='STARS'?'selected':''}>Звёзды</option>
               <option value="PREMIUM" ${p.prizeType==='PREMIUM'?'selected':''}>Premium (-1 = Навсегда)</option>
-            </select>
-            <select class="sel" onchange="window._applyPreset(${i},this.value)">
+            </select></div>
+            <div class="field-col" style="flex:1">${renderFieldLabel('Пресет')}<select class="sel" onchange="window._applyPreset(${i},this.value)">
               <option value="">Пресет подарка...</option>
               ${GIFT_PRESETS.map(g=>`<option value="${g.slug}" ${p.giftSlug===g.slug?'selected':''}>${esc(g.title)} (${fmtStars(_mktStars(g.slug,g.stars,ec.priceDiscountPct))} зв.)</option>`).join('')}
-            </select>
+            </select></div>
           </div>
-          <div class="row">
-            <input class="inp" placeholder="Название" value="${esc(p.title)}" oninput="window._editCase.prizes[${i}].title=this.value"/>
-            <input type="number" class="inp" style="max-width:88px;${isGift?'opacity:.65':''}" title="${isGift?'Авто-цена TG/MRKT':'Звёзд'}" value="${p.starsValue}" ${isGift?'disabled':''} oninput="window._editCase.prizes[${i}].starsValue=Number(this.value)"/>
-            <input type="number" class="inp" style="max-width:74px" title="Вес" value="${p.weight}" oninput="window._editCase.prizes[${i}].weight=Number(this.value)"/>
+          <div class="row" style="align-items:flex-end">
+            <div class="field-col" style="flex:1">${renderFieldLabel('Название')}<input class="inp" placeholder="Название" value="${esc(p.title)}" oninput="window._editCase.prizes[${i}].title=this.value"/></div>
+            <div class="field-col" style="max-width:88px">${renderFieldLabel('Цена')}<input type="number" class="inp" style="${isGift?'opacity:.65':''}" title="${isGift?'Авто-цена TG/MRKT':'Звёзд'}" value="${p.starsValue}" ${isGift?'disabled':''} oninput="window._editCase.prizes[${i}].starsValue=Number(this.value)"/></div>
+            <div class="field-col" style="max-width:74px">${renderFieldLabel('Вес')}<input type="number" class="inp" title="Вес" value="${p.weight}" oninput="window._editCase.prizes[${i}].weight=Number(this.value)"/></div>
             <button class="btn btn-danger btn-sm" onclick="window._editCase.prizes.splice(${i},1);window._redrawCaseModal()">X</button>
           </div>
         </div>`;
@@ -9266,16 +10666,16 @@ async function delAdmCase(cid){ if(!confirm('Удалить кейс?'))return; 
 function renderAdminGamesSub(stage){
   stage.innerHTML = adminSubShell('Управление играми', (S.games||[]).map(g=>`<div class="gcard col" style="gap:8px">
     <div class="between"><b>${esc(g.title)} (${esc(g.gameKey)})</b>
-      <select id="gmSt_${g.gameKey}" class="sel" style="max-width:155px">
+      <div class="field-col" style="max-width:165px">${renderFieldLabel('Статус')}<select id="gmSt_${g.gameKey}" class="sel">
         <option value="ENABLED" ${g.statusTag==='ENABLED'?'selected':''}>Включена</option>
         <option value="RESTRICTED" ${g.statusTag==='RESTRICTED'?'selected':''}>Ограничена</option>
         <option value="HIDDEN" ${g.statusTag==='HIDDEN'?'selected':''}>Скрыта</option>
-      </select>
+      </select></div>
     </div>
     <div class="row">
-      <input id="gmMin_${g.gameKey}" type="number" class="inp" title="Мин. ставка" value="${g.minBet}"/>
-      <input id="gmMax_${g.gameKey}" type="number" class="inp" title="Макс. ставка" value="${g.maxBet}"/>
-      <input id="gmEdge_${g.gameKey}" type="number" class="inp" title="House Edge %" value="${g.houseEdgePct}"/>
+      <div class="field-col" style="flex:1">${renderFieldLabel('Мин. ставка')}<input id="gmMin_${g.gameKey}" type="number" class="inp" value="${g.minBet}"/></div>
+      <div class="field-col" style="flex:1">${renderFieldLabel('Макс. ставка')}<input id="gmMax_${g.gameKey}" type="number" class="inp" value="${g.maxBet}"/></div>
+      <div class="field-col" style="flex:1">${renderFieldLabel('Edge %')}<input id="gmEdge_${g.gameKey}" type="number" class="inp" value="${g.houseEdgePct}"/></div>
     </div>
     <button class="btn btn-cyan btn-sm" onclick="saveAdmGame('${esc(g.gameKey)}','${esc(g.title)}','${esc(g.subtitle)}','${esc(g.imageUrl)}')">Сохранить</button>
   </div>`).join(''));
@@ -9293,24 +10693,55 @@ async function saveAdmGame(k, title, subtitle, imageUrl){
 
 function renderAdminWithdrawalsSub(stage){
   const list = S.adminWithdrawals || [];
-  const tot = S.adminWithdrawalTotals || { pendingCount:list.length, pendingStars:0, pendingRub:0, pendingTon:0 };
-  const totCard = `<div class="gcard col" style="gap:5px;border-color:rgba(255,193,7,.45)">
+  const tot = S.adminWithdrawalTotals || { pendingCount:list.length, pendingStars:0, pendingRub:0, pendingTon:0, byKind:{} };
+  const bk = tot.byKind || {};
+  const gw = S.adminGatewayStatus || {};
+  const stK = bk.STARS || { count:0, stars:0, rub:0 };
+  const tonK = bk.TON || { count:0, stars:0, rub:0, ton:0 };
+  const nftK = bk.NFT_GIFT || { count:0, stars:0, rub:0 };
+  const totCard = `<div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.45)">
     <div class="between"><b>Всего готово к выводу</b><span class="badge b-gold">${tot.pendingCount} заявок</span></div>
     <div class="between"><span class="muted">Общая сумма</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtStars(tot.pendingRub)} ₽ • ${Number(tot.pendingTon||0).toFixed(4)} TON</b></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap;font-size:11px">
+      <span class="badge b-gold">Звёзды: ${stK.count} (${fmtStars(stK.stars)} зв.)</span>
+      <span class="badge b-cyan">TON: ${tonK.count} (${Number(tonK.ton||0).toFixed(3)} TON)</span>
+      <span class="badge b-purple">NFT: ${nftK.count} (${fmtStars(nftK.stars)} зв.)</span>
+    </div>
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:2px">
+      <button class="btn btn-cyan btn-sm" style="flex:1;min-width:130px" ${list.length?'':'disabled'} onclick="openBatchAutoPayoutModal()">${ic('bolt',14,'#04101B')} Вывести все (Авто)</button>
+      <button class="btn btn-emerald btn-sm" style="flex:1;min-width:110px" ${list.length?'':'disabled'} onclick="bulkResolveAdmWd('APPROVED')">${ic('check',14,'#04150A')} Одобрить все</button>
+      <button class="btn btn-danger btn-sm" style="flex:1;min-width:110px" ${list.length?'':'disabled'} onclick="bulkResolveAdmWd('REJECTED')">${ic('close',14,'#fff')} Отклонить все</button>
+    </div>
+    <div class="between" style="padding-top:4px;border-top:1px solid var(--border);font-size:11px;gap:6px;flex-wrap:wrap">
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <span class="badge ${gw.botApiReady?'b-green':'b-red'}">Бот (@${esc(gw.botUsername||'urbangiftsbot')})</span>
+        <span class="badge ${gw.telethonReady||gw.nftWebhookReady?'b-green':'b-gold'}">NFT ${gw.telethonReady||gw.nftWebhookReady?'готов':'нужен Userbot'}</span>
+        <span class="badge ${gw.tonWebhookReady?'b-green':'b-gold'}">TON ${gw.tonWebhookReady?'готов':'нужен шлюз'}</span>
+      </div>
+      <button class="btn btn-ghost btn-sm" style="padding:4px 9px;font-size:11px" onclick="openAutoPayoutGuideModal()">Что нужно?</button>
+    </div>
   </div>`;
   const empty = S._admLoading ? '<div class="gcard muted" style="text-align:center;padding:24px">Загрузка заявок...</div>' : '<div class="gcard muted">Ожидающих заявок нет</div>';
-  stage.innerHTML = adminSubShell('Заявки на вывод', totCard + (!list.length ? empty : list.map(w=>`
-    <div class="gcard col" style="gap:8px">
-      <div class="between"><b>#${w.id} • @${esc(w.userLogin)}</b><span class="badge b-gold">${esc(w.kind==='GRAM'?'TON':w.kind)}</span></div>
+  stage.innerHTML = adminSubShell('Заявки на вывод', totCard + (!list.length ? empty : list.map(w=>{
+    const profRub = Number(w.profitScoreRub || 0);
+    const profCol = profRub >= 0 ? '#00E676' : '#FCA5A5';
+    return `<div class="gcard col" style="gap:8px">
+      <div class="between">
+        <b>#${w.id} • @${esc(w.userLogin)}</b>
+        <div class="row" style="gap:5px">
+          <span class="badge" style="background:rgba(0,230,118,.14);color:${profCol}">Принёс: ${profRub>=0?'+':''}${fmtStars(profRub)} ₽</span>
+          <span class="badge b-gold">${esc(ruStatus(w.kind==='GRAM'?'TON':w.kind))}</span>
+        </div>
+      </div>
       <div>${esc(w.giftTitle || (fmtStars(w.starsAmount)+' зв.'))} (${fmtStars(w.rubEquiv||0)} ₽ / ${Number(w.tonEquiv||w.gramEquiv||0).toFixed(4)} TON) -> <code>${esc(w.targetAddress)}</code></div>
-      ${w.userNote?`<div class="muted">Примечание: ${esc(w.userNote)}</div>`:''}
+      <div class="muted">${fmtDateTime(w.createdAt)}${w.userNote?` • Примечание: ${esc(w.userNote)}`:''}</div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
         <button class="btn btn-cyan btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'AUTO')">Авто-вывод</button>
         <button class="btn btn-emerald btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'APPROVED')">Одобрить</button>
         <button class="btn btn-danger btn-sm" style="flex:1" onclick="resolveAdmWd(${w.id},'REJECTED')">Отклонить</button>
       </div>
-    </div>
-  `).join('')));
+    </div>`;
+  }).join('')));
 }
 async function resolveAdmWd(id, decision){
   try{
@@ -9319,6 +10750,187 @@ async function resolveAdmWd(id, decision){
     toast(decision==='AUTO' ? ('Авто-выплата отправлена: '+(r.autoTxRef||'OK')) : 'Заявка обработана');
     openAdminSec('withdrawals');
   }catch(e){ toast((e&&e.message)||'Ошибка вывода','err'); }
+}
+async function bulkResolveAdmWd(decision){
+  const list = S.adminWithdrawals || [];
+  if (!list.length){ toast('Нет ожидающих заявок'); return; }
+  const q = decision === 'APPROVED'
+    ? `Одобрить ВСЕ ${list.length} заявок вручную?`
+    : `Отклонить ВСЕ ${list.length} заявок и вернуть средства/подарки игрокам?`;
+  if (!confirm(q)) return;
+  try{
+    const note = prompt(decision==='APPROVED'?'Общий комментарий (необязательно):':'Общая причина отказа:', '') || '';
+    const r = await api('/api/mini-admin/withdrawals/bulk-resolve', {
+      method:'POST',
+      body: JSON.stringify({ decision, adminNote: note }),
+    });
+    toast(`Обработано заявок: ${r.processedCount||0}`);
+    openAdminSec('withdrawals');
+  }catch(e){ toast((e&&e.message)||'Ошибка массовой обработки','err'); }
+}
+
+function _computeBatchAutoPlan(){
+  const list = (S.adminWithdrawals || []).filter(w=>w.status==='PENDING');
+  const unit = (document.getElementById('batchUnitSel')||{}).value || 'STARS';
+  const rawBudget = Math.max(0, Number((document.getElementById('batchBudgetInp')||{}).value || 0));
+  const spr = Math.max(0.0001, Number((S.settings||{}).starsPerRub || 1.3));
+  const budgetStars = unit === 'RUB' ? (rawBudget * spr) : rawBudget;
+  const allowPartial = !!((document.getElementById('batchPartialChk')||{}).checked);
+  const incStars = !!((document.getElementById('batchKindStars')||{}).checked);
+  const incTon = !!((document.getElementById('batchKindTon')||{}).checked);
+  const incNft = !!((document.getElementById('batchKindNft')||{}).checked);
+  const filtered = list.filter(w=>{
+    const k = String(w.kind||'').toUpperCase();
+    if (k==='STARS') return incStars;
+    if (k==='TON' || k==='GRAM') return incTon;
+    return incNft;
+  }).slice().sort((a,b)=>(Number(b.profitScoreStars||0)-Number(a.profitScoreStars||0)) || (Number(a.createdAt||0)-Number(b.createdAt||0)) || (a.id-b.id));
+
+  let rem = budgetStars;
+  const selected = [];
+  const skipped = [];
+  for (const w of filtered){
+    const amt = Number(w.starsAmount || 0);
+    const k = String(w.kind||'').toUpperCase();
+    if (rem + 1e-6 >= amt){
+      selected.push({ w, payStars: amt, partial: false });
+      rem = Math.max(0, rem - amt);
+    } else if (allowPartial && rem >= 1 && (k==='STARS' || k==='TON' || k==='GRAM')){
+      selected.push({ w, payStars: Math.round(rem*100)/100, partial: true });
+      rem = 0;
+    } else {
+      skipped.push(w);
+    }
+  }
+  return { selected, skipped, budgetStars, spr };
+}
+
+function recalcBatchAutoPreview(){
+  const box = document.getElementById('batchAutoPreview');
+  if (!box) return;
+  const { selected, skipped, spr } = _computeBatchAutoPlan();
+  const selStars = selected.reduce((s,x)=>s+x.payStars, 0);
+  const selRub = Math.round((selStars / spr) * 100) / 100;
+  const gw = S.adminGatewayStatus || {};
+  const warns = [];
+  if (selected.some(x=>x.w.kind==='NFT_GIFT') && !gw.telethonReady && !gw.nftWebhookReady) warns.push('Для NFT нужен Userbot (API ID/Hash/Session) или NFT шлюз.');
+  if (selected.some(x=>x.w.kind==='TON' || x.w.kind==='GRAM') && !gw.tonWebhookReady) warns.push('Для TON/GRAM нужен шлюз отправки TON.');
+  if (selected.some(x=>x.w.kind==='STARS') && !gw.starsWebhookReady) warns.push('Для вывода звёзд на баланс нужен шлюз AUTO_PAYOUT_WEBHOOK.');
+
+  box.innerHTML = `
+    <div class="gcard col" style="gap:6px;border-color:rgba(34,211,238,.4)">
+      <div class="between"><b>Попадут в авто-вывод: ${selected.length} заявок</b><b style="color:var(--cyan)">${fmtStars(selStars)} зв. (~${fmtStars(selRub)} ₽)</b></div>
+      <div class="muted" style="font-size:11px">Сортировка по прибыли от игрока (сначала самые доходные). Останутся в очереди: ${skipped.length}.</div>
+      ${warns.length ? `<div class="muted" style="color:#FDE047;font-size:11px">${warns.map(esc).join(' ')}</div>` : ''}
+    </div>
+    <div class="col" style="gap:6px;max-height:220px;overflow-y:auto">
+      ${!selected.length ? '<div class="muted" style="text-align:center;padding:12px">Увеличьте сумму или выберите типы заявок</div>' : selected.map((x, idx)=>`
+        <div class="gcard between" style="padding:8px 10px">
+          <div>
+            <b>#${x.w.id} @${esc(x.w.userLogin)}</b>
+            <span class="muted" style="font-size:11px"> • ${idx===0?'Топ-1 ':''}принёс ${Number(x.w.profitScoreRub||0)>=0?'+':''}${fmtStars(x.w.profitScoreRub||0)} ₽</span>
+            <div class="muted" style="font-size:11px">${esc(x.w.giftTitle || ruStatus(x.w.kind==='GRAM'?'TON':x.w.kind))} -> ${esc(x.w.targetAddress)}</div>
+          </div>
+          <span class="badge ${x.partial?'b-gold':'b-green'}">${fmtStars(x.payStars)} зв.${x.partial?' (часть)':''}</span>
+        </div>
+      `).join('')}
+    </div>`;
+  const btn = document.getElementById('batchExecBtn');
+  if (btn) btn.disabled = !selected.length;
+}
+
+function setBatchBudgetPct(pct){
+  const list = (S.adminWithdrawals || []).filter(w=>w.status==='PENDING');
+  const totStars = list.reduce((s,w)=>s+Number(w.starsAmount||0), 0);
+  const unit = (document.getElementById('batchUnitSel')||{}).value || 'STARS';
+  const spr = Math.max(0.0001, Number((S.settings||{}).starsPerRub || 1.3));
+  const val = unit==='RUB' ? Math.round((totStars / spr) * pct) / 100 : Math.round(totStars * pct) / 100;
+  const inp = document.getElementById('batchBudgetInp');
+  if (inp){ inp.value = val; recalcBatchAutoPreview(); }
+}
+
+function openBatchAutoPayoutModal(){
+  const list = (S.adminWithdrawals || []).filter(w=>w.status==='PENDING');
+  if (!list.length){ toast('Нет ожидающих заявок'); return; }
+  const tot = S.adminWithdrawalTotals || { pendingCount:list.length, pendingStars:0, pendingRub:0, pendingTon:0 };
+  const defBudget = Math.round(Number(tot.pendingStars || list.reduce((s,w)=>s+Number(w.starsAmount||0),0)) * 100) / 100;
+  openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
+    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('bolt',16,'#22D3EE')}<span>Авто-вывод по бюджету</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+    <div class="modal-body col" style="gap:10px">
+      <div class="gcard col" style="gap:4px">
+        <div class="between"><span>Всего в заявках (${list.length} шт.)</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtStars(tot.pendingRub)} ₽</b></div>
+        <div class="muted" style="font-size:11px">Если бюджета меньше, чем сумма всех заявок, система отдаст приоритет игрокам, которые принесли проекту больше прибыли.</div>
+      </div>
+      <div class="row" style="gap:8px">
+        <div class="field-col" style="flex:1">${renderFieldLabel('Сумма лимита (бюджет)')}<input id="batchBudgetInp" type="number" step="any" min="0" class="inp" value="${defBudget}" oninput="recalcBatchAutoPreview()"/></div>
+        <div class="field-col" style="width:128px">${renderFieldLabel('Валюта лимита')}<select id="batchUnitSel" class="sel" onchange="setBatchBudgetPct(100)"><option value="STARS">Звёзды (зв.)</option><option value="RUB">Рубли (₽)</option></select></div>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="chip" onclick="setBatchBudgetPct(25)">25%</button>
+        <button class="chip" onclick="setBatchBudgetPct(50)">50%</button>
+        <button class="chip" onclick="setBatchBudgetPct(75)">75%</button>
+        <button class="chip" onclick="setBatchBudgetPct(100)">Все 100%</button>
+      </div>
+      <div class="gcard col" style="gap:7px">
+        <label class="between"><span>Включить заявки на Звёзды</span>${renderToggleHtml('id="batchKindStars" onchange="recalcBatchAutoPreview()"', true)}</label>
+        <label class="between"><span>Включить заявки на TON / GRAM</span>${renderToggleHtml('id="batchKindTon" onchange="recalcBatchAutoPreview()"', true)}</label>
+        <label class="between"><span>Включить NFT / Подарки</span>${renderToggleHtml('id="batchKindNft" onchange="recalcBatchAutoPreview()"', true)}</label>
+        <label class="between"><span>Частично добивать остаток (зв. / TON)</span>${renderToggleHtml('id="batchPartialChk" onchange="recalcBatchAutoPreview()"', true)}</label>
+      </div>
+      <div id="batchAutoPreview" class="col" style="gap:8px"></div>
+      <button id="batchExecBtn" class="btn btn-cyan btn-lg" onclick="executeBatchAutoPayout()">Запустить авто-вывод выбранных</button>
+    </div></div>`);
+  setTimeout(recalcBatchAutoPreview, 30);
+}
+
+async function executeBatchAutoPayout(){
+  const { selected, budgetStars } = _computeBatchAutoPlan();
+  if (!selected.length){ toast('Нет выбранных заявок','err'); return; }
+  const btn = document.getElementById('batchExecBtn');
+  if (btn){ btn.disabled = true; btn.textContent = 'Отправка...'; }
+  try{
+    const items = selected.map(x=>({ id: x.w.id, starsAmount: x.payStars }));
+    const r = await api('/api/mini-admin/withdrawals/bulk-resolve', {
+      method:'POST',
+      body: JSON.stringify({
+        decision:'AUTO_BATCH',
+        budgetStars,
+        allowPartial: !!((document.getElementById('batchPartialChk')||{}).checked),
+        items,
+      }),
+    });
+    const okC = Number(r.succeededCount || 0);
+    const failC = Number(r.failedCount || 0);
+    const firstErr = (r.failed && r.failed[0] && r.failed[0].reason) ? (' • ' + r.failed[0].reason) : '';
+    closeModal();
+    if (okC > 0 && !failC) toast(`Успешно отправлено: ${okC} на ${fmtStars(r.paidStarsSum||0)} зв.`);
+    else if (okC > 0) toast(`Отправлено: ${okC}, не прошло: ${failC}${firstErr}`, 'err');
+    else toast(`Не удалось отправить (${failC})${firstErr}`, 'err');
+    openAdminSec('withdrawals');
+  }catch(e){
+    toast((e&&e.message)||'Ошибка авто-вывода','err');
+    if (btn){ btn.disabled = false; btn.textContent = 'Запустить авто-вывод выбранных'; }
+  }
+}
+
+function openAutoPayoutGuideModal(){
+  const gw = S.adminGatewayStatus || {};
+  openModal(`<div class="modal-dialog">
+    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('wrench',16,'#22D3EE')}<span>Что нужно для авто-вывода</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+    <div class="modal-body col" style="gap:9px;line-height:1.45">
+      <div class="gcard col" style="gap:4px">
+        <div class="between"><b>1. Обычные подарки (Bot API)</b><span class="badge ${gw.botApiReady?'b-green':'b-red'}">${gw.botApiReady?'Бот подключён':'Нужен токен'}</span></div>
+        <div class="muted">Нужны только Stars на балансе бота @${esc(gw.botUsername||'urbangiftsbot')} и актуальный ID подарка в настройках кейса.</div>
+      </div>
+      <div class="gcard col" style="gap:4px">
+        <div class="between"><b>2. NFT-подарки (Userbot аккаунт)</b><span class="badge ${gw.telethonReady||gw.nftWebhookReady?'b-green':'b-gold'}">${gw.telethonReady||gw.nftWebhookReady?'Готов':'Не настроен'}</span></div>
+        <div class="muted">Боты не могут владеть NFT напрямую. Нужен рабочий Telegram-аккаунт с NFT и 25 зв. на комиссию, данные с my.telegram.org (API ID + API Hash) и строка сессии (TG_USERBOT_SESSION), либо NFT_PAYOUT_WEBHOOK.</div>
+      </div>
+      <div class="gcard col" style="gap:4px">
+        <div class="between"><b>3. Вывод TON / GRAM и Stars</b><span class="badge ${gw.tonWebhookReady?'b-green':'b-gold'}">${gw.tonWebhookReady?'Готов':'Нужен шлюз'}</span></div>
+        <div class="muted">Для отправки TON/GRAM или Stars укажите адрес вашего платёжного скрипта в переменных сервера TON_PAYOUT_WEBHOOK / AUTO_PAYOUT_WEBHOOK и секрет AUTO_PAYOUT_SECRET.</div>
+      </div>
+    </div></div>`);
 }
 
 function _biasLabelMeta(b){
@@ -9338,21 +10950,92 @@ function onMasterBiasSlide(val){
   const lbl = document.getElementById('ecMasterBiasLbl');
   if (lbl){ const m = _biasLabelMeta(b); lbl.textContent = m.txt; lbl.style.color = m.col; }
 }
+function _renderEconomyChartCard(){
+  const ch = S.adminEconChart;
+  if (!ch){
+    return `<div class="gcard col" style="gap:8px;border-color:rgba(34,211,238,.35)">
+      <div class="between"><b class="row" style="gap:6px">${ic('chart',16,'#22D3EE')}<span>График прибыли</span></b><button class="btn btn-ghost btn-sm" onclick="changeAdmEconDays(${S.adminEconDays||14})">Загрузить</button></div>
+      <div class="muted">Загрузка истории доходов и расходов...</div>
+    </div>`;
+  }
+  const pts = ch.points || [];
+  const totIn = pts.reduce((a,p)=>a+Number(p.inflow||0), 0);
+  const totOut = pts.reduce((a,p)=>a+Number(p.outflow||0), 0);
+  const net = totIn - totOut;
+  const maxVal = Math.max(10, ...pts.map(p=>Math.max(Number(p.inflow||0), Number(p.outflow||0))));
+  const W = 330, H = 112, padB = 18, padT = 8, plotH = H - padB - padT;
+  const stepX = pts.length ? (W - 12) / pts.length : W;
+  const bars = pts.map((p, i)=>{
+    const x0 = 6 + i * stepX;
+    const bw = Math.max(2, (stepX - 3) / 2);
+    const hIn = Math.round((Number(p.inflow||0) / maxVal) * plotH);
+    const hOut = Math.round((Number(p.outflow||0) / maxVal) * plotH);
+    return `<rect x="${x0.toFixed(1)}" y="${(H-padB-hIn).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1,hIn)}" rx="1.5" fill="#00E676" fill-opacity=".85"/>
+      <rect x="${(x0+bw+1).toFixed(1)}" y="${(H-padB-hOut).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1,hOut)}" rx="1.5" fill="#EF4444" fill-opacity=".85"/>`;
+  }).join('');
+  const netPts = pts.map((p, i)=>{
+    const cx = 6 + i * stepX + stepX / 2;
+    const cy = H - padB - Math.max(0, Math.min(plotH, ((Number(p.net||0) + maxVal) / (2 * maxVal)) * plotH));
+    return `${cx.toFixed(1)},${cy.toFixed(1)}`;
+  }).join(' ');
+  const recent = (ch.recent || []).slice(0, 12);
+  return `<div class="gcard col" style="gap:9px;border-color:rgba(34,211,238,.4)">
+    <div class="between">
+      <b class="row" style="gap:6px">${ic('chart',16,'#22D3EE')}<span>График прибыли (${ch.days||14}д)</span></b>
+      <div class="row" style="gap:4px">${[7,14,30].map(d=>`<button class="chip ${(S.adminEconDays||14)===d?'active':''}" style="min-height:28px;padding:3px 9px" onclick="changeAdmEconDays(${d})">${d}д</button>`).join('')}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+      <div class="gcard col" style="padding:8px;gap:2px"><span class="muted" style="font-size:10.5px">Заработок</span><b style="color:#00E676">+${fmtStars(totIn)} зв.</b></div>
+      <div class="gcard col" style="padding:8px;gap:2px"><span class="muted" style="font-size:10.5px">Потери</span><b style="color:#EF4444">-${fmtStars(totOut)} зв.</b></div>
+      <div class="gcard col" style="padding:8px;gap:2px"><span class="muted" style="font-size:10.5px">Прибыль</span><b style="color:${net>=0?'#22D3EE':'#EF4444'}">${net>=0?'+':''}${fmtStars(net)} зв.</b></div>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:124px;background:rgba(7,10,17,.45);border-radius:14px;padding:4px 0">
+      <line x1="6" y1="${H-padB}" x2="${W-6}" y2="${H-padB}" stroke="rgba(148,163,184,.35)" stroke-width="1"/>
+      ${bars}
+      ${pts.length>1 ? `<polyline points="${netPts}" fill="none" stroke="#22D3EE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+    </svg>
+    <div class="between muted" style="font-size:10.5px">
+      <span>${pts.length?esc(pts[0].label):''}</span>
+      <span>${pts.length>2?esc(pts[Math.floor(pts.length/2)].label):''}</span>
+      <span>${pts.length?esc(pts[pts.length-1].label):''}</span>
+    </div>
+    ${recent.length ? `<div class="col" style="gap:5px;max-height:200px;overflow-y:auto">
+      <div class="muted" style="font-size:11px">Последние операции кассы:</div>
+      ${recent.map(ev=>`<div class="between" style="font-size:11.5px;padding:5px 8px;border-radius:10px;background:rgba(148,163,184,.08)">
+        <div class="col" style="gap:1px;min-width:0"><span><b>${esc(ruStatus(ev.sourceType))}</b> ${ev.userLogin?'@'+esc(ev.userLogin):''}</span><span class="muted" style="font-size:10.5px">${fmtDateTime(ev.createdAt)}${ev.note?' • '+esc(ev.note):''}</span></div>
+        <b style="color:${ev.direction==='INFLOW'?'#00E676':'#EF4444'};flex-shrink:0">${ev.direction==='INFLOW'?'+':'-'}${fmtStars(ev.starsAmount)} зв.</b>
+      </div>`).join('')}
+    </div>` : ''}
+  </div>`;
+}
+async function changeAdmEconDays(days){
+  S.adminEconDays = days;
+  try{
+    S.adminEconChart = await api('/api/mini-admin/economy/chart?days=' + days);
+    render();
+  }catch(e){ toast(e.message,'err'); }
+}
+
 function renderAdminEconomySub(stage){
   const st = S.settings || {};
   const curEdge = Number(st.houseEdgePct ?? 12);
   const curBoost = Math.max(-50, Math.min(50, Number(st.luckyWinBoostPct ?? 0)));
   const bm = _biasLabelMeta(curBoost);
-  const updTime = st.ratesUpdatedAt ? new Date(st.ratesUpdatedAt).toLocaleString('ru-RU') : '—';
-  const giftUpdTime = st.giftPricesUpdatedAt ? new Date(st.giftPricesUpdatedAt).toLocaleString('ru-RU') : '—';
+  const updTime = st.ratesUpdatedAt ? fmtDateTime(st.ratesUpdatedAt) : '—';
+  const giftUpdTime = st.giftPricesUpdatedAt ? fmtDateTime(st.giftPricesUpdatedAt) : '—';
+  if (!S.adminEconChart && !S._admChartFetching){
+    S._admChartFetching = true;
+    api('/api/mini-admin/economy/chart?days='+(S.adminEconDays||14)).then(r=>{ S.adminEconChart=r; S._admChartFetching=false; if(S.tab==='admin'&&S.adminSection==='economy') render(); }).catch(()=>{ S._admChartFetching=false; });
+  }
   stage.innerHTML = adminSubShell('Экономика и курсы', `
+    ${_renderEconomyChartCard()}
     <div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.35)">
       <div class="between"><span>Приход (ставки / пополнения)</span><b style="color:var(--emerald)">+${fmtStars(st.economyTotalIn)} зв.</b></div>
       <div class="between"><span>Расход (выигрыши / выводы)</span><b style="color:var(--red)">-${fmtStars(st.economyTotalOut)} зв.</b></div>
       <div class="between"><span>Текущий резерв банка</span><b style="color:var(--gold2)">${fmtStars(st.economyReserve)} зв.</b></div>
       <div class="between"><span>Smart Pool (отдача игрокам)</span><b style="color:var(--cyan)">${fmtStars(st.smartPoolStars)} зв.</b></div>
-      <label class="col" style="gap:4px">
-        <div class="muted">Ручная корректировка резерва (зв.)</div>
+      <label class="field-col">
+        ${renderFieldLabel('Ручная корректировка резерва (зв.)')}
         <input id="ecReserve" type="number" step="1" class="inp" value="${Number(st.economyReserve||0)}"/>
       </label>
     </div>
@@ -9370,12 +11053,12 @@ function renderAdminEconomySub(stage){
         ${renderToggleHtml(`id="ecSyncAllGames"`, true)}
       </label>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Комиссия площадки %</div><input id="ecEdge" type="number" step="0.5" class="inp" value="${curEdge}"/></label>
-        <label style="flex:1"><div class="muted">Буст побед (-50..+50)</div><input id="ecBoost" type="number" min="-50" max="50" step="1" class="inp" value="${curBoost}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Комиссия площадки %')}<input id="ecEdge" type="number" step="0.5" class="inp" value="${curEdge}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Буст побед (-50..+50)')}<input id="ecBoost" type="number" min="-50" max="50" step="1" class="inp" value="${curBoost}"/></label>
       </div>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Макс. выплата от банка (0.1–0.9)</div><input id="ecRatio" type="number" step="0.05" class="inp" value="${st.maxPayoutRatio??0.4}"/></label>
-        <label style="flex:1"><div class="muted">Защита кассы (мин. резерв зв.)</div><input id="ecMinRes" type="number" class="inp" value="${st.minReserveStars??250}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Макс. выплата от банка (0.1–0.9)')}<input id="ecRatio" type="number" step="0.05" class="inp" value="${st.maxPayoutRatio??0.4}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Защита кассы (мин. резерв зв.)')}<input id="ecMinRes" type="number" class="inp" value="${st.minReserveStars??250}"/></label>
       </div>
     </div>
 
@@ -9386,8 +11069,8 @@ function renderAdminEconomySub(stage){
       </label>
       <div class="muted" style="font-size:11.5px">Автоматически держит заданную маржу дома, управляет пулом возврата и подкручивает мягкий зацеп новичкам/убыточным.</div>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Маржа дома (1–50%)</div><input id="ecSmartMargin" type="number" min="1" max="50" step="1" class="inp" value="${st.smartHouseMarginPct??25}"/></label>
-        <label style="flex:1"><div class="muted">Шанс зацепа % (0–80%)</div><input id="ecSmartBait" type="number" min="0" max="80" step="1" class="inp" value="${st.smartBaitChancePct??20}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Маржа дома (1–50%)')}<input id="ecSmartMargin" type="number" min="1" max="50" step="1" class="inp" value="${st.smartHouseMarginPct??25}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Шанс зацепа % (0–80%)')}<input id="ecSmartBait" type="number" min="0" max="80" step="1" class="inp" value="${st.smartBaitChancePct??20}"/></label>
       </div>
     </div>
 
@@ -9397,37 +11080,37 @@ function renderAdminEconomySub(stage){
         <span class="badge b-gold">${esc(st.ratesSource||'Биржа')}</span>
       </div>
       <div class="between" style="font-size:13px"><span>1 TON сейчас:</span><b style="color:var(--emerald)">${Number(st.tonRubRate||250).toFixed(2)} ₽</b></div>
-      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)}</div>
+      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)} • Мин. вывод TON: 200 ₽</div>
       <label class="between">
         <span style="font-size:13px">Авто-обновление курса с интернета</span>
         ${renderToggleHtml(`id="ecGramAuto"`, st.gramAutoRate !== false)}
       </label>
       <button class="btn btn-ghost btn-sm" onclick="refreshLiveRatesAdmin()">${ic('refresh',15,'#22D3EE')}<span>Обновить курс TON и цены подарков</span></button>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">1 TON в рублях (₽)</div><input id="ecTonRub" type="number" step="0.5" class="inp" value="${st.tonRubRate||250}"/></label>
-        <label style="flex:1"><div class="muted">Звёзд сайта за 1 ₽</div><input id="ecSpr" type="number" step="0.1" class="inp" value="${st.starsPerRub||1.3}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('1 TON в рублях (₽)')}<input id="ecTonRub" type="number" step="0.5" class="inp" value="${st.tonRubRate||250}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 ₽ (от 0.0001)')}<input id="ecSpr" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerRub??1.3}"/></label>
       </div>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Звёзд сайта за 1 TG Star</div><input id="ecSpx" type="number" step="0.1" class="inp" value="${st.starsPerXtr||1.3}"/></label>
-        <label style="flex:1"><div class="muted">Мин. вывод Stars (от 100)</div><input id="ecMinWd" type="number" min="100" class="inp" value="${Math.max(100, Number(st.minWithdrawStars||100))}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 XTR (от 0.0001)')}<input id="ecSpx" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerXtr??1.0}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод Stars (от 100)')}<input id="ecMinWd" type="number" min="100" class="inp" value="${Math.max(100, Number(st.minWithdrawStars||100))}"/></label>
       </div>
     </div>
 
     <div class="gcard col" style="gap:8px">
       <b>Тарифы Premium</b>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Premium 10д (внутр. зв.)</div><input id="ecPremSt10" type="number" class="inp" value="${st.premStars10d||120}"/></label>
-        <label style="flex:1"><div class="muted">Premium 30д (внутр. зв.)</div><input id="ecPremSt30" type="number" class="inp" value="${st.premStars30d||290}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 10д (внутр. зв.)')}<input id="ecPremSt10" type="number" class="inp" value="${st.premStars10d||120}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 30д (внутр. зв.)')}<input id="ecPremSt30" type="number" class="inp" value="${st.premStars30d||290}"/></label>
       </div>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Premium 10д (₽)</div><input id="ecPremRub10" type="number" class="inp" value="${st.prem10dRub||79}"/></label>
-        <label style="flex:1"><div class="muted">Premium 30д (₽)</div><input id="ecPremRub30" type="number" class="inp" value="${st.prem30dRub||179}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 10д (₽)')}<input id="ecPremRub10" type="number" class="inp" value="${st.prem10dRub||79}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 30д (₽)')}<input id="ecPremRub30" type="number" class="inp" value="${st.prem30dRub||179}"/></label>
       </div>
       <div class="row" style="gap:8px">
-        <label style="flex:1"><div class="muted">Premium 10д (TG XTR)</div><input id="ecPremXtr10" type="number" class="inp" value="${st.stars10dPrice||99}"/></label>
-        <label style="flex:1"><div class="muted">Premium 30д (TG XTR)</div><input id="ecPremXtr30" type="number" class="inp" value="${st.stars30dPrice||199}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 10д (TG XTR)')}<input id="ecPremXtr10" type="number" class="inp" value="${st.stars10dPrice||99}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 30д (TG XTR)')}<input id="ecPremXtr30" type="number" class="inp" value="${st.stars30dPrice||199}"/></label>
       </div>
-      <label style="flex:1"><div class="muted">Скидка Premium (%)</div><input id="ecPremDisc" type="number" class="inp" value="${st.premDiscountPct||0}"/></label>
+      <label class="field-col">${renderFieldLabel('Скидка Premium (%)')}<input id="ecPremDisc" type="number" class="inp" value="${st.premDiscountPct||0}"/></label>
     </div>
     <button class="btn btn-cyan" onclick="saveAdmEconomy()">Сохранить экономику и курсы</button>
   `);
@@ -9474,6 +11157,116 @@ async function saveAdmEconomy(){
   }catch(e){ toast((e&&e.message)||'Ошибка сохранения','err'); }
 }
 
+function renderAdminCalendarSub(stage){
+  if (!window._calDraft){
+    window._calDraft = JSON.parse(JSON.stringify((S.settings && S.settings.calendar) || { enabled:true, resetOnMiss:true, days:[] }));
+  }
+  const cd = window._calDraft;
+  const days = Array.isArray(cd.days) ? cd.days : [];
+  stage.innerHTML = adminSubShell('Календарь наград', `
+    <div class="gcard col" style="gap:8px">
+      <label class="between"><span>Календарь включён в магазине</span>${renderToggleHtml(`onchange="window._calDraft.enabled=this.checked"`, cd.enabled!==false)}</label>
+      <label class="between"><span>Сбрасывать прогресс при пропуске дня</span>${renderToggleHtml(`onchange="window._calDraft.resetOnMiss=this.checked"`, cd.resetOnMiss!==false)}</label>
+    </div>
+
+    <div class="gcard col" style="gap:8px;border-color:rgba(34,211,238,.45)">
+      <b>Автозаполнение с выгодой дома</b>
+      <div class="muted">Система автоматически подберёт призы (звёзды, подарки, Premium) и условия оборота так, чтобы площадка оставалась в плюсе на заданный %.</div>
+      <div class="row" style="gap:8px">
+        <div class="field-col" style="flex:1">${renderFieldLabel('Дней в календаре (3–30)')}<input id="calAutoDays" type="number" min="3" max="30" class="inp" value="${Math.max(3,days.length||7)}"/></div>
+        <div class="field-col" style="flex:1">${renderFieldLabel('Целевая выгода % (10–90)')}<input id="calAutoProfit" type="number" min="10" max="90" class="inp" value="35"/></div>
+      </div>
+      <button class="btn btn-cyan btn-sm" onclick="admCalAutofill()">${ic('sparkles',15,'#04101B')}<span>Автозаполнить с выгодой</span></button>
+    </div>
+
+    <div class="between"><b>Дни календаря (${days.length})</b><button class="btn btn-ghost btn-sm" onclick="admCalAddDay()">+ День</button></div>
+    ${days.map((d, i)=>`<div class="gcard col" style="gap:7px">
+      <div class="between">
+        <b>День ${i+1}</b>
+        <button class="btn btn-danger btn-sm" onclick="admCalRemoveDay(${i})">${ic('trash',13)}</button>
+      </div>
+      <div class="row" style="gap:6px">
+        <div class="field-col" style="flex:1">${renderFieldLabel('Заголовок')}<input class="inp" value="${esc(d.title||'')}" oninput="window._calDraft.days[${i}].title=this.value"/></div>
+        <div class="field-col" style="max-width:130px">${renderFieldLabel('Тип')}<select class="sel" onchange="window._calSetType(${i},this.value)">
+          <option value="STARS" ${d.rewardType==='STARS'?'selected':''}>Звёзды</option>
+          <option value="GIFT" ${d.rewardType==='GIFT'?'selected':''}>Подарок</option>
+          <option value="PREMIUM" ${d.rewardType==='PREMIUM'?'selected':''}>Premium</option>
+        </select></div>
+      </div>
+      ${d.rewardType==='GIFT' ? `<div class="field-col">${renderFieldLabel('Подарок из каталога')}<select class="sel" onchange="window._calSetGift(${i},this.value)">
+        <option value="">Выберите подарок...</option>
+        ${GIFT_PRESETS.map(g=>`<option value="${g.slug}" ${d.giftSlug===g.slug?'selected':''}>${esc(g.title)} (${fmtStars(g.stars)} зв.)</option>`).join('')}
+      </select></div>` : ''}
+      <div class="row" style="gap:6px">
+        <div class="field-col" style="flex:1">${renderFieldLabel('Звёзд / Ценность')}<input type="number" step="0.1" class="inp" value="${d.starsValue||0}" oninput="window._calDraft.days[${i}].starsValue=Number(this.value)"/></div>
+        ${d.rewardType==='PREMIUM' ? `<div class="field-col" style="flex:1">${renderFieldLabel('Дней Premium')}<input type="number" class="inp" value="${d.premDays||10}" oninput="window._calDraft.days[${i}].premDays=Number(this.value)"/></div>` : ''}
+      </div>
+      <div class="row" style="gap:6px">
+        <div class="field-col" style="flex:1">${renderFieldLabel('Время (сек)')}<input type="number" class="inp" value="${d.minTimeSec||0}" oninput="window._calDraft.days[${i}].minTimeSec=Number(this.value)"/></div>
+        <div class="field-col" style="flex:1">${renderFieldLabel('Пополн. (₽)')}<input type="number" class="inp" value="${d.minTopupRub||0}" oninput="window._calDraft.days[${i}].minTopupRub=Number(this.value)"/></div>
+      </div>
+      <div class="row" style="gap:6px">
+        <div class="field-col" style="flex:1">${renderFieldLabel('Мин. игр')}<input type="number" class="inp" value="${d.minGamesCount||0}" oninput="window._calDraft.days[${i}].minGamesCount=Number(this.value)"/></div>
+        <div class="field-col" style="flex:1">${renderFieldLabel('Оборот ставок (зв.)')}<input type="number" class="inp" value="${d.minGameBetStars||0}" oninput="window._calDraft.days[${i}].minGameBetStars=Number(this.value)"/></div>
+      </div>
+    </div>`).join('')}
+    <button class="btn btn-emerald" onclick="admCalSave()">Сохранить календарь</button>
+  `);
+}
+window._calSetType = (i, rt)=>{
+  const d = window._calDraft.days[i];
+  d.rewardType = rt;
+  if (rt === 'GIFT' && !d.giftSlug){
+    d.giftSlug = 'reg_bear'; d.title = 'Мишка'; d.starsValue = 15; d.imageUrl = '/api/gift-art/reg_bear';
+  }
+  render();
+};
+window._calSetGift = (i, slug)=>{
+  const g = GIFT_PRESETS.find(x=>x.slug===slug);
+  if (!g) return;
+  const d = window._calDraft.days[i];
+  d.giftSlug = g.slug; d.title = g.title; d.starsValue = g.stars; d.imageUrl = '/api/gift-art/' + g.slug;
+  render();
+};
+function admCalAddDay(){
+  if (!window._calDraft) return;
+  const n = (window._calDraft.days || []).length + 1;
+  window._calDraft.days.push({ day:n, title:`Бонус ${n*5} зв.`, rewardType:'STARS', starsValue:n*5, premDays:0, giftSlug:'', imageUrl:'/api/gift-art/stars_pack', minTimeSec:60, minTopupRub:0, minGamesCount:1, minGameBetStars:20 });
+  render();
+}
+function admCalRemoveDay(idx){
+  if (!window._calDraft) return;
+  window._calDraft.days.splice(idx, 1);
+  window._calDraft.days.forEach((d, k)=>{ d.day = k + 1; });
+  render();
+}
+async function admCalAutofill(){
+  try{
+    const daysCount = Number(document.getElementById('calAutoDays')?.value || 7);
+    const targetHouseProfitPct = Number(document.getElementById('calAutoProfit')?.value || 35);
+    const r = await api('/api/mini-admin/calendar/autofill', { method:'POST', body:JSON.stringify({
+      daysCount, targetHouseProfitPct,
+      enabled: window._calDraft?.enabled !== false,
+      resetOnMiss: window._calDraft?.resetOnMiss !== false,
+    })});
+    S.settings = r.settings;
+    window._calDraft = JSON.parse(JSON.stringify(r.calendar));
+    toast('Календарь автоматически заполнен!');
+    render();
+  }catch(e){ toast(e.message,'err'); }
+}
+async function admCalSave(){
+  try{
+    const payload = window._calDraft || { enabled:true, resetOnMiss:true, days:[] };
+    payload.days.forEach((d, i)=>{ d.day = i + 1; });
+    const r = await api('/api/mini-admin/calendar/save', { method:'POST', body:JSON.stringify(payload) });
+    S.settings = r.settings;
+    window._calDraft = JSON.parse(JSON.stringify(r.calendar));
+    toast('Календарь сохранён!');
+    render();
+  }catch(e){ toast(e.message,'err'); }
+}
+
 function renderAdminSupportSub(stage){
   const all = S.adminSupport || [];
   const mainList = all.filter(t => String(t.status||'').toUpperCase() !== 'TECH_SECTION');
@@ -9509,7 +11302,7 @@ function renderAdminSupportSub(stage){
 
 function renderAdminSecuritySub(stage){
   stage.innerHTML = adminSubShell('Поиск по коду безопасности', `<div class="gcard col" style="gap:10px">
-    <div class="row"><input id="secSearchInp" class="inp" maxlength="5" placeholder="5-значный код"/><button class="btn btn-cyan btn-sm" onclick="lookupSecCode()">Найти</button></div>
+    <div class="field-col">${renderFieldLabel('Код безопасности (5 символов)')}<div class="row"><input id="secSearchInp" class="inp" maxlength="5" placeholder="Введите код"/><button class="btn btn-cyan btn-sm" onclick="lookupSecCode()">Найти</button></div></div>
     <div id="secLookupRes" class="col" style="gap:8px"></div>
   </div>`);
 }
@@ -9590,7 +11383,6 @@ function renderAdminSpecialSub(stage){
       <label class="between"><span>Отключить оплату TON</span>${renderToggleHtml(`onchange="updSys({payGramDisabledTg:this.checked})"`, st.payGramDisabledTg)}</label>
       <label class="between"><span>Sandbox тест оплат</span>${renderToggleHtml(`onchange="updSys({paymentSandbox:this.checked})"`, st.paymentSandbox)}</label>
       <label class="between"><span>Умная система экономики (Smart Economy)</span>${renderToggleHtml(`onchange="updSys({smartEconomyEnabled:this.checked})"`, st.smartEconomyEnabled !== false)}</label>
-      <label class="between"><span>Авто-вывод средств и подарков</span>${renderToggleHtml(`onchange="updSys({autoWithdrawalsEnabled:this.checked})"`, st.autoWithdrawalsEnabled)}</label>
     </div>
     <div class="gcard col" style="gap:8px">
       <b>Сезоны и тарифы</b>
@@ -9599,7 +11391,7 @@ function renderAdminSpecialSub(stage){
       <label class="between"><span>Весна</span>${renderToggleHtml(`onchange="updSys({springEnabled:this.checked})"`, st.springEnabled)}</label>
       <label class="between"><span>Лето</span>${renderToggleHtml(`onchange="updSys({summerEnabled:this.checked})"`, st.summerEnabled)}</label>
       <label class="between"><span>Хэллоуин</span>${renderToggleHtml(`onchange="updSys({halloweenEnabled:this.checked})"`, st.halloweenEnabled)}</label>
-      <input id="spTonAddr" class="inp" placeholder="TON кошелёк" value="${esc(st.tonWalletAddress||'')}"/>
+      <div class="field-col">${renderFieldLabel('TON кошелёк приёма оплат')}<input id="spTonAddr" class="inp" placeholder="UQ..." value="${esc(st.tonWalletAddress||'')}"/></div>
       <button class="btn btn-cyan btn-sm" onclick="updSys({tonWalletAddress:document.getElementById('spTonAddr').value})">Сохранить кошелёк</button>
     </div>
   `);
@@ -9646,6 +11438,8 @@ function syncBottomBar(){
 function switchTab(tabId){
   S._animateTab = S.tab !== tabId;
   S.tab = tabId;
+  S.islandCollapsed = false;
+  S.islandExpandedAtScroll = -1;
   if (tabId === 'admin') S.adminSection = 'menu';
   render();
   S._animateTab = false;
@@ -9682,6 +11476,8 @@ function render(){
   else if (S.tab==='games') renderGamesScreen(stage);
   else if (S.tab==='admin') renderAdminHubScreen(stage);
   else renderSettingsScreen(stage);
+  const scroller = stage.querySelector('.screen-scroll');
+  if (scroller) scroller.addEventListener('scroll', () => handleStageScroll(scroller), { passive: true });
   syncBottomBar();
   syncLayoutEditFab();
   applyFloatingMode();
@@ -9719,7 +11515,6 @@ async function onUserReady(bundle=null){
       if (Array.isArray(r.notices)) S.noticesCache = r.notices;
       if (r.ads && !S.layoutEditMode) S.ads = r.ads;
       syncTopGreetingBanner();
-      if (r.newMilestone) showStreakMilestoneOverlay(r.newMilestone);
       if (r.celebrateOrder) _handleOrderCelebration(r.celebrateOrder);
     }catch(_){}
   }, 25000);
@@ -9788,40 +11583,41 @@ async def handle_ton_open(request: web.Request) -> web.Response:
     com = html_lib.escape(str(request.query.get("comment") or ""))
     ton_val = html_lib.escape(str(request.query.get("ton") or "1"))
     ton_uri = f"ton://transfer/{urllib.parse.quote(w)}?amount={urllib.parse.quote(amt)}&text={urllib.parse.quote(com)}"
-    tk_uri = f"https://app.tonkeeper.com/transfer/{urllib.parse.quote(w)}?amount={urllib.parse.quote(amt)}&text={urllib.parse.quote(com)}"
     html_page = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Оплата {ton_val} TON — URBAN GIFTS</title>
-<style>body{{margin:0;background:#070A11;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
-.box{{max-width:420px;width:100%;background:#131B2E;border:1px solid #2E3B59;border-radius:22px;padding:20px;text-align:center}}
-.btn{{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:10px}}
-.btn2{{background:#1A233A;color:#F8FAFC;border:1px solid #2E3B59}}
-code{{display:block;word-break:break-all;background:#0D121F;padding:10px;border-radius:12px;margin:8px 0;font-size:12px}}</style>
+<style>body{{margin:0;background:#1C1F26;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
+.box{{max-width:420px;width:100%;background:#272B33;border:1px solid rgba(255,255,255,.12);border-radius:22px;padding:22px;text-align:center}}
+.btn{{display:block;width:100%;padding:14px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:12px}}
+code{{display:block;word-break:break-all;background:#14171D;padding:10px;border-radius:12px;margin:8px 0;font-size:12px}}</style>
 </head><body><div class="box">
-<h2>Оплата {ton_val} TON</h2>
-<p style="color:#94A3B8">Нажмите кнопку ниже для запуска кошелька TON или скопируйте реквизиты.</p>
+<h2>URBAN GIFTS • {ton_val} TON</h2>
+<p style="color:#94A3B8">Нажмите кнопку ниже для оплаты через GRAM кошелёк.</p>
 <code>{w}</code><code>Комментарий: {com}</code>
-<a class="btn" href="{html_lib.escape(ton_uri)}">Открыть приложение TON Wallet</a>
-<a class="btn btn2" href="{html_lib.escape(tk_uri)}">Открыть Tonkeeper</a>
+<a class="btn" href="{html_lib.escape(ton_uri)}">Открыть GRAM кошелек</a>
 </div><script>setTimeout(function(){{try{{window.location.href={json.dumps(ton_uri)};}}catch(_){{}}}},180);</script></body></html>"""
     return web.Response(text=html_page, content_type="text/html", charset="utf-8")
 
 
 async def handle_tg_wallet_pay(request: web.Request) -> web.Response:
     w = html_lib.escape(str(request.query.get("wallet") or DEFAULT_ADMIN_WALLET))
+    amt = html_lib.escape(str(request.query.get("amount") or "1000000000"))
     com = html_lib.escape(str(request.query.get("comment") or ""))
     ton_val = html_lib.escape(str(request.query.get("ton") or "1"))
+    ton_uri = f"ton://transfer/{urllib.parse.quote(w)}?amount={urllib.parse.quote(amt)}&text={urllib.parse.quote(com)}"
     html_page = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Telegram Wallet (@wallet) — URBAN GIFTS</title>
-<style>body{{margin:0;background:#070A11;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
-.box{{max-width:420px;width:100%;background:#131B2E;border:1px solid #2E3B59;border-radius:22px;padding:20px;text-align:center}}
-.btn{{display:block;width:100%;padding:13px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:12px}}
-code{{display:block;word-break:break-all;background:#0D121F;padding:10px;border-radius:12px;margin:8px 0;font-size:12px}}</style>
+<title>Telegram кошелек — URBAN GIFTS</title>
+<style>body{{margin:0;background:#1C1F26;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
+.box{{max-width:420px;width:100%;background:#272B33;border:1px solid rgba(255,255,255,.12);border-radius:22px;padding:22px;text-align:center}}
+.btn{{display:block;width:100%;padding:14px;border-radius:14px;background:linear-gradient(135deg,#22D3EE,#38BDF8);color:#04101B;font-weight:800;text-decoration:none;margin-top:12px}}
+.btn2{{display:block;width:100%;padding:12px;border-radius:14px;background:#14171D;border:1px solid rgba(255,255,255,.14);color:#F8FAFC;font-weight:700;text-decoration:none;margin-top:8px}}
+code{{display:block;word-break:break-all;background:#14171D;padding:10px;border-radius:12px;margin:8px 0;font-size:12px}}</style>
 </head><body><div class="box">
-<h2>Перевод через @wallet (Telegram)</h2>
-<p style="color:#94A3B8">Отправьте ровно <b>{ton_val} TON</b> с комментарием:</p>
+<h2>URBAN GIFTS • Telegram кошелек</h2>
+<p style="color:#94A3B8">Перевод <b>{ton_val} TON</b> с предзаполненными реквизитами и комментарием:</p>
 <code>{w}</code><code>{com}</code>
-<a class="btn" href="https://t.me/wallet">Открыть @wallet в Telegram</a>
-</div></body></html>"""
+<a class="btn" href="{html_lib.escape(ton_uri)}">Оплатить в Telegram кошельке</a>
+<a class="btn2" href="https://t.me/wallet">Открыть @wallet</a>
+</div><script>setTimeout(function(){{try{{window.location.href={json.dumps(ton_uri)};}}catch(_){{}}}},180);</script></body></html>"""
     return web.Response(text=html_page, content_type="text/html", charset="utf-8")
 
 
@@ -9862,7 +11658,7 @@ async def handle_avatar_media(request: web.Request) -> web.Response:
 async def handle_tonconnect_manifest(request: web.Request) -> web.Response:
     capture_public_url(request)
     base = get_public_url() or f"{request.scheme}://{request.host}"
-    return web.json_response({"url": base, "name": "CarbonUp", "iconUrl": f"{base}/icon.png"})
+    return web.json_response({"url": base, "name": "URBAN GIFTS", "iconUrl": f"{base}/icon.png"})
 
 
 async def handle_icon_png(request: web.Request) -> web.Response:
@@ -9962,7 +11758,9 @@ def create_app() -> web.Application:
     app.router.add_post("/api/crypto/orders/{order_id}/sandbox-sim", api_crypto_sandbox_sim)
 
     app.router.add_get("/api/cases", api_cases_list)
+    app.router.add_get("/api/cases/openings/my", api_cases_openings_my)
     app.router.add_post("/api/cases/{case_id}/open", api_cases_open)
+    app.router.add_post("/api/calendar/claim", api_calendar_claim)
     app.router.add_get("/api/inventory", api_inventory_list)
     app.router.add_post("/api/inventory/{inv_id}/sell", api_inventory_sell)
     app.router.add_post("/api/inventory/sell-all", api_inventory_sell_all)
@@ -9997,8 +11795,12 @@ def create_app() -> web.Application:
     app.router.add_delete("/api/mini-admin/cases/{case_id}", api_ma_case_delete)
     app.router.add_post("/api/mini-admin/games/{game_key}", api_ma_game_update)
     app.router.add_get("/api/mini-admin/withdrawals", api_ma_withdrawals_list)
+    app.router.add_post("/api/mini-admin/withdrawals/bulk-resolve", api_ma_withdrawals_bulk_resolve)
     app.router.add_post("/api/mini-admin/withdrawals/{wid}/resolve", api_ma_withdrawal_resolve)
     app.router.add_post("/api/mini-admin/economy", api_ma_economy_update)
+    app.router.add_get("/api/mini-admin/economy/chart", api_ma_economy_chart)
+    app.router.add_post("/api/mini-admin/calendar/save", api_ma_calendar_save)
+    app.router.add_post("/api/mini-admin/calendar/autofill", api_ma_calendar_autofill)
     app.router.add_post("/api/mini-admin/rates/refresh", api_ma_rates_refresh)
     app.router.add_get("/api/mini-admin/support", api_ma_support_list)
     app.router.add_post("/api/mini-admin/support/{tid}/reply", api_ma_support_reply)
@@ -10012,6 +11814,7 @@ def create_app() -> web.Application:
 
     app.router.add_post("/api/web-admin/login", api_web_adm_login)
     app.router.add_get("/api/web-admin/dashboard", api_web_adm_dashboard)
+    app.router.add_post("/api/web-admin/withdrawals/bulk-resolve", api_web_adm_wd_bulk_resolve)
     app.router.add_post("/api/web-admin/withdrawals/{wid}/resolve", api_web_adm_wd_resolve)
     app.router.add_post("/api/web-admin/broadcast", api_web_adm_broadcast)
 
