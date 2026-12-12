@@ -245,18 +245,18 @@ TG_NFT_GIFTS = [
     {"slug": "kissed_frog", "title": "Kissed Frog", "rarity": "UNCOMMON", "stars": 145, "c1": "#22C55E", "c2": "#A3E635", "shape": "crown_orb"},
 ]
 
-# 10 Regular Telegram Shop Gifts (exact official TG Star shop prices & gift IDs)
+# 10 Regular Telegram Shop Gifts (exact official TG Star shop prices, emojis & gift IDs)
 TG_REGULAR_GIFTS = [
-    {"slug": "reg_bear", "title": "Мишка", "rarity": "COMMON", "stars": 15, "tg_gift_id": "5170233102089322756", "c1": "#D97706", "c2": "#FCD34D", "shape": "bear"},
-    {"slug": "reg_heart", "title": "Сердечко", "rarity": "COMMON", "stars": 15, "tg_gift_id": "5170145012310081615", "c1": "#EF4444", "c2": "#FB7185", "shape": "heart"},
-    {"slug": "reg_rose", "title": "Роза", "rarity": "COMMON", "stars": 25, "tg_gift_id": "5168103777563050263", "c1": "#E11D48", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "reg_giftbox", "title": "Подарок", "rarity": "COMMON", "stars": 25, "tg_gift_id": "5170250947678437525", "c1": "#3B82F6", "c2": "#22D3EE", "shape": "bag"},
-    {"slug": "reg_cake", "title": "Тортик", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170144170496491616", "c1": "#F59E0B", "c2": "#F472B6", "shape": "orb"},
-    {"slug": "reg_bouquet", "title": "Букет", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170314324215857265", "c1": "#10B981", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "reg_rocket", "title": "Ракета", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170564780938756245", "c1": "#38BDF8", "c2": "#F97316", "shape": "rocket"},
-    {"slug": "reg_champagne", "title": "Шампанское", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "6028601630662853006", "c1": "#EAB308", "c2": "#22D3EE", "shape": "potion"},
-    {"slug": "reg_ring", "title": "Кольцо", "rarity": "RARE", "stars": 100, "tg_gift_id": "5170690322832818290", "c1": "#38BDF8", "c2": "#A78BFA", "shape": "ring"},
-    {"slug": "reg_trophy", "title": "Кубок", "rarity": "RARE", "stars": 100, "tg_gift_id": "5170521118301225164", "c1": "#FACC15", "c2": "#FB923C", "shape": "trophy"},
+    {"slug": "reg_bear", "title": "Мишка", "emoji": "🧸", "rarity": "COMMON", "stars": 15, "tg_gift_id": "5170233102089322756", "c1": "#D97706", "c2": "#FCD34D", "shape": "bear"},
+    {"slug": "reg_heart", "title": "Сердечко", "emoji": "💝", "rarity": "COMMON", "stars": 15, "tg_gift_id": "5170145012310081615", "c1": "#EF4444", "c2": "#FB7185", "shape": "heart"},
+    {"slug": "reg_rose", "title": "Роза", "emoji": "🌹", "rarity": "COMMON", "stars": 25, "tg_gift_id": "5168103777563050263", "c1": "#E11D48", "c2": "#F472B6", "shape": "rose"},
+    {"slug": "reg_giftbox", "title": "Подарок", "emoji": "🎁", "rarity": "COMMON", "stars": 25, "tg_gift_id": "5170250947678437525", "c1": "#3B82F6", "c2": "#22D3EE", "shape": "bag"},
+    {"slug": "reg_cake", "title": "Тортик", "emoji": "🎂", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170144170496491616", "c1": "#F59E0B", "c2": "#F472B6", "shape": "orb"},
+    {"slug": "reg_bouquet", "title": "Букет", "emoji": "💐", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170314324215857265", "c1": "#10B981", "c2": "#F472B6", "shape": "rose"},
+    {"slug": "reg_rocket", "title": "Ракета", "emoji": "🚀", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "5170564780938756245", "c1": "#38BDF8", "c2": "#F97316", "shape": "rocket"},
+    {"slug": "reg_champagne", "title": "Шампанское", "emoji": "🍾", "rarity": "UNCOMMON", "stars": 50, "tg_gift_id": "6028601630662853006", "c1": "#EAB308", "c2": "#22D3EE", "shape": "potion"},
+    {"slug": "reg_ring", "title": "Кольцо", "emoji": "💍", "rarity": "RARE", "stars": 100, "tg_gift_id": "5170690322832818290", "c1": "#38BDF8", "c2": "#A78BFA", "shape": "ring"},
+    {"slug": "reg_trophy", "title": "Кубок", "emoji": "🏆", "rarity": "RARE", "stars": 100, "tg_gift_id": "5168043875654172773", "c1": "#FACC15", "c2": "#FB923C", "shape": "trophy"},
 ]
 
 ALL_GIFT_PRESETS = {g["slug"]: g for g in (TG_NFT_GIFTS + TG_REGULAR_GIFTS)}
@@ -461,42 +461,42 @@ def _make_brand_png() -> bytes:
 MINI_PNG_ICON = _make_brand_png()
 
 
+FRAGMENT_SLUG_OVERRIDES = {
+    "perfumed_bottle": "perfumebottle",
+}
+
+
+def _frag_slug(slug: str) -> str:
+    return FRAGMENT_SLUG_OVERRIDES.get(slug, slug.replace("_", ""))
+
+
 FRAGMENT_GIFT_SLUGS = {
-    g["slug"]: f"https://nft.fragment.com/gift/{g['slug'].replace('_', '')}-1.medium.jpg"
+    g["slug"]: f"https://nft.fragment.com/gift/{_frag_slug(g['slug'])}-1.medium.jpg"
     for g in TG_NFT_GIFTS
 }
 FRAGMENT_PRICE_NAMES = {
-    g["slug"]: g["title"].lower()
+    g["slug"]: _frag_slug(g["slug"])
     for g in TG_NFT_GIFTS
 }
 CHANGES_GIFT_URLS = {
-    "reg_bear": "https://cdn.changes.tg/gifts/id/5170233102089322756/Original.png",
-    "reg_heart": "https://cdn.changes.tg/gifts/id/5170145012310081615/Original.png",
-    "reg_rose": "https://cdn.changes.tg/gifts/id/5168103777563050263/Original.png",
-    "reg_giftbox": "https://cdn.changes.tg/gifts/id/5170250947678437525/Original.png",
-    "reg_cake": "https://cdn.changes.tg/gifts/id/5170144170496491616/Original.png",
-    "reg_bouquet": "https://cdn.changes.tg/gifts/id/5170314324215857265/Original.png",
-    "reg_rocket": "https://cdn.changes.tg/gifts/id/5170564780938756245/Original.png",
-    "reg_champagne": "https://cdn.changes.tg/gifts/id/6028601630662853006/Original.png",
-    "reg_ring": "https://cdn.changes.tg/gifts/id/5170690322832818290/Original.png",
-    "reg_trophy": "https://cdn.changes.tg/gifts/id/5170521118301225164/Original.png",
+    rg["slug"]: f"https://cdn.changes.tg/gifts/originals/{rg['tg_gift_id']}/Original.png"
+    for rg in TG_REGULAR_GIFTS
 }
 GIFT_IMAGE_CANDIDATES: dict[str, list[str]] = {}
 for _ng in TG_NFT_GIFTS:
-    _slug_clean = _ng["slug"].replace("_", "")
+    _slug_clean = _frag_slug(_ng["slug"])
+    _title_enc = urllib.parse.quote(str(_ng["title"]))
     GIFT_IMAGE_CANDIDATES[_ng["slug"]] = [
         f"https://nft.fragment.com/gift/{_slug_clean}-1.medium.jpg",
         f"https://nft.fragment.com/gift/{_slug_clean}-1.large.jpg",
-        f"https://cdn.changes.tg/gifts/originals/{_slug_clean}/Original.png",
+        f"https://cdn.changes.tg/gifts/originals/{_title_enc}/Original.png",
     ]
 for _rg in TG_REGULAR_GIFTS:
     _gid = _rg["tg_gift_id"]
     GIFT_IMAGE_CANDIDATES[_rg["slug"]] = [
-        f"https://cdn.changes.tg/gifts/id/{_gid}/256.png",
-        f"https://cdn.changes.tg/gifts/id/{_gid}/512.png",
-        f"https://cdn.changes.tg/gifts/id/{_gid}/128.png",
-        f"https://cdn.changes.tg/gifts/id/{_gid}/Original.png",
-        f"https://cdn.changes.tg/gifts/id/{_gid}/128.webp",
+        f"https://cdn.changes.tg/gifts/originals/{_gid}/Original.png",
+        f"https://cdn.changes.tg/gifts/originals/{_gid}/256.png",
+        f"https://cdn.changes.tg/gifts/originals/{_gid}/512.png",
     ]
 LIVE_TG_GIFT_FILE_URLS: dict[str, str] = {}
 
@@ -623,25 +623,23 @@ async def sync_tg_regular_gift_icons() -> None:
         if not isinstance(gifts_live, list):
             return
         by_id: dict[str, dict[str, Any]] = {}
-        by_stars: dict[int, list[dict[str, Any]]] = {}
+        by_emoji: dict[str, dict[str, Any]] = {}
         for g in gifts_live:
             if not isinstance(g, dict):
                 continue
             gid = str(g.get("id") or "")
             if gid:
                 by_id[gid] = g
-            sc_v = int(g.get("star_count") or 0)
-            if sc_v > 0 and not g.get("total_count"):
-                by_stars.setdefault(sc_v, []).append(g)
+            st_obj = g.get("sticker") if isinstance(g.get("sticker"), dict) else {}
+            emo = str(st_obj.get("emoji") or "").strip()
+            if emo and emo not in by_emoji and not g.get("total_count"):
+                by_emoji[emo] = g
 
         for rg in TG_REGULAR_GIFTS:
             slug = rg["slug"]
             gid = str(rg.get("tg_gift_id") or "")
-            g_obj = by_id.get(gid)
-            if not g_obj:
-                cands = by_stars.get(int(rg.get("stars") or 0)) or []
-                if cands:
-                    g_obj = cands[0]
+            emo = str(rg.get("emoji") or "").strip()
+            g_obj = by_id.get(gid) or (by_emoji.get(emo) if emo else None)
             if not g_obj:
                 continue
             st_obj = g_obj.get("sticker") if isinstance(g_obj.get("sticker"), dict) else {}
@@ -668,27 +666,30 @@ async def fetch_gift_image_to_cache(slug: str) -> Optional[tuple[bytes, str, str
     cached = GIFT_BYTES_CACHE.get(slug)
     if cached:
         return cached
+    if slug.startswith("reg_") and slug not in LIVE_TG_GIFT_FILE_URLS and BOT_TOKEN:
+        await sync_tg_regular_gift_icons()
     urls: list[str] = []
+    urls.extend(GIFT_IMAGE_CANDIDATES.get(slug) or [])
     if slug in LIVE_TG_GIFT_FILE_URLS:
         urls.append(LIVE_TG_GIFT_FILE_URLS[slug])
-    urls.extend(GIFT_IMAGE_CANDIDATES.get(slug) or [])
     for url in urls:
         try:
             async with HTTP_SESSION.get(
                 url,
-                timeout=aiohttp.ClientTimeout(total=8),
+                timeout=aiohttp.ClientTimeout(total=10),
                 headers={"User-Agent": "Mozilla/5.0"},
             ) as resp:
                 if resp.status == 200:
                     ct = str(resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                     body = await resp.read()
-                    if (ct.startswith("image/") or url.lower().endswith((".webp", ".png", ".jpg", ".jpeg"))) and len(body) > 256:
-                        if not ct.startswith("image/"):
-                            ct = "image/webp" if url.lower().endswith(".webp") else "image/png"
-                        etag = f'"cu-img-{hashlib.sha1(body).hexdigest()[:12]}"'
-                        val = (body, ct, etag)
-                        GIFT_BYTES_CACHE[slug] = val
-                        return val
+                    if len(body) > 256 and not body.lstrip().startswith((b"<", b"{")):
+                        if ct.startswith("image/") or url.lower().endswith((".webp", ".png", ".jpg", ".jpeg")):
+                            if not ct.startswith("image/"):
+                                ct = "image/webp" if url.lower().endswith(".webp") else ("image/jpeg" if url.lower().endswith((".jpg", ".jpeg")) else "image/png")
+                            etag = f'"cu-img-{hashlib.sha1(body).hexdigest()[:12]}"'
+                            val = (body, ct, etag)
+                            GIFT_BYTES_CACHE[slug] = val
+                            return val
         except Exception:
             pass
     return None
@@ -1689,24 +1690,51 @@ def _match_nft_slug(name_raw: str) -> Optional[str]:
     return None
 
 
+def _parse_ton_amount(raw_s: Any) -> float:
+    s = re.sub(r"[^0-9.,]", "", str(raw_s or "").strip())
+    if not s:
+        return 0.0
+    if "," in s and "." in s:
+        s = s.replace(",", "")
+    elif "," in s:
+        parts = s.split(",")
+        if len(parts[-1]) == 3 and parts[0]:
+            s = "".join(parts)
+        else:
+            s = s.replace(",", ".")
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
 async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
     if HTTP_SESSION is None or not DATABASE_URL:
         return {"ok": False}
 
-    def _load_cfg() -> tuple[float, float, int]:
+    def _load_cfg() -> tuple[float, float, int, str]:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 sc = get_sys_config(cur)
                 gm = safe_json_loads(sc.get("gift_market_json"), {})
                 upd = int(gm.get("updatedAt") or 0) if isinstance(gm, dict) else 0
+                src = str(gm.get("source") or "") if isinstance(gm, dict) else ""
                 return (
                     max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE)),
                     max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)),
                     upd,
+                    src,
                 )
 
-    ton_rub, spr, last_upd = await run_db(_load_cfg)
-    if not force and last_upd and (now_ms() - last_upd) < 120_000 and len(LIVE_GIFT_MARKET_STARS) >= 10:
+    ton_rub, spr, last_upd, last_src = await run_db(_load_cfg)
+    if (
+        not force
+        and last_upd
+        and (now_ms() - last_upd) < 120_000
+        and len(LIVE_GIFT_MARKET_TON) >= 15
+        and "Fallback" not in last_src
+        and last_src != "Fragment/MRKT/TG"
+    ):
         return {"ok": True, "cached": True}
 
     nft_ton_samples: dict[str, list[float]] = {}
@@ -1714,33 +1742,52 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
     new_stars: dict[str, float] = {}
     sources_used: list[str] = []
 
-    # 1. Fragment gift market floor prices in TON
-    try:
-        async with HTTP_SESSION.get(
-            "https://nft.fragment.com/gifts",
-            timeout=aiohttp.ClientTimeout(total=8),
-            headers={"User-Agent": "Mozilla/5.0"},
-        ) as resp:
-            if resp.status == 200:
-                html_txt = await resp.text()
-                hit_frag = False
-                for slug, frag_name in FRAGMENT_PRICE_NAMES.items():
-                    pat = rf'href="/gifts/{re.escape(frag_name)}[^"]*"[\s\S]{{0,900}}?icon-ton[^>]*>[\s\S]{{0,60}}?([0-9]+(?:[.,][0-9]+)?)'
-                    m = re.search(pat, html_txt, re.I)
-                    if not m:
-                        pat2 = rf'/{re.escape(frag_name)}[\s\S]{{0,600}}?([0-9]+(?:[.,][0-9]+)?)\s*TON'
-                        m = re.search(pat2, html_txt, re.I)
-                    if m:
-                        tval = float(m.group(1).replace(",", "."))
-                        if 0.1 <= tval <= 5000:
-                            nft_ton_samples.setdefault(slug, []).append(tval)
-                            hit_frag = True
-                if hit_frag:
-                    sources_used.append("Fragment")
-    except Exception as e:
-        log.debug("Fragment gift prices fetch skipped: %s", e)
+    # 1. Fragment live per-collection floor prices in TON (https://fragment.com/gifts/<slug>?sort=price_asc&filter=sale)
+    frag_sem = asyncio.Semaphore(6)
+    frag_hdrs = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
 
-    # 2. Tonnel Network floor prices
+    async def _fetch_frag_floor(slug: str, frag_slug: str) -> None:
+        url = f"https://fragment.com/gifts/{frag_slug}?sort=price_asc&filter=sale"
+        async with frag_sem:
+            try:
+                async with HTTP_SESSION.get(
+                    url,
+                    timeout=aiohttp.ClientTimeout(total=10),
+                    headers=frag_hdrs,
+                ) as resp:
+                    if resp.status != 200:
+                        return
+                    html_txt = await resp.text()
+                    raw_vals = re.findall(
+                        r'class="[^"]*tm-grid-item-value[^"]*icon-ton[^"]*"[^>]*>\s*([0-9][0-9,]*(?:\.[0-9]+)?)',
+                        html_txt,
+                    )
+                    if not raw_vals:
+                        raw_vals = re.findall(r'icon-ton[^>]*>\s*([0-9][0-9,]*(?:\.[0-9]+)?)', html_txt)
+                    parsed = []
+                    for rv in raw_vals[:10]:
+                        tv = _parse_ton_amount(rv)
+                        if 0.05 <= tv <= 100_000.0:
+                            parsed.append(tv)
+                    if parsed:
+                        nft_ton_samples.setdefault(slug, []).append(min(parsed))
+            except Exception as e:
+                log.debug("Fragment floor fetch skipped for %s: %s", frag_slug, e)
+
+    try:
+        await asyncio.gather(
+            *(_fetch_frag_floor(sl, fsl) for sl, fsl in FRAGMENT_PRICE_NAMES.items()),
+            return_exceptions=True,
+        )
+        if nft_ton_samples:
+            sources_used.append(f"Fragment ({len(nft_ton_samples)}/{len(FRAGMENT_PRICE_NAMES)})")
+    except Exception as e:
+        log.debug("Fragment batch skipped: %s", e)
+
+    # 2. Supplementary aggregators (best-effort if accessible)
     try:
         async with HTTP_SESSION.get(
             "https://gifts2.tonnel.network/api/gifts/info",
@@ -1761,7 +1808,7 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
                         fp = float(item.get("floorPrice") or item.get("floor") or item.get("price") or 0)
                         if fp > 10000:
                             fp = fp / 1e9
-                        if 0.1 <= fp <= 5000:
+                        if 0.05 <= fp <= 100_000.0:
                             nft_ton_samples.setdefault(slug, []).append(fp)
                             hit_t = True
                     if hit_t:
@@ -1769,118 +1816,55 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
     except Exception:
         pass
 
-    # 3. MRKT API floor prices
-    try:
-        async with HTTP_SESSION.get(
-            "https://api.tgmrkt.io/api/v1/gifts/collections",
-            timeout=aiohttp.ClientTimeout(total=6),
-            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
-        ) as resp:
-            if resp.status == 200:
-                js = await resp.json(content_type=None)
-                items_m = js if isinstance(js, list) else (js.get("collections") or js.get("data") or js.get("items") or [])
-                if isinstance(items_m, list):
-                    hit_m = False
-                    for item in items_m:
-                        if not isinstance(item, dict):
-                            continue
-                        slug = _match_nft_slug(str(item.get("name") or item.get("title") or item.get("slug") or ""))
-                        if not slug:
-                            continue
-                        fp = float(item.get("floorPrice") or item.get("floorPriceTon") or item.get("floor") or item.get("minPrice") or 0)
-                        if fp > 10000:
-                            fp = fp / 1e9
-                        if 0.1 <= fp <= 5000:
-                            nft_ton_samples.setdefault(slug, []).append(fp)
-                            hit_m = True
-                    if hit_m:
-                        sources_used.append("MRKT")
-    except Exception:
-        pass
-
-    # 4. Getgems API floor prices
-    try:
-        async with HTTP_SESSION.get(
-            "https://api.getgems.io/public-api/v1/gifts/collections",
-            timeout=aiohttp.ClientTimeout(total=6),
-            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
-        ) as resp:
-            if resp.status == 200:
-                js = await resp.json(content_type=None)
-                items_g = js if isinstance(js, list) else (js.get("response") or js.get("items") or js.get("data") or [])
-                if isinstance(items_g, list):
-                    hit_g = False
-                    for item in items_g:
-                        if not isinstance(item, dict):
-                            continue
-                        slug = _match_nft_slug(str(item.get("name") or item.get("title") or ""))
-                        if not slug:
-                            continue
-                        fp = float(item.get("floorPrice") or item.get("floor") or 0)
-                        if fp > 10000:
-                            fp = fp / 1e9
-                        if 0.1 <= fp <= 5000:
-                            nft_ton_samples.setdefault(slug, []).append(fp)
-                            hit_g = True
-                    if hit_g:
-                        sources_used.append("Getgems")
-    except Exception:
-        pass
-
+    live_nft_hits = 0
     for slug, vals in nft_ton_samples.items():
         if vals:
             tval = min(vals)
             new_ton[slug] = round(tval, 3)
             new_stars[slug] = max(15.0, floor_quarter(tval * ton_rub * spr))
+            live_nft_hits += 1
 
-    # 5. Fetch Telegram Bot API official regular gifts + changes.tg fallback
+    # 3. Fetch Telegram Bot API official regular gifts + changes.tg fallback
     if BOT_TOKEN:
         try:
             avail = await tg_api("getAvailableGifts", {})
             gifts_live = (avail.get("result") or {}).get("gifts") if avail.get("ok") else None
             if isinstance(gifts_live, list):
                 by_gid = {str(g.get("id") or ""): g for g in gifts_live if isinstance(g, dict)}
+                by_emo = {}
+                for gl in gifts_live:
+                    if isinstance(gl, dict) and not gl.get("total_count"):
+                        emo = str(((gl.get("sticker") or {}).get("emoji")) or "").strip()
+                        if emo and emo not in by_emo:
+                            by_emo[emo] = gl
                 for rg in TG_REGULAR_GIFTS:
-                    live_g = by_gid.get(str(rg.get("tg_gift_id") or ""))
+                    live_g = by_gid.get(str(rg.get("tg_gift_id") or "")) or by_emo.get(str(rg.get("emoji") or ""))
                     if live_g and float(live_g.get("star_count") or 0) > 0:
                         new_stars[rg["slug"]] = floor_quarter(float(live_g["star_count"]))
                 sources_used.append("TelegramBotAPI")
         except Exception:
             pass
 
-    try:
-        async with HTTP_SESSION.get(
-            "https://api.changes.tg/gifts",
-            timeout=aiohttp.ClientTimeout(total=6),
-            headers={"User-Agent": "Mozilla/5.0"},
-        ) as resp:
-            if resp.status == 200:
-                js = await resp.json(content_type=None)
-                if isinstance(js, list):
-                    title_to_reg = {g["title"].lower(): g["slug"] for g in TG_REGULAR_GIFTS}
-                    for item in js:
-                        if not isinstance(item, dict):
-                            continue
-                        nm = str(item.get("name") or item.get("title") or "").strip().lower()
-                        sc_val = float(item.get("star_count") or item.get("stars") or 0)
-                        if sc_val > 0 and nm in title_to_reg and title_to_reg[nm] not in new_stars:
-                            new_stars[title_to_reg[nm]] = floor_quarter(sc_val)
-    except Exception:
-        pass
-
-    # Fallback/seed defaults for any gifts missing from remote scrape
+    # Preserve previously fetched live prices if a collection temporarily timed out; fallback only if empty
     for g in TG_NFT_GIFTS + TG_REGULAR_GIFTS:
         sl = g["slug"]
+        if not sl.startswith("reg_") and sl not in new_ton and sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[sl] > 0:
+            t_prev = float(LIVE_GIFT_MARKET_TON[sl])
+            new_ton[sl] = round(t_prev, 3)
+            new_stars[sl] = max(15.0, floor_quarter(t_prev * ton_rub * spr))
         if sl not in new_stars:
-            new_stars[sl] = floor_quarter(float(g["stars"]))
+            if sl in LIVE_GIFT_MARKET_STARS and LIVE_GIFT_MARKET_STARS[sl] > 0:
+                new_stars[sl] = floor_quarter(float(LIVE_GIFT_MARKET_STARS[sl]))
+            else:
+                new_stars[sl] = floor_quarter(float(g["stars"]))
         if not sl.startswith("reg_") and sl not in new_ton:
             new_ton[sl] = round(new_stars[sl] / max(1.0, ton_rub * spr), 3)
 
     LIVE_GIFT_MARKET_STARS.update(new_stars)
     LIVE_GIFT_MARKET_TON.update(new_ton)
     ts = now_ms()
-    src_str = "/".join(dict.fromkeys(sources_used)) if sources_used else "Fragment/MRKT/TG"
-    payload = {"stars": new_stars, "ton": new_ton, "updatedAt": ts, "source": src_str}
+    src_str = " + ".join(dict.fromkeys(sources_used)) if live_nft_hits > 0 else "Fallback"
+    payload = {"stars": new_stars, "ton": new_ton, "updatedAt": ts if live_nft_hits > 0 else last_upd, "source": src_str, "liveNftCount": live_nft_hits}
 
     def _save_gm() -> None:
         with db_conn() as conn:
@@ -1892,7 +1876,8 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
                 cache_del("sys_config", "cases_bundle")
 
     await run_db(_save_gm)
-    return {"ok": True, "count": len(new_stars), "source": src_str}
+    log.info("Gift market prices updated: liveNft=%d/%d, tonRub=%.2f, source=%s", live_nft_hits, len(TG_NFT_GIFTS), ton_rub, src_str)
+    return {"ok": live_nft_hits > 0 or bool(sources_used), "count": len(new_stars), "liveNftCount": live_nft_hits, "source": src_str}
 
 
 def get_cases_cached(cur) -> tuple[list[dict[str, Any]], dict[int, list[dict[str, Any]]], dict[int, dict[str, Any]], dict[int, list[dict[str, Any]]]]:
@@ -2023,8 +2008,14 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
                         sets.append("ton_rub_rate=%s")
                         vals.append(round(ton_rub, 4))
                     cur.execute(f"UPDATE carbonup_system_config SET {', '.join(sets)} WHERE cfg_uid=1", tuple(vals))
-                    cache_del("sys_config")
+                    cache_del("sys_config", "cases_bundle")
                     sc_new = get_sys_config(cur)
+                    tr_new = max(10.0, float(sc_new.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                    spr_new = max(0.0001, float(sc_new.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                    for _gn in TG_NFT_GIFTS:
+                        _sl = _gn["slug"]
+                        if _sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[_sl] > 0:
+                            LIVE_GIFT_MARKET_STARS[_sl] = max(15.0, floor_quarter(float(LIVE_GIFT_MARKET_TON[_sl]) * tr_new * spr_new))
                     return {"ok": True, "settings": serialize_settings(sc_new)}
 
         res = await run_db(_save_rates)
@@ -2041,10 +2032,11 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
 
 
 async def live_rates_loop() -> None:
+    first_run = True
     while True:
         try:
-            await fetch_live_crypto_rates(False)
-            await fetch_live_gift_prices(False)
+            await fetch_live_crypto_rates(first_run)
+            first_run = False
         except Exception:
             pass
         await asyncio.sleep(120)
@@ -2678,35 +2670,75 @@ def smart_compute_game_adjust(
     raw_mult: float,
     sys_cfg: dict[str, Any],
 ) -> tuple[float, float]:
-    """Adjusts win probability using lucky_win_boost_pct (-50..+50) and Smart Economy + Bait up to ~70 RUB."""
+    """Adjusts win probability using lucky_win_boost_pct (-50..+50), reserve guard, and Smart Economy."""
+    bet_f = max(0.25, float(bet or 0.25))
+    mult_f = max(1.01, float(raw_mult or 1.01))
     boost_pct = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
-    p = float(base_prob) * max(0.15, 1.0 + (boost_pct / 100.0))
+    if boost_pct <= 0:
+        boost_factor = max(0.15, 1.0 + (boost_pct / 100.0))
+    else:
+        boost_factor = 1.0 + (boost_pct / 100.0) * (0.35 if mult_f >= 5.0 else 0.70)
+    p = float(base_prob) * boost_factor
     bait_excess = 0.0
-    if bool(sys_cfg.get("smart_economy_flag", True)) and u_row is not None:
-        spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
-        bal = float(u_row.get("stars_balance") or 0.0)
-        net_p = float(u_row.get("net_profit_stars") or 0.0)
-        debt = float(u_row.get("bait_debt_stars") or 0.0)
-        smart_pool = float(sys_cfg.get("smart_pool_stars") or 0.0)
-        bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
-        pot_win = float(bet) * float(raw_mult)
-        cap_100 = float(stars_from_rub(100.0, spr))
-        cap_70 = float(stars_from_rub(70.0, spr))
-        if debt > 1.0:
-            # Recover prior bait slowly while giving occasional tiny keepsakes
-            if pot_win <= max(bet * 1.4, stars_from_rub(25.0, spr)):
-                p *= 0.85
+
+    pot_win = bet_f * mult_f
+    profit_need = max(0.0, pot_win - bet_f)
+    reserve = float(sys_cfg.get("economy_reserve_stars") or 0.0)
+    min_res = max(0.0, float(sys_cfg.get("min_reserve_stars") or 250.0))
+    max_ratio = max(0.10, min(0.95, float(sys_cfg.get("max_payout_ratio") or 0.40)))
+    avail_headroom = max(0.0, (reserve + bet_f) - min_res)
+    strict_cap = avail_headroom * max_ratio
+
+    if reserve < min_res and profit_need > 0:
+        p *= (0.22 if mult_f >= 4.0 else 0.45)
+    elif profit_need > strict_cap:
+        ratio_over = max(0.08, strict_cap / max(1.0, profit_need))
+        p *= min(0.35, ratio_over * 0.50)
+
+    if bool(sys_cfg.get("smart_economy_flag", True)):
+        smart_margin = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
+        smart_pool = max(0.0, float(sys_cfg.get("smart_pool_stars") or 0.0))
+        p *= max(0.50, 1.0 - (smart_margin / 100.0) * 0.40)
+        if profit_need > smart_pool + max(bet_f * 0.5, 5.0):
+            if mult_f >= 4.0:
+                pool_ratio = max(0.08, smart_pool / max(1.0, profit_need))
+                p *= min(0.28, pool_ratio * 0.45)
             else:
-                p *= 0.42
-        else:
-            if net_p < -bet and smart_pool > bet * max(1.5, raw_mult):
-                p *= 1.18
-            elif net_p > bet * 3.0:
-                p *= 0.72
-            if bal + pot_win <= cap_100 and pot_win <= cap_70 and (secrets.randbelow(1000) / 10.0) < bait_chance:
-                p = min(0.92, max(p, base_prob * 1.45))
-                bait_excess = round(max(0.0, pot_win - bet), 2)
-    return max(0.02, min(0.94, p)), bait_excess
+                p *= 0.62
+
+        if u_row is not None:
+            spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+            bal = float(u_row.get("stars_balance") or 0.0)
+            net_p = float(u_row.get("net_profit_stars") or 0.0)
+            debt = float(u_row.get("bait_debt_stars") or 0.0)
+            bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
+            cap_100 = float(stars_from_rub(100.0, spr))
+            cap_70 = float(stars_from_rub(70.0, spr))
+            if debt > 1.0:
+                if mult_f >= 3.0 or pot_win > max(bet_f * 1.4, stars_from_rub(25.0, spr)):
+                    p *= 0.20
+                else:
+                    p *= 0.52
+            elif net_p > 0:
+                profit_ratio = min(5.0, net_p / max(1.0, bet_f))
+                if mult_f >= 4.0:
+                    p *= max(0.14, 0.48 - 0.07 * profit_ratio)
+                else:
+                    p *= max(0.32, 0.76 - 0.08 * profit_ratio)
+            else:
+                if net_p < -bet_f * 2.0 and smart_pool > profit_need * 1.5 and mult_f <= 3.5:
+                    p *= 1.15
+                if (
+                    mult_f <= 2.5
+                    and float(base_prob) >= 0.25
+                    and smart_pool >= profit_need * 0.5
+                    and bal + pot_win <= cap_100
+                    and pot_win <= cap_70
+                    and (secrets.randbelow(1000) / 10.0) < bait_chance
+                ):
+                    p = min(0.85, max(p, float(base_prob) * 1.25))
+                    bait_excess = round(max(0.0, pot_win - bet_f), 2)
+    return max(0.0005, min(0.92, p)), bait_excess
 
 
 def select_case_prize_with_economy(
@@ -5922,13 +5954,18 @@ async def api_game_upgrader_play(request: web.Request) -> web.Response:
                 except ValueError as e:
                     return _json_err(str(e))
                 sc = get_sys_config(cur)
-                penalty_pct = max(0.0, min(90.0, float(sc.get("upgrader_penalty_pct") if sc.get("upgrader_penalty_pct") is not None else 20.0)))
-                max_chance = max(5.0, min(85.0, round((100.0 / 1.10) * (1.0 - penalty_pct / 100.0), 2)))
-                chance = round(max(1.0, min(max_chance, float(b.get("chancePct") or 50.0))), 2)
-                mult = round(max(1.10, (100.0 / chance) * (1.0 - penalty_pct / 100.0)), 2)
-                base_prob = chance / 100.0
+                penalty_pct = max(0.0, min(85.0, float(sc.get("upgrader_penalty_pct") if sc.get("upgrader_penalty_pct") is not None else 20.0)))
+                game_edge = max(0.0, min(60.0, float(_g.get("house_edge_pct") or sc.get("house_edge_pct") or 8.0)))
+                chance = round(max(1.0, min(85.0, float(b.get("chancePct") or 50.0))), 2)
+                mult = round(max(1.01, 100.0 / chance), 2)
+                # Commission & house edge reduce win probability only; displayed multiplier & green arc stay 100/chance
+                base_prob = (chance / 100.0) * (1.0 - penalty_pct / 100.0) * (1.0 - game_edge / 100.0)
+                if mult >= 10.0:
+                    base_prob *= 0.80
+                elif mult >= 5.0:
+                    base_prob *= 0.88
                 win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc)
-                roll = secrets.randbelow(10_000) / 10_000.0
+                roll = secrets.randbelow(100_000) / 100_000.0
                 won = roll < win_prob
 
                 green_deg = round(chance * 3.6, 4)
@@ -7297,7 +7334,15 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                     updates.append("rates_updated_at=%s"); vals.append(now_ms())
                 if updates:
                     cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
-                    cache_del("sys_config")
+                    cache_del("sys_config", "cases_bundle")
+                    if "tonRubRate" in b or "starsPerRub" in b:
+                        sc_now = get_sys_config(cur)
+                        tr_now = max(10.0, float(sc_now.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                        spr_now = max(0.0001, float(sc_now.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                        for g in TG_NFT_GIFTS:
+                            sl = g["slug"]
+                            if sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[sl] > 0:
+                                LIVE_GIFT_MARKET_STARS[sl] = max(15.0, floor_quarter(float(LIVE_GIFT_MARKET_TON[sl]) * tr_now * spr_now))
                 if b.get("syncAllGamesEdge") and "houseEdgePct" in b:
                     edge_v = max(1.0, min(35.0, float(b["houseEdgePct"])))
                     cur.execute("UPDATE carbonup_games SET house_edge_pct=%s", (edge_v,))
@@ -8852,6 +8897,10 @@ function toast(msg, kind=''){
 function blobUrl(path){
   if (!path) return '';
   if (path.startsWith('data:') || path.startsWith('http') || path.startsWith('blob:')) return path;
+  if (path.startsWith('/api/gift-art/')){
+    const sep = path.includes('?') ? '&' : '?';
+    return `${path}${sep}v=5`;
+  }
   if (path.startsWith('/api/media/') || path.startsWith('/api/support/')){
     const sep = path.includes('?') ? '&' : '?';
     return S.token ? `${path}${sep}t=${encodeURIComponent(S.token)}` : path;
@@ -10676,12 +10725,11 @@ function _betPresetsHtml(g){
   </div>`;
 }
 function _upgraderMath(chanceRaw){
-  const penalty = Math.max(0, Math.min(60, Number((S.settings && S.settings.upgraderPenaltyPct) ?? 20)));
-  const maxChance = Math.max(5, Math.min(85, Math.round(((100 / 1.10) * (1 - penalty / 100)) * 100) / 100));
+  const maxChance = 85;
   const chance = Math.round(Math.max(1, Math.min(maxChance, Number(chanceRaw || 50))) * 100) / 100;
-  const mult = Math.round(Math.max(1.10, (100 / chance) * (1 - penalty / 100)) * 100) / 100;
+  const mult = Math.round((100 / chance) * 100) / 100;
   const greenDeg = Math.round(chance * 3.6 * 10000) / 10000;
-  return { penalty, maxChance, chance, mult, greenDeg };
+  return { maxChance, chance, mult, greenDeg };
 }
 function _upgraderWheelSvg(chance){
   const { greenDeg } = _upgraderMath(chance);
@@ -10689,10 +10737,11 @@ function _upgraderWheelSvg(chance){
   const C = 2 * Math.PI * r;
   const gLen = C * (greenDeg / 360);
   return `<svg viewBox="0 0 244 244" width="244" height="244">
-    <circle cx="122" cy="122" r="114" fill="#0B1120" stroke="#1E293B" stroke-width="2"/>
-    <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.28)" stroke-width="22"/>
+    <circle cx="122" cy="122" r="115" fill="#080D1A" stroke="rgba(148,163,184,.22)" stroke-width="2"/>
+    <circle cx="122" cy="122" r="108" fill="none" stroke="rgba(148,163,184,.12)" stroke-width="1" stroke-dasharray="2 8"/>
+    <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.30)" stroke-width="22"/>
     <circle id="upGreenArc" cx="122" cy="122" r="${r}" fill="none" stroke="#00E676" stroke-width="22" stroke-dasharray="${gLen.toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 122 122)"/>
-    <circle cx="122" cy="122" r="72" fill="#0F172A" stroke="rgba(34,211,238,.28)" stroke-width="2"/>
+    <circle cx="122" cy="122" r="72" fill="#0F172A" stroke="rgba(34,211,238,.32)" stroke-width="2"/>
   </svg>`;
 }
 
@@ -10852,25 +10901,28 @@ function renderActiveGameView(stage){
     S._upChance = um.chance;
     const defBet = Math.max(g.minBet, 10);
     const estWin = floorQuarter(defBet * um.mult);
+    const _fmtUpCh = (v)=> (Math.round(Number(v||0)*100)/100).toFixed(2).replace(/\.00$/,'').replace(/(\.\d)0$/,'$1');
     window._setUpChance = (ch)=>{
       const m = _upgraderMath(ch);
       S._upChance = m.chance;
       const sl = document.getElementById('upChanceRange');
       if (sl) sl.value = String(m.chance);
       const cEl = document.getElementById('upCenterChance'), mEl = document.getElementById('upCenterMult');
-      if (cEl) cEl.textContent = m.chance.toFixed(1).replace(/\.0$/,'') + '%';
+      if (cEl) cEl.textContent = _fmtUpCh(m.chance) + '%';
       if (mEl) mEl.textContent = 'x' + m.mult.toFixed(2);
       const arc = document.getElementById('upGreenArc');
       if (arc){
         const C = 2 * Math.PI * 96;
         arc.setAttribute('stroke-dasharray', `${(C * (m.greenDeg / 360)).toFixed(2)} ${C.toFixed(2)}`);
       }
+      document.querySelectorAll('[data-up-mult]').forEach(btn=>{
+        const tm = Number(btn.getAttribute('data-up-mult') || 0);
+        btn.classList.toggle('active', Math.abs(m.mult - tm) < 0.08);
+      });
       if (window._onUpBetChange) window._onUpBetChange();
     };
     window._setUpMultPreset = (targetM)=>{
-      const penalty = um.penalty;
-      const ch = ((100 * (1 - penalty / 100)) / targetM);
-      window._setUpChance(ch);
+      window._setUpChance(100 / targetM);
     };
     window._onUpBetChange = ()=>{
       const b = Number(document.getElementById('gBet')?.value || 0);
@@ -10886,17 +10938,17 @@ function renderActiveGameView(stage){
             <polygon points="122,4 114,22 130,22" fill="#FFD54F" stroke="#0B1120" stroke-width="1.5"/>
           </svg>
         </div>
-        <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none">
-          <div id="upCenterChance" style="font-size:26px;font-weight:900;color:#00E676">${um.chance.toFixed(1).replace(/\.0$/,'')}%</div>
-          <div id="upCenterMult" class="muted" style="font-size:13px;font-weight:800;color:#FFD54F">x${um.mult.toFixed(2)}</div>
+        <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;gap:2px">
+          <div id="upCenterChance" style="font-size:27px;font-weight:900;line-height:1.05;color:#00E676">${_fmtUpCh(um.chance)}%</div>
+          <div id="upCenterMult" style="font-size:14px;font-weight:800;color:#FFD54F">x${um.mult.toFixed(2)}</div>
         </div>
       </div>
-      <div id="upResInfo" class="muted">Выигрыш при остановке стрелки в зелёной зоне</div>
-      <div class="col" style="width:100%;gap:6px">
+      <div id="upResInfo" class="muted" style="text-align:center">Остановите стрелку в зелёном секторе</div>
+      <div class="col" style="width:100%;gap:7px">
         <div class="between"><span class="muted">Шанс (1% – ${um.maxChance}%)</span><b id="upWinPreview" style="color:var(--emerald)">${fmtStars(estWin)} зв.</b></div>
         <input id="upChanceRange" type="range" min="1" max="${um.maxChance}" step="0.5" value="${um.chance}" style="width:100%" oninput="window._setUpChance(this.value)"/>
         <div class="row" style="gap:6px;width:100%">
-          ${[1.5, 2, 3, 5, 10].map(m=>`<button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._setUpMultPreset(${m})">x${m}</button>`).join('')}
+          ${[1.5, 2, 3, 5, 10, 20].map(m=>`<button type="button" data-up-mult="${m}" class="chip ${Math.abs(um.mult-m)<0.08?'active':''}" style="flex:1;justify-content:center;padding:6px 4px" onclick="window._setUpMultPreset(${m})">x${m}</button>`).join('')}
         </div>
       </div>
       <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(defBet)}" oninput="window._onUpBetChange()"/></div>
@@ -12692,7 +12744,7 @@ function renderAdminEconomySub(stage){
         <label class="field-col" style="flex:1">${renderFieldLabel('Макс. выплата от банка (0.1–0.9)')}<input id="ecRatio" type="number" step="0.05" class="inp" value="${st.maxPayoutRatio??0.4}"/></label>
         <label class="field-col" style="flex:1">${renderFieldLabel('Защита кассы (мин. резерв зв.)')}<input id="ecMinRes" type="number" class="inp" value="${st.minReserveStars??250}"/></label>
       </div>
-      <label class="field-col">${renderFieldLabel('Штраф коэффициента Апгрейдера % (0–60%)')}<input id="ecUpPenalty" type="number" min="0" max="60" step="1" class="inp" value="${st.upgraderPenaltyPct??20}"/></label>
+      <label class="field-col">${renderFieldLabel('Комиссия Апгрейдера % (снижает шанс попадания, 0–60%)')}<input id="ecUpPenalty" type="number" min="0" max="60" step="1" class="inp" value="${st.upgraderPenaltyPct??20}"/></label>
     </div>
 
     <div class="gcard col" style="gap:8px;border-color:rgba(0,230,118,.38)">
@@ -13261,12 +13313,13 @@ async def handle_gift_art(request: web.Request) -> web.Response:
     if cached:
         body, ctype, etag = cached
         if inm == etag:
-            return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=604800, immutable"})
-        return web.Response(body=body, content_type=ctype, headers={"ETag": etag, "Cache-Control": "public, max-age=604800, immutable"})
+            return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=3600, must-revalidate"})
+        return web.Response(body=body, content_type=ctype, headers={"ETag": etag, "Cache-Control": "public, max-age=3600, must-revalidate"})
     raw, etag = get_cached_svg_art(slug)
-    if inm == etag:
-        return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "public, max-age=86400"})
-    return web.Response(body=raw, content_type="image/svg+xml", charset="utf-8", headers={"ETag": etag, "Cache-Control": "public, max-age=86400"})
+    svg_cc = "no-store, max-age=0" if slug in GIFT_IMAGE_CANDIDATES else "public, max-age=86400"
+    if inm == etag and slug not in GIFT_IMAGE_CANDIDATES:
+        return web.Response(status=304, headers={"ETag": etag, "Cache-Control": svg_cc})
+    return web.Response(body=raw, content_type="image/svg+xml", charset="utf-8", headers={"ETag": etag, "Cache-Control": svg_cc})
 
 
 async def handle_ton_open(request: web.Request) -> web.Response:
