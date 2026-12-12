@@ -401,7 +401,33 @@ STARTER_GAMES = [
         "image_url": "/api/gift-art/game_wheel",
         "sort_order": 5,
     },
+    {
+        "game_key": "upgrader",
+        "title": "Апгрейдер",
+        "subtitle": "Крути колесо шанса и умножай ставку",
+        "status_tag": "ENABLED",
+        "min_bet": 1.0,
+        "max_bet": 5000.0,
+        "house_edge_pct": 8.0,
+        "accent_color": "#22D3EE",
+        "image_url": "/api/gift-art/game_upgrader",
+        "sort_order": 6,
+    },
 ]
+
+DEFAULT_FAKE_FEED_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "ruPct": 60,
+    "enPct": 40,
+    "minStars": 100.0,
+    "maxStars": 200.0,
+    "intervalSec": 4,
+    "tiers": [
+        {"min": 100.0, "max": 150.0, "pct": 98.0},
+        {"min": 150.0, "max": 190.0, "pct": 1.0},
+        {"min": 190.0, "max": 200.0, "pct": 1.0},
+    ],
+}
 
 # ==============================================================================
 # 2. TINY PNG ICON + SVG GIFT / GAME ART GENERATOR
@@ -466,10 +492,13 @@ for _ng in TG_NFT_GIFTS:
 for _rg in TG_REGULAR_GIFTS:
     _gid = _rg["tg_gift_id"]
     GIFT_IMAGE_CANDIDATES[_rg["slug"]] = [
-        f"https://cdn.changes.tg/gifts/id/{_gid}/Original.png",
+        f"https://cdn.changes.tg/gifts/id/{_gid}/256.png",
         f"https://cdn.changes.tg/gifts/id/{_gid}/512.png",
         f"https://cdn.changes.tg/gifts/id/{_gid}/128.png",
+        f"https://cdn.changes.tg/gifts/id/{_gid}/Original.png",
+        f"https://cdn.changes.tg/gifts/id/{_gid}/128.webp",
     ]
+LIVE_TG_GIFT_FILE_URLS: dict[str, str] = {}
 
 
 def build_gift_art_svg(slug: str) -> str:
@@ -507,6 +536,7 @@ def build_gift_art_svg(slug: str) -> str:
             "game_coinflip": ("#FFC107", "#FF8F00", '<circle cx="90" cy="70" r="40" fill="#FFC107" fill-opacity=".22" stroke="#FFD54F" stroke-width="4"/><circle cx="90" cy="70" r="31" fill="#F59E0B" fill-opacity=".28" stroke="#FDE047" stroke-width="1.5" stroke-dasharray="4 3"/><polygon points="90,46 97,61 113,63 101,74 104,90 90,82 76,90 79,74 67,63 83,61" fill="#FFD54F"/>'),
             "game_dice": ("#818CF8", "#22D3EE", '<rect x="50" y="28" width="80" height="80" rx="20" fill="#172036" stroke="#818CF8" stroke-width="3.2"/><rect x="56" y="34" width="68" height="30" rx="14" fill="#FFFFFF" fill-opacity=".07"/><circle cx="71" cy="49" r="6.5" fill="#22D3EE"/><circle cx="109" cy="49" r="6.5" fill="#22D3EE"/><circle cx="90" cy="68" r="6.5" fill="#FFD54F"/><circle cx="71" cy="87" r="6.5" fill="#22D3EE"/><circle cx="109" cy="87" r="6.5" fill="#22D3EE"/>'),
             "game_wheel": ("#F472B6", "#A78BFA", '<circle cx="90" cy="72" r="40" fill="#1E293B" stroke="#F472B6" stroke-width="4"/><path d="M90 72L90 32A40 40 0 0 1 124 52Z" fill="#22D3EE" fill-opacity=".42"/><path d="M90 72L124 92A40 40 0 0 1 90 112Z" fill="#00E676" fill-opacity=".42"/><path d="M90 72L56 92A40 40 0 0 1 56 52Z" fill="#FFC107" fill-opacity=".42"/><circle cx="90" cy="72" r="10" fill="#FFD54F" stroke="#FFF" stroke-width="2"/><polygon points="90,19 82,34 98,34" fill="#22D3EE"/>'),
+            "game_upgrader": ("#22D3EE", "#00E676", '<circle cx="90" cy="72" r="40" fill="#0F172A" stroke="#334155" stroke-width="6"/><path d="M90 32 A40 40 0 1 1 55.4 92" fill="none" stroke="#00E676" stroke-width="7" stroke-linecap="round"/><circle cx="90" cy="72" r="21" fill="#1E293B" stroke="#22D3EE" stroke-width="2.5"/><path d="M90 82V62M83 69l7-7 7 7" stroke="#00E676" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><polygon points="90,20 84,33 96,33" fill="#22D3EE"/>'),
         }
         c1, c2, shape = gp.get(s, ("#22D3EE", "#818CF8", '<circle cx="90" cy="70" r="34" stroke="#22D3EE" stroke-width="3"/>'))
         return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 140" fill="none">
@@ -584,13 +614,64 @@ def get_cached_svg_art(slug: str) -> tuple[bytes, str]:
     return raw, etag
 
 
+async def sync_tg_regular_gift_icons() -> None:
+    if not BOT_TOKEN or HTTP_SESSION is None:
+        return
+    try:
+        res = await tg_api("getAvailableGifts", {})
+        gifts_live = (res.get("result") or {}).get("gifts") if res.get("ok") else None
+        if not isinstance(gifts_live, list):
+            return
+        by_id: dict[str, dict[str, Any]] = {}
+        by_stars: dict[int, list[dict[str, Any]]] = {}
+        for g in gifts_live:
+            if not isinstance(g, dict):
+                continue
+            gid = str(g.get("id") or "")
+            if gid:
+                by_id[gid] = g
+            sc_v = int(g.get("star_count") or 0)
+            if sc_v > 0 and not g.get("total_count"):
+                by_stars.setdefault(sc_v, []).append(g)
+
+        for rg in TG_REGULAR_GIFTS:
+            slug = rg["slug"]
+            gid = str(rg.get("tg_gift_id") or "")
+            g_obj = by_id.get(gid)
+            if not g_obj:
+                cands = by_stars.get(int(rg.get("stars") or 0)) or []
+                if cands:
+                    g_obj = cands[0]
+            if not g_obj:
+                continue
+            st_obj = g_obj.get("sticker") if isinstance(g_obj.get("sticker"), dict) else {}
+            thumb = st_obj.get("thumbnail") if isinstance(st_obj.get("thumbnail"), dict) else {}
+            fid_cands = [
+                str(thumb.get("file_id") or ""),
+                str(st_obj.get("file_id") or ""),
+            ]
+            for fid in fid_cands:
+                if not fid:
+                    continue
+                gf = await tg_api("getFile", {"file_id": fid})
+                fpath = str((gf.get("result") or {}).get("file_path") or "")
+                if fpath and not fpath.lower().endswith(".tgs"):
+                    LIVE_TG_GIFT_FILE_URLS[slug] = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{fpath}"
+                    break
+    except Exception as e:
+        log.debug("sync_tg_regular_gift_icons skipped: %s", e)
+
+
 async def fetch_gift_image_to_cache(slug: str) -> Optional[tuple[bytes, str, str]]:
     if HTTP_SESSION is None:
         return None
     cached = GIFT_BYTES_CACHE.get(slug)
     if cached:
         return cached
-    urls = GIFT_IMAGE_CANDIDATES.get(slug) or []
+    urls: list[str] = []
+    if slug in LIVE_TG_GIFT_FILE_URLS:
+        urls.append(LIVE_TG_GIFT_FILE_URLS[slug])
+    urls.extend(GIFT_IMAGE_CANDIDATES.get(slug) or [])
     for url in urls:
         try:
             async with HTTP_SESSION.get(
@@ -600,13 +681,14 @@ async def fetch_gift_image_to_cache(slug: str) -> Optional[tuple[bytes, str, str
             ) as resp:
                 if resp.status == 200:
                     ct = str(resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                    if ct.startswith("image/"):
-                        body = await resp.read()
-                        if len(body) > 512:
-                            etag = f'"cu-img-{hashlib.sha1(body).hexdigest()[:12]}"'
-                            val = (body, ct, etag)
-                            GIFT_BYTES_CACHE[slug] = val
-                            return val
+                    body = await resp.read()
+                    if (ct.startswith("image/") or url.lower().endswith((".webp", ".png", ".jpg", ".jpeg"))) and len(body) > 256:
+                        if not ct.startswith("image/"):
+                            ct = "image/webp" if url.lower().endswith(".webp") else "image/png"
+                        etag = f'"cu-img-{hashlib.sha1(body).hexdigest()[:12]}"'
+                        val = (body, ct, etag)
+                        GIFT_BYTES_CACHE[slug] = val
+                        return val
         except Exception:
             pass
     return None
@@ -615,6 +697,7 @@ async def fetch_gift_image_to_cache(slug: str) -> Optional[tuple[bytes, str, str
 async def prewarm_gift_art() -> None:
     if HTTP_SESSION is None:
         return
+    await sync_tg_regular_gift_icons()
     slugs = list(GIFT_IMAGE_CANDIDATES.keys())
     sem = asyncio.Semaphore(10)
 
@@ -668,7 +751,33 @@ def safe_json_loads(raw: Any, default: Any) -> Any:
         return default
 
 
+def floor_quarter(val: Any) -> float:
+    try:
+        num = float(val or 0.0)
+    except Exception:
+        num = 0.0
+    if not math.isfinite(num) or num <= 0.0:
+        return 0.0
+    q = math.floor((round(num, 6) + 1e-9) / 0.25) * 0.25
+    return round(max(0.0, q), 2)
+
+
+def hour_unlock_ms(ts_ms: Optional[int] = None) -> int:
+    ts = int(ts_ms if ts_ms is not None else now_ms())
+    hour_end = ((ts // 3_600_000) + 1) * 3_600_000
+    return hour_end + 12 * 3_600_000
+
+
 def fmt_stars(val: Any) -> str:
+    q = floor_quarter(val)
+    if q <= 0.0:
+        return "0"
+    if abs(q - round(q)) < 1e-6:
+        return str(int(round(q)))
+    return f"{q:.2f}".rstrip("0").rstrip(".")
+
+
+def fmt_dec(val: Any) -> str:
     try:
         num = float(val or 0.0)
     except Exception:
@@ -678,19 +787,19 @@ def fmt_stars(val: Any) -> str:
         return "0"
     if abs(r6 - round(r6)) < 1e-6:
         return str(int(round(r6)))
-    if abs(r6) >= 1.0 and abs(r6 - round(r6, 2)) < 1e-6:
-        return f"{round(r6, 2):.2f}".rstrip("0").rstrip(".")
     return f"{r6:.6f}".rstrip("0").rstrip(".")
 
 
-def stars_from_rub(rub: float, stars_per_rub: float = DEFAULT_STARS_PER_RUB) -> int:
+def stars_from_rub(rub: float, stars_per_rub: float = DEFAULT_STARS_PER_RUB) -> float:
     rate = max(0.0001, min(100000.0, float(stars_per_rub or DEFAULT_STARS_PER_RUB)))
-    return max(1, int(math.floor(max(0.0, float(rub)) * rate)))
+    q = floor_quarter(max(0.0, float(rub)) * rate)
+    return max(0.25, q)
 
 
-def stars_from_xtr(xtr: float, stars_per_xtr: float = DEFAULT_STARS_PER_XTR) -> int:
+def stars_from_xtr(xtr: float, stars_per_xtr: float = DEFAULT_STARS_PER_XTR) -> float:
     rate = max(0.0001, min(100000.0, float(stars_per_xtr or DEFAULT_STARS_PER_XTR)))
-    return max(1, int(math.floor(max(0.0, float(xtr)) * rate)))
+    q = floor_quarter(max(0.0, float(xtr)) * rate)
+    return max(0.25, q)
 
 
 def rub_from_stars(stars_val: float, stars_per_rub: float = DEFAULT_STARS_PER_RUB) -> float:
@@ -839,7 +948,8 @@ PROFILE_COLS = (
     "nick_color_2, tg_user_id, tg_username, ban_flag, ban_reason, ban_until_ms, "
     "device_model, device_os, device_shell, last_wifi_ssid, wifi_history_json, privacy_online, "
     "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, joined_stamp, "
-    "net_profit_stars, bait_debt_stars, calendar_progress_json, today_topup_rub, today_games_count, today_game_bet_stars, today_stats_date"
+    "net_profit_stars, bait_debt_stars, calendar_progress_json, today_topup_rub, today_games_count, today_game_bet_stars, today_stats_date, "
+    "wager_locked_stars, win_hold_buckets_json"
 )
 PROFILE_COLS_AUTH = f"{PROFILE_COLS}, cipher_key"
 PROFILE_COLS_P = ", ".join(f"p.{c.strip()}" for c in PROFILE_COLS.split(","))
@@ -1371,7 +1481,12 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS wd_reg_gift_disabled BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS wd_stars_disabled BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS wd_ton_disabled BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS upgrader_penalty_pct DOUBLE PRECISION NOT NULL DEFAULT 20.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS fake_feed_config_json TEXT NOT NULL DEFAULT '{}';
             ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS price_discount_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
+            ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS badge_color TEXT NOT NULL DEFAULT '#FFC107';
+            ALTER TABLE carbonup_user_inventory ADD COLUMN IF NOT EXISTS locked_stars DOUBLE PRECISION NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_user_inventory ADD COLUMN IF NOT EXISTS unlock_at_ms BIGINT NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_withdrawals ADD COLUMN IF NOT EXISTS auto_tx_ref TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_b64 TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_name TEXT NOT NULL DEFAULT '';
@@ -1386,6 +1501,8 @@ def init_db() -> None:
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_games_count INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_game_bet_stars DOUBLE PRECISION NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_stats_date TEXT NOT NULL DEFAULT '';
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS wager_locked_stars DOUBLE PRECISION NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS win_hold_buckets_json TEXT NOT NULL DEFAULT '[]';
 
             UPDATE carbonup_system_config
             SET gram_rub_rate = 0.45
@@ -1482,6 +1599,17 @@ def init_db() -> None:
                         subtitle = 'Бросай кубик 1–6: больше/меньше, чёт/нечет или точное число'
                     WHERE game_key = 'dice' AND subtitle LIKE '%15%85%'"""
                 )
+            cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='seed_upgrader_v1'")
+            if not cur.fetchone():
+                up_g = next((g for g in STARTER_GAMES if g["game_key"] == "upgrader"), None)
+                if up_g:
+                    cur.execute(
+                        """INSERT INTO carbonup_games
+                        (game_key, title, subtitle, status_tag, min_bet, max_bet, house_edge_pct, accent_color, image_url, sort_order)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (game_key) DO NOTHING""",
+                        (up_g["game_key"], up_g["title"], up_g["subtitle"], up_g["status_tag"], up_g["min_bet"], up_g["max_bet"], up_g["house_edge_pct"], up_g["accent_color"], up_g["image_url"], up_g["sort_order"]),
+                    )
+                cur.execute("INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('seed_upgrader_v1', 'done') ON CONFLICT (k) DO NOTHING")
 
             # Seed default /admin superadmin if none exists
             cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_bot_web_admins WHERE role='SUPERADMIN'")
@@ -1545,8 +1673,20 @@ def compute_case_prize_stars(prize_type: str, gift_slug: str, manual_val: float,
     if pt in ("NFT_GIFT", "REGULAR_GIFT") and gift_slug:
         market = get_gift_market_stars(gift_slug, manual_val)
         disc = max(0.0, min(60.0, float(discount_pct if discount_pct is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT)))
-        return max(1.0, round(market * (1.0 - disc / 100.0), 2))
-    return max(1.0, round(float(manual_val or 0.0), 2))
+        return max(0.25, floor_quarter(market * (1.0 - disc / 100.0)))
+    return max(0.25, floor_quarter(float(manual_val or 0.0)))
+
+
+def _match_nft_slug(name_raw: str) -> Optional[str]:
+    norm = re.sub(r"[^a-z0-9]+", "", str(name_raw or "").lower())
+    if not norm:
+        return None
+    for g in TG_NFT_GIFTS:
+        g_norm = re.sub(r"[^a-z0-9]+", "", g["slug"].lower())
+        t_norm = re.sub(r"[^a-z0-9]+", "", g["title"].lower())
+        if norm == g_norm or norm == t_norm or (len(norm) >= 5 and (norm in g_norm or g_norm in norm)):
+            return g["slug"]
+    return None
 
 
 async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
@@ -1561,26 +1701,29 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
                 upd = int(gm.get("updatedAt") or 0) if isinstance(gm, dict) else 0
                 return (
                     max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE)),
-                    max(0.1, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)),
+                    max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)),
                     upd,
                 )
 
     ton_rub, spr, last_upd = await run_db(_load_cfg)
-    if not force and last_upd and (now_ms() - last_upd) < 900_000 and len(LIVE_GIFT_MARKET_STARS) >= 10:
+    if not force and last_upd and (now_ms() - last_upd) < 120_000 and len(LIVE_GIFT_MARKET_STARS) >= 10:
         return {"ok": True, "cached": True}
 
+    nft_ton_samples: dict[str, list[float]] = {}
     new_ton: dict[str, float] = {}
     new_stars: dict[str, float] = {}
+    sources_used: list[str] = []
 
-    # 1. Fetch Fragment gift market floor prices in TON
+    # 1. Fragment gift market floor prices in TON
     try:
         async with HTTP_SESSION.get(
             "https://nft.fragment.com/gifts",
-            timeout=aiohttp.ClientTimeout(total=10),
+            timeout=aiohttp.ClientTimeout(total=8),
             headers={"User-Agent": "Mozilla/5.0"},
         ) as resp:
             if resp.status == 200:
                 html_txt = await resp.text()
+                hit_frag = False
                 for slug, frag_name in FRAGMENT_PRICE_NAMES.items():
                     pat = rf'href="/gifts/{re.escape(frag_name)}[^"]*"[\s\S]{{0,900}}?icon-ton[^>]*>[\s\S]{{0,60}}?([0-9]+(?:[.,][0-9]+)?)'
                     m = re.search(pat, html_txt, re.I)
@@ -1590,17 +1733,125 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
                     if m:
                         tval = float(m.group(1).replace(",", "."))
                         if 0.1 <= tval <= 5000:
-                            new_ton[slug] = round(tval, 3)
-                            st_eq = round(max(15.0, tval * ton_rub * spr), 2)
-                            new_stars[slug] = st_eq
+                            nft_ton_samples.setdefault(slug, []).append(tval)
+                            hit_frag = True
+                if hit_frag:
+                    sources_used.append("Fragment")
     except Exception as e:
         log.debug("Fragment gift prices fetch skipped: %s", e)
 
-    # 2. Fetch Telegram Bot gift star counts / changes.tg regular catalog
+    # 2. Tonnel Network floor prices
+    try:
+        async with HTTP_SESSION.get(
+            "https://gifts2.tonnel.network/api/gifts/info",
+            timeout=aiohttp.ClientTimeout(total=6),
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+        ) as resp:
+            if resp.status == 200:
+                js = await resp.json(content_type=None)
+                items_t = js if isinstance(js, list) else (js.get("data") or js.get("gifts") or js.get("collections") or [])
+                if isinstance(items_t, list):
+                    hit_t = False
+                    for item in items_t:
+                        if not isinstance(item, dict):
+                            continue
+                        slug = _match_nft_slug(str(item.get("name") or item.get("title") or item.get("giftName") or ""))
+                        if not slug:
+                            continue
+                        fp = float(item.get("floorPrice") or item.get("floor") or item.get("price") or 0)
+                        if fp > 10000:
+                            fp = fp / 1e9
+                        if 0.1 <= fp <= 5000:
+                            nft_ton_samples.setdefault(slug, []).append(fp)
+                            hit_t = True
+                    if hit_t:
+                        sources_used.append("Tonnel")
+    except Exception:
+        pass
+
+    # 3. MRKT API floor prices
+    try:
+        async with HTTP_SESSION.get(
+            "https://api.tgmrkt.io/api/v1/gifts/collections",
+            timeout=aiohttp.ClientTimeout(total=6),
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+        ) as resp:
+            if resp.status == 200:
+                js = await resp.json(content_type=None)
+                items_m = js if isinstance(js, list) else (js.get("collections") or js.get("data") or js.get("items") or [])
+                if isinstance(items_m, list):
+                    hit_m = False
+                    for item in items_m:
+                        if not isinstance(item, dict):
+                            continue
+                        slug = _match_nft_slug(str(item.get("name") or item.get("title") or item.get("slug") or ""))
+                        if not slug:
+                            continue
+                        fp = float(item.get("floorPrice") or item.get("floorPriceTon") or item.get("floor") or item.get("minPrice") or 0)
+                        if fp > 10000:
+                            fp = fp / 1e9
+                        if 0.1 <= fp <= 5000:
+                            nft_ton_samples.setdefault(slug, []).append(fp)
+                            hit_m = True
+                    if hit_m:
+                        sources_used.append("MRKT")
+    except Exception:
+        pass
+
+    # 4. Getgems API floor prices
+    try:
+        async with HTTP_SESSION.get(
+            "https://api.getgems.io/public-api/v1/gifts/collections",
+            timeout=aiohttp.ClientTimeout(total=6),
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+        ) as resp:
+            if resp.status == 200:
+                js = await resp.json(content_type=None)
+                items_g = js if isinstance(js, list) else (js.get("response") or js.get("items") or js.get("data") or [])
+                if isinstance(items_g, list):
+                    hit_g = False
+                    for item in items_g:
+                        if not isinstance(item, dict):
+                            continue
+                        slug = _match_nft_slug(str(item.get("name") or item.get("title") or ""))
+                        if not slug:
+                            continue
+                        fp = float(item.get("floorPrice") or item.get("floor") or 0)
+                        if fp > 10000:
+                            fp = fp / 1e9
+                        if 0.1 <= fp <= 5000:
+                            nft_ton_samples.setdefault(slug, []).append(fp)
+                            hit_g = True
+                    if hit_g:
+                        sources_used.append("Getgems")
+    except Exception:
+        pass
+
+    for slug, vals in nft_ton_samples.items():
+        if vals:
+            tval = min(vals)
+            new_ton[slug] = round(tval, 3)
+            new_stars[slug] = max(15.0, floor_quarter(tval * ton_rub * spr))
+
+    # 5. Fetch Telegram Bot API official regular gifts + changes.tg fallback
+    if BOT_TOKEN:
+        try:
+            avail = await tg_api("getAvailableGifts", {})
+            gifts_live = (avail.get("result") or {}).get("gifts") if avail.get("ok") else None
+            if isinstance(gifts_live, list):
+                by_gid = {str(g.get("id") or ""): g for g in gifts_live if isinstance(g, dict)}
+                for rg in TG_REGULAR_GIFTS:
+                    live_g = by_gid.get(str(rg.get("tg_gift_id") or ""))
+                    if live_g and float(live_g.get("star_count") or 0) > 0:
+                        new_stars[rg["slug"]] = floor_quarter(float(live_g["star_count"]))
+                sources_used.append("TelegramBotAPI")
+        except Exception:
+            pass
+
     try:
         async with HTTP_SESSION.get(
             "https://api.changes.tg/gifts",
-            timeout=aiohttp.ClientTimeout(total=10),
+            timeout=aiohttp.ClientTimeout(total=6),
             headers={"User-Agent": "Mozilla/5.0"},
         ) as resp:
             if resp.status == 200:
@@ -1612,23 +1863,24 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
                             continue
                         nm = str(item.get("name") or item.get("title") or "").strip().lower()
                         sc_val = float(item.get("star_count") or item.get("stars") or 0)
-                        if sc_val > 0 and nm in title_to_reg:
-                            new_stars[title_to_reg[nm]] = round(sc_val, 2)
+                        if sc_val > 0 and nm in title_to_reg and title_to_reg[nm] not in new_stars:
+                            new_stars[title_to_reg[nm]] = floor_quarter(sc_val)
     except Exception:
         pass
 
-    # Fallback/seed defaults for any gifts missing from remote scrape using realistic TON/Stars table
+    # Fallback/seed defaults for any gifts missing from remote scrape
     for g in TG_NFT_GIFTS + TG_REGULAR_GIFTS:
         sl = g["slug"]
         if sl not in new_stars:
-            new_stars[sl] = float(g["stars"])
-        if sl.startswith("reg_") is False and sl not in new_ton:
-            new_ton[sl] = round(new_stars[sl] / max(1.0, ton_rub * spr), 2)
+            new_stars[sl] = floor_quarter(float(g["stars"]))
+        if not sl.startswith("reg_") and sl not in new_ton:
+            new_ton[sl] = round(new_stars[sl] / max(1.0, ton_rub * spr), 3)
 
     LIVE_GIFT_MARKET_STARS.update(new_stars)
     LIVE_GIFT_MARKET_TON.update(new_ton)
     ts = now_ms()
-    payload = {"stars": new_stars, "ton": new_ton, "updatedAt": ts, "source": "Fragment/TG Market"}
+    src_str = "/".join(dict.fromkeys(sources_used)) if sources_used else "Fragment/MRKT/TG"
+    payload = {"stars": new_stars, "ton": new_ton, "updatedAt": ts, "source": src_str}
 
     def _save_gm() -> None:
         with db_conn() as conn:
@@ -1640,7 +1892,7 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
                 cache_del("sys_config", "cases_bundle")
 
     await run_db(_save_gm)
-    return {"ok": True, "count": len(new_stars)}
+    return {"ok": True, "count": len(new_stars), "source": src_str}
 
 
 def get_cases_cached(cur) -> tuple[list[dict[str, Any]], dict[int, list[dict[str, Any]]], dict[int, dict[str, Any]], dict[int, list[dict[str, Any]]]]:
@@ -1795,7 +2047,7 @@ async def live_rates_loop() -> None:
             await fetch_live_gift_prices(False)
         except Exception:
             pass
-        await asyncio.sleep(300)
+        await asyncio.sleep(120)
 
 
 def normalize_calendar_config(raw: Any) -> dict[str, Any]:
@@ -1834,10 +2086,41 @@ def normalize_calendar_config(raw: Any) -> dict[str, Any]:
     }
 
 
+def normalize_fake_feed_config(raw: Any) -> dict[str, Any]:
+    parsed = safe_json_loads(raw, {}) if isinstance(raw, str) else (raw if isinstance(raw, dict) else {})
+    if not isinstance(parsed, dict) or not parsed:
+        return json.loads(json.dumps(DEFAULT_FAKE_FEED_CONFIG))
+    ru_pct = max(0, min(100, int(parsed.get("ruPct") if parsed.get("ruPct") is not None else 60)))
+    en_pct = max(0, min(100, int(parsed.get("enPct") if parsed.get("enPct") is not None else (100 - ru_pct))))
+    min_s = max(0.25, floor_quarter(parsed.get("minStars") if parsed.get("minStars") is not None else 100.0))
+    max_s = max(min_s, floor_quarter(parsed.get("maxStars") if parsed.get("maxStars") is not None else 200.0))
+    tiers_in = parsed.get("tiers") if isinstance(parsed.get("tiers"), list) else DEFAULT_FAKE_FEED_CONFIG["tiers"]
+    tiers_out = []
+    for t in tiers_in[:8]:
+        if not isinstance(t, dict):
+            continue
+        t_min = max(0.25, floor_quarter(t.get("min") or min_s))
+        t_max = max(t_min, floor_quarter(t.get("max") or max_s))
+        t_pct = max(0.0, min(100.0, float(t.get("pct") or 0.0)))
+        tiers_out.append({"min": t_min, "max": t_max, "pct": round(t_pct, 2)})
+    if not tiers_out:
+        tiers_out = list(DEFAULT_FAKE_FEED_CONFIG["tiers"])
+    return {
+        "enabled": bool(parsed.get("enabled", True)),
+        "ruPct": ru_pct,
+        "enPct": en_pct,
+        "minStars": min_s,
+        "maxStars": max_s,
+        "intervalSec": max(2, min(60, int(parsed.get("intervalSec") or 4))),
+        "tiers": tiers_out,
+    }
+
+
 def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
     gm = safe_json_loads(row.get("gift_market_json"), {})
     gm_upd = int(gm.get("updatedAt") or 0) if isinstance(gm, dict) else 0
     cal_cfg = normalize_calendar_config(row.get("calendar_config_json"))
+    ff_cfg = normalize_fake_feed_config(row.get("fake_feed_config_json"))
     return {
         "maintenanceEnabled": bool(row.get("maint_flag")),
         "maintenanceAllowModerators": bool(row.get("maint_mod_flag")),
@@ -1848,7 +2131,7 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "springEnabled": bool(row.get("spring_flag")),
         "autumnEnabled": bool(row.get("autumn_flag")),
         "forceDisableGlassMiniApp": bool(row.get("force_disable_glass_miniapp")),
-        "forceDisableFloatingMiniApp": bool(row.get("force_disable_floating_controls_miniapp")),
+        "forceDisableFloatingMiniApp": True,
         "tgAuthDisabledMiniApp": bool(row.get("tg_auth_disabled_miniapp")),
         "payStarsDisabledTg": bool(row.get("pay_stars_disabled_tg")),
         "payGramDisabledTg": bool(row.get("pay_gram_disabled_tg")),
@@ -1872,29 +2155,31 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "premDiscountPct": int(row.get("prem_discount_pct") or 0),
         "paymentSandbox": bool(row.get("payment_sandbox_flag")),
         "premDailyStars": PREM_DAILY_STARS,
-        "premStars10d": float(row.get("prem_stars_10d") or PREM_STARS_PRICE_10D),
-        "premStars30d": float(row.get("prem_stars_30d") or PREM_STARS_PRICE_30D),
-        "minWithdrawStars": round(max(0.00001, float(row.get("min_withdraw_stars") if row.get("min_withdraw_stars") is not None else MIN_WITHDRAW_STARS)), 6),
+        "premStars10d": floor_quarter(row.get("prem_stars_10d") or PREM_STARS_PRICE_10D),
+        "premStars30d": floor_quarter(row.get("prem_stars_30d") or PREM_STARS_PRICE_30D),
+        "minWithdrawStars": max(0.25, floor_quarter(row.get("min_withdraw_stars") if row.get("min_withdraw_stars") is not None else MIN_WITHDRAW_STARS)),
         "minWithdrawTon": round(max(0.00001, float(row.get("min_withdraw_ton") if row.get("min_withdraw_ton") is not None else MIN_WITHDRAW_TON)), 6),
-        "minWithdrawTonRub": round(max(0.00001, float(row.get("min_withdraw_ton") if row.get("min_withdraw_ton") is not None else MIN_WITHDRAW_TON)) * float(row.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE), 6),
+        "minWithdrawTonRub": round(max(0.00001, float(row.get("min_withdraw_ton") if row.get("min_withdraw_ton") is not None else MIN_WITHDRAW_TON)) * float(row.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE), 2),
         "minWithdrawNftStars": MIN_WITHDRAW_NFT_STARS,
         "defaultCaseDiscountPct": DEFAULT_GIFT_CASE_DISCOUNT_PCT,
         "houseEdgePct": float(row.get("house_edge_pct") or 12.0),
+        "upgraderPenaltyPct": float(row.get("upgrader_penalty_pct") if row.get("upgrader_penalty_pct") is not None else 20.0),
         "maxPayoutRatio": float(row.get("max_payout_ratio") or 0.40),
         "minReserveStars": float(row.get("min_reserve_stars") or 250.0),
         "luckyWinBoostPct": float(row.get("lucky_win_boost_pct") or 0.0),
-        "economyTotalIn": round(float(row.get("economy_total_in_stars") or 0.0), 2),
-        "economyTotalOut": round(float(row.get("economy_total_out_stars") or 0.0), 2),
-        "economyReserve": round(float(row.get("economy_reserve_stars") or 0.0), 2),
+        "economyTotalIn": floor_quarter(row.get("economy_total_in_stars") or 0.0),
+        "economyTotalOut": floor_quarter(row.get("economy_total_out_stars") or 0.0),
+        "economyReserve": floor_quarter(row.get("economy_reserve_stars") or 0.0),
         "smartEconomyEnabled": bool(row.get("smart_economy_flag", True)),
         "smartHouseMarginPct": round(float(row.get("smart_house_margin_pct") or 25.0), 2),
-        "smartPoolStars": round(float(row.get("smart_pool_stars") or 0.0), 2),
+        "smartPoolStars": floor_quarter(row.get("smart_pool_stars") or 0.0),
         "smartBaitChancePct": round(float(row.get("smart_bait_chance_pct") or 20.0), 2),
         "autoWithdrawalsEnabled": bool(row.get("auto_withdrawals_flag", False)),
         "giftPricesUpdatedAt": gm_upd,
-        "giftMarketStars": {k: v for k, v in LIVE_GIFT_MARKET_STARS.items()},
+        "giftMarketStars": {k: floor_quarter(v) for k, v in LIVE_GIFT_MARKET_STARS.items()},
         "giftMarketTon": {k: v for k, v in LIVE_GIFT_MARKET_TON.items()},
         "calendar": cal_cfg,
+        "fakeFeed": ff_cfg,
     }
 
 
@@ -1963,6 +2248,108 @@ def normalize_calendar_progress(row: dict[str, Any], cal_cfg: dict[str, Any]) ->
     }
 
 
+def parse_hold_buckets(raw: Any, cur_ts: Optional[int] = None) -> list[dict[str, Any]]:
+    ts = int(cur_ts if cur_ts is not None else now_ms())
+    arr = safe_json_loads(raw, []) if not isinstance(raw, list) else raw
+    if not isinstance(arr, list):
+        return []
+    merged: dict[int, float] = {}
+    for item in arr:
+        if not isinstance(item, dict):
+            continue
+        uat = int(item.get("unlockAt") or 0)
+        st = floor_quarter(item.get("stars") or 0.0)
+        if uat > ts and st >= 0.25:
+            merged[uat] = floor_quarter(merged.get(uat, 0.0) + st)
+    return [{"unlockAt": k, "stars": merged[k]} for k in sorted(merged.keys()) if merged[k] >= 0.25]
+
+
+def trim_hold_buckets(buckets: list[dict[str, Any]], max_hold: float) -> list[dict[str, Any]]:
+    max_q = floor_quarter(max(0.0, max_hold))
+    if max_q <= 0.0:
+        return []
+    cur_sum = floor_quarter(sum(b["stars"] for b in buckets))
+    if cur_sum <= max_q:
+        return [b for b in buckets if b["stars"] >= 0.25]
+    excess = floor_quarter(cur_sum - max_q)
+    out: list[dict[str, Any]] = []
+    for b in buckets:
+        if excess > 0.0:
+            take = min(b["stars"], excess)
+            rem = floor_quarter(b["stars"] - take)
+            excess = floor_quarter(excess - take)
+            if rem >= 0.25:
+                out.append({"unlockAt": int(b["unlockAt"]), "stars": rem})
+        else:
+            out.append({"unlockAt": int(b["unlockAt"]), "stars": floor_quarter(b["stars"])})
+    return out
+
+
+def add_hold_bucket(buckets: list[dict[str, Any]], amount: float, unlock_at_ms: int) -> list[dict[str, Any]]:
+    amt = floor_quarter(amount)
+    if amt < 0.25:
+        return buckets
+    merged: dict[int, float] = {int(b["unlockAt"]): floor_quarter(b["stars"]) for b in buckets}
+    merged[int(unlock_at_ms)] = floor_quarter(merged.get(int(unlock_at_ms), 0.0) + amt)
+    return [{"unlockAt": k, "stars": merged[k]} for k in sorted(merged.keys()) if merged[k] >= 0.25]
+
+
+def compute_balance_breakdown(row: dict[str, Any], ts_ms: Optional[int] = None) -> dict[str, Any]:
+    ts = int(ts_ms if ts_ms is not None else now_ms())
+    total = floor_quarter(row.get("stars_balance") or 0.0)
+    locked = min(total, floor_quarter(row.get("wager_locked_stars") or 0.0))
+    free_after = floor_quarter(max(0.0, total - locked))
+    buckets = trim_hold_buckets(parse_hold_buckets(row.get("win_hold_buckets_json"), ts), free_after)
+    hold_sum = floor_quarter(sum(b["stars"] for b in buckets))
+    avail = floor_quarter(max(0.0, free_after - hold_sum))
+    return {
+        "totalStars": total,
+        "wagerLockedStars": locked,
+        "hold12hStars": hold_sum,
+        "availableStars": avail,
+        "holdBuckets": buckets,
+    }
+
+
+def apply_wager_settlement(
+    cur,
+    uid: int,
+    new_balance: float,
+    locked_before: float,
+    buckets_before: list[dict[str, Any]],
+    bet_stars: float,
+    payout_stars: float,
+    ts_ms: Optional[int] = None,
+    unlock_at_override: Optional[int] = None,
+) -> dict[str, Any]:
+    ts = int(ts_ms if ts_ms is not None else now_ms())
+    bal_after = floor_quarter(max(0.0, new_balance))
+    bet_q = floor_quarter(bet_stars)
+    pay_q = floor_quarter(payout_stars)
+    profit = floor_quarter(max(0.0, pay_q - bet_q))
+    locked_q = floor_quarter(max(0.0, locked_before))
+    unlocked = min(locked_q, profit)
+    new_locked = min(bal_after, floor_quarter(max(0.0, locked_q - unlocked)))
+    free_after = floor_quarter(max(0.0, bal_after - new_locked))
+    buckets = trim_hold_buckets(parse_hold_buckets(buckets_before, ts), free_after)
+    hold_add = floor_quarter(unlocked + profit)
+    if hold_add >= 0.25:
+        cur_hold = floor_quarter(sum(b["stars"] for b in buckets))
+        cap_add = floor_quarter(max(0.0, free_after - cur_hold))
+        hold_add = min(hold_add, cap_add)
+        if hold_add >= 0.25:
+            uat = int(unlock_at_override) if (unlock_at_override and int(unlock_at_override) > ts) else hour_unlock_ms(ts)
+            if uat > ts:
+                buckets = add_hold_bucket(buckets, hold_add, uat)
+    cur.execute(
+        f"""UPDATE carbonup_profiles
+        SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s
+        WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
+        (bal_after, new_locked, json.dumps(buckets), uid),
+    )
+    return cur.fetchone()
+
+
 def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     uid = int(row["rec_uid"])
     role = str(row.get("rank_badge") or "USER").upper()
@@ -1981,7 +2368,7 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     ))
     warns = int(row.get("warnings_count") or 0)
     has_av = bool(row.get("has_avatar_flag") or row.get("avatar_b64"))
-    stars_bal = round(float(row.get("stars_balance") or 0.0), 6)
+    bd = compute_balance_breakdown(row)
     sc = get_sys_config(cur)
     cal_cfg = normalize_calendar_config(sc.get("calendar_config_json"))
     cal_prog = normalize_calendar_progress(row, cal_cfg)
@@ -2002,12 +2389,16 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "isPremium": prem,
         "isPremiumLifetime": prem_life,
         "premiumUntilMs": row.get("premium_until_ms"),
-        "stars": stars_bal,
+        "stars": bd["totalStars"],
+        "wagerLockedStars": bd["wagerLockedStars"],
+        "hold12hStars": bd["hold12hStars"],
+        "availableStars": bd["availableStars"],
+        "holdBuckets": bd["holdBuckets"],
         "lastBonusDay": row.get("last_bonus_day") or "",
         "securityCode": row.get("guard_code") or "",
         "referralCode": row.get("referral_code") or "",
         "referredById": row.get("referred_by_uid"),
-        "referralEarnedStars": round(float(row.get("referral_earned_stars") or 0.0), 2),
+        "referralEarnedStars": floor_quarter(row.get("referral_earned_stars") or 0.0),
         "todayActiveSec": cal_prog["todayActiveSec"],
         "calendarProgress": cal_prog,
         "avatarUrl": f"/api/media/avatar/{uid}" if has_av else "",
@@ -2029,8 +2420,8 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "online": bool(row.get("online_flag")) and (now_ms() - int(row.get("last_seen_at") or 0) < 90_000),
         "lastSeenAt": int(row.get("last_seen_at") or 0),
         "createdAt": int(row.get("joined_stamp") or 0),
-        "netProfitStars": round(float(row.get("net_profit_stars") or 0.0), 2),
-        "baitDebtStars": round(float(row.get("bait_debt_stars") or 0.0), 2),
+        "netProfitStars": floor_quarter(row.get("net_profit_stars") or 0.0),
+        "baitDebtStars": floor_quarter(row.get("bait_debt_stars") or 0.0),
     }
 
 
@@ -2047,7 +2438,8 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
         cid = int(c["id"])
         cases_out.append({
             "id": cid, "title": c["title"], "subtitle": c["subtitle"], "badgeText": c["badge_text"],
-            "priceStars": round(float(c["price_stars"]), 2), "accentColor": c["accent_color"],
+            "badgeColor": c.get("badge_color") or "#FFC107",
+            "priceStars": floor_quarter(c["price_stars"]), "accentColor": c["accent_color"],
             "imageUrl": c["image_url"] or "/api/gift-art/case_neon_start", "isActive": bool(c["is_active"]),
             "priceDiscountPct": round(float(c.get("price_discount_pct") if c.get("price_discount_pct") is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT), 1),
             "sortOrder": int(c["sort_order"] or 0), "openedCount": int(c["opened_count"] or 0),
@@ -2058,7 +2450,7 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     games_out = [
         {
             "gameKey": g["game_key"], "title": g["title"], "subtitle": g["subtitle"], "statusTag": g["status_tag"],
-            "minBet": float(g["min_bet"]), "maxBet": float(g["max_bet"]), "houseEdgePct": float(g["house_edge_pct"]),
+            "minBet": max(0.25, floor_quarter(g["min_bet"])), "maxBet": floor_quarter(g["max_bet"]), "houseEdgePct": float(g["house_edge_pct"]),
             "accentColor": g["accent_color"], "imageUrl": g["image_url"] or f"/api/gift-art/game_{g['game_key']}",
             "sortOrder": int(g["sort_order"] or 0),
         }
@@ -2071,28 +2463,31 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     )
     hist_out = [
         {
-            "id": int(r["id"]), "gameKey": r["game_key"], "bet": float(r["bet_stars"]),
-            "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]),
+            "id": int(r["id"]), "gameKey": r["game_key"], "bet": floor_quarter(r["bet_stars"]),
+            "multiplier": float(r["multiplier"]), "payout": floor_quarter(r["payout_stars"]),
             "summary": r["result_summary"], "createdAt": r["created_at"],
         }
         for r in cur.fetchall()
     ]
 
     # Inventory + Withdrawals
-    cur.execute("SELECT id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, withdrawal_id, created_at FROM carbonup_user_inventory WHERE user_id=%s ORDER BY CASE WHEN status='HELD' THEN 0 ELSE 1 END, created_at DESC LIMIT 80", (uid,))
+    cur.execute("SELECT id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, withdrawal_id, locked_stars, unlock_at_ms, created_at FROM carbonup_user_inventory WHERE user_id=%s ORDER BY CASE WHEN status='HELD' THEN 0 ELSE 1 END, created_at DESC LIMIT 80", (uid,))
     inv_out = [
         {
             "id": int(r["id"]), "prizeType": r["prize_type"], "giftSlug": r["gift_slug"], "title": r["title"],
-            "rarity": r["rarity"], "starsValue": round(float(r["stars_value"] or 0.0), 2),
+            "rarity": r["rarity"], "starsValue": floor_quarter(r["stars_value"] or 0.0),
             "imageUrl": r["image_url"] or "/api/gift-art/stars_pack", "status": r["status"],
-            "withdrawalId": r["withdrawal_id"], "createdAt": r["created_at"],
+            "withdrawalId": r["withdrawal_id"],
+            "lockedStars": floor_quarter(r.get("locked_stars") or 0.0),
+            "unlockAtMs": int(r.get("unlock_at_ms") or 0),
+            "createdAt": r["created_at"],
         }
         for r in cur.fetchall()
     ]
     cur.execute("SELECT id, kind, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, status, admin_note, created_at, processed_at FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (uid,))
     wd_out = [
         {
-            "id": int(r["id"]), "kind": r["kind"], "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]),
+            "id": int(r["id"]), "kind": r["kind"], "giftTitle": r["gift_title"], "starsAmount": floor_quarter(r["stars_amount"]),
             "rubEquiv": float(r["rub_equiv"]), "gramEquiv": float(r["gram_equiv"]), "targetAddress": r["target_address"],
             "status": r["status"], "adminNote": r["admin_note"], "createdAt": r["created_at"], "processedAt": r["processed_at"],
         }
@@ -2418,12 +2813,12 @@ def credit_referrer_commission(cur, buyer_uid: int, stars_equiv: float, source_l
     if not row or not row.get("referred_by_uid"):
         return
     ref_uid = int(row["referred_by_uid"])
-    bonus = round(stars_equiv * 0.15, 2)
+    bonus = floor_quarter(stars_equiv * 0.15)
     if bonus <= 0:
         return
     cur.execute(
-        "UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, referral_earned_stars=referral_earned_stars+%s WHERE rec_uid=%s",
-        (bonus, bonus, ref_uid),
+        "UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, wager_locked_stars=wager_locked_stars+%s, referral_earned_stars=referral_earned_stars+%s WHERE rec_uid=%s",
+        (bonus, bonus, bonus, ref_uid),
     )
     cur.execute(
         """INSERT INTO carbonup_referral_ledger (referrer_uid, referred_uid, event_type, stars_earned, note, created_at)
@@ -2445,9 +2840,12 @@ def fulfill_order_item(
     sys_cfg = get_sys_config(cur)
     spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
     if item_kind == "STARS":
-        amt = max(1.0, float(credited_stars or 0.0))
+        amt = max(0.25, floor_quarter(credited_stars or 0.0))
         est_rub = float(rub_equiv_for_ref or rub_from_stars(amt, spr))
-        cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (amt, uid))
+        cur.execute(
+            "UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, wager_locked_stars=wager_locked_stars+%s WHERE rec_uid=%s",
+            (amt, amt, uid),
+        )
         track_user_daily_activity_stat(cur, uid, topup_rub=est_rub)
         apply_economy_inflow(cur, amt, "TOPUP", uid, source_label)
         credit_referrer_commission(cur, uid, amt, source_label)
@@ -3778,11 +4176,14 @@ async def api_shop_claim_daily(request: web.Request) -> web.Response:
                 today = msk_today_str()
                 if str(u.get("last_bonus_day") or "") == today:
                     return _json_err("Сегодня вы уже забирали +3 ⭐")
+                bonus_q = floor_quarter(PREM_DAILY_STARS)
                 cur.execute(
-                    f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, last_bonus_day=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
-                    (PREM_DAILY_STARS, today, uid),
+                    f"""UPDATE carbonup_profiles
+                    SET stars_balance=stars_balance+%s, wager_locked_stars=wager_locked_stars+%s, last_bonus_day=%s
+                    WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
+                    (bonus_q, bonus_q, today, uid),
                 )
-                return _json_ok({"credited": PREM_DAILY_STARS, "user": serialize_user(cur, cur.fetchone())})
+                return _json_ok({"credited": bonus_q, "user": serialize_user(cur, cur.fetchone())})
 
     return await run_db(_work)
 
@@ -3796,13 +4197,24 @@ async def api_shop_buy_premium_stars(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
+                ts = now_ms()
                 sc = get_sys_config(cur)
                 base_p = float(sc.get("prem_stars_30d") or PREM_STARS_PRICE_30D) if days >= 30 else float(sc.get("prem_stars_10d") or PREM_STARS_PRICE_10D)
                 disc = max(0, min(90, int(sc.get("prem_discount_pct") or 0)))
-                price = round(base_p * (100 - disc) / 100.0, 2)
-                if float(u.get("stars_balance") or 0.0) < price:
+                price = max(0.25, floor_quarter(base_p * (100 - disc) / 100.0))
+                cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                pr = cur.fetchone() or {}
+                bal = floor_quarter(pr.get("stars_balance") or 0.0)
+                if bal < price:
                     return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(price)} ⭐)")
-                cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s", (price, uid))
+                new_bal = floor_quarter(max(0.0, bal - price))
+                new_locked = min(new_bal, floor_quarter(pr.get("wager_locked_stars") or 0.0))
+                free_after = floor_quarter(max(0.0, new_bal - new_locked))
+                new_buckets = trim_hold_buckets(parse_hold_buckets(pr.get("win_hold_buckets_json"), ts), free_after)
+                cur.execute(
+                    "UPDATE carbonup_profiles SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s",
+                    (new_bal, new_locked, json.dumps(new_buckets), uid),
+                )
                 grant_premium_days(cur, uid, days)
                 cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
                 return _json_ok({"user": serialize_user(cur, cur.fetchone())})
@@ -4002,7 +4414,7 @@ def _serialize_prize(p: dict[str, Any]) -> dict[str, Any]:
         "giftSlug": p.get("gift_slug") or "",
         "title": p["title"],
         "rarity": p.get("rarity") or "COMMON",
-        "starsValue": round(float(p.get("stars_value") or 0.0), 2),
+        "starsValue": floor_quarter(p.get("stars_value") or 0.0),
         "premDays": int(p.get("prem_days") or 0),
         "weight": int(p.get("weight") or 100),
         "imageUrl": p.get("image_url") or "/api/gift-art/stars_pack",
@@ -4026,10 +4438,12 @@ async def api_cases_list(request: web.Request) -> web.Response:
                         "title": c["title"],
                         "subtitle": c["subtitle"],
                         "badgeText": c["badge_text"],
-                        "priceStars": round(float(c["price_stars"]), 2),
+                        "badgeColor": c.get("badge_color") or "#FFC107",
+                        "priceStars": floor_quarter(c["price_stars"]),
                         "accentColor": c["accent_color"],
                         "imageUrl": c["image_url"] or "/api/gift-art/case_neon_start",
                         "isActive": bool(c["is_active"]),
+                        "priceDiscountPct": round(float(c.get("price_discount_pct") if c.get("price_discount_pct") is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT), 1),
                         "sortOrder": int(c["sort_order"] or 0),
                         "openedCount": int(c["opened_count"] or 0),
                         "prizes": ser_by_case.get(cid, []),
@@ -4058,36 +4472,43 @@ async def api_cases_open(request: web.Request) -> web.Response:
                 if not prizes:
                     return _json_err("В кейсе пока нет предметов")
                 ser_map = {p["id"]: p for p in (ser_by_case.get(cid) or [])}
-                unit_price = float(c["price_stars"] or 0.0)
-                total_cost = round(unit_price * qty, 2)
-                cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
-                bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
-                if bal < total_cost:
+                unit_price = max(0.25, floor_quarter(c["price_stars"] or 0.0))
+                total_cost = floor_quarter(unit_price * qty)
+                ts = now_ms()
+                cur.execute(
+                    "SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE",
+                    (uid,),
+                )
+                p_row = cur.fetchone() or {}
+                bal_before = floor_quarter(p_row.get("stars_balance") or 0.0)
+                locked_before = min(bal_before, floor_quarter(p_row.get("wager_locked_stars") or 0.0))
+                buckets_before = parse_hold_buckets(p_row.get("win_hold_buckets_json"), ts)
+                if bal_before < total_cost:
                     return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(total_cost)} ⭐)")
 
                 sc_sim = dict(get_sys_config(cur))
                 sc_sim["economy_reserve_stars"] = float(sc_sim.get("economy_reserve_stars") or 0.0) + total_cost
 
-                ts = now_ms()
                 win_slot = 20
                 reel_len = 26
                 won_list: list[dict[str, Any]] = []
                 inv_indices: list[int] = []
-                inv_rows_params: list[tuple[Any, ...]] = []
+                inv_raw_items: list[dict[str, Any]] = []
                 stars_bonus_total = 0.0
                 prem_days_acc = 0
                 prem_lifetime = False
                 outflow_total = 0.0
                 bait_total = 0.0
+                gift_vals_sum = 0.0
 
                 for _ in range(qty):
                     won, bait_ex = select_case_prize_with_economy(prizes, unit_price, sc_sim, u)
                     bait_total += bait_ex
                     ptype = won["prize_type"]
-                    sval = float(won.get("stars_value") or 0.0)
+                    sval = floor_quarter(won.get("stars_value") or 0.0)
                     won_list.append(won)
                     if ptype == "STARS":
-                        stars_bonus_total += sval
+                        stars_bonus_total = floor_quarter(stars_bonus_total + sval)
                         outflow_total += sval
                         sc_sim["economy_reserve_stars"] = max(0.0, float(sc_sim["economy_reserve_stars"]) - sval)
                     elif ptype == "PREMIUM":
@@ -4100,20 +4521,79 @@ async def api_cases_open(request: web.Request) -> web.Response:
                         outflow_total += est_out
                         sc_sim["economy_reserve_stars"] = max(0.0, float(sc_sim["economy_reserve_stars"]) - est_out)
                     else:
+                        gift_vals_sum = floor_quarter(gift_vals_sum + sval)
                         inv_indices.append(len(won_list) - 1)
-                        inv_rows_params.append((
-                            uid, cid, won["id"], ptype, won.get("gift_slug") or "",
-                            won["title"], won.get("rarity") or "COMMON", sval,
-                            won.get("image_url") or "/api/gift-art/stars_pack", ts, ts,
-                        ))
+                        inv_raw_items.append({
+                            "prize_id": won["id"], "ptype": ptype, "gift_slug": won.get("gift_slug") or "",
+                            "title": won["title"], "rarity": won.get("rarity") or "COMMON",
+                            "sval": sval, "image_url": won.get("image_url") or "/api/gift-art/stars_pack",
+                        })
 
+                bal_after = floor_quarter(max(0.0, bal_before - total_cost + stars_bonus_total))
+                total_drop_val = floor_quarter(stars_bonus_total + gift_vals_sum)
+                net_profit = floor_quarter(max(0.0, total_drop_val - total_cost))
+                unlocked_total = min(locked_before, net_profit)
+                free_before = floor_quarter(max(0.0, bal_before - locked_before))
+                locked_spent = min(locked_before, floor_quarter(max(0.0, total_cost - free_before)))
+                unspent_locked = floor_quarter(max(0.0, locked_before - locked_spent))
+                rem_locked_from_spend = floor_quarter(max(0.0, locked_spent - unlocked_total))
+
+                item_locked_vals = [0.0] * len(inv_raw_items)
+                assigned_gift_locked = 0.0
+                if inv_raw_items and rem_locked_from_spend >= 0.25 and gift_vals_sum > 0:
+                    denom = max(0.25, total_drop_val)
+                    gift_locked_target = min(gift_vals_sum, floor_quarter(rem_locked_from_spend * (gift_vals_sum / denom)))
+                    if stars_bonus_total <= 0.0:
+                        gift_locked_target = min(gift_vals_sum, rem_locked_from_spend)
+                    rem_g = gift_locked_target
+                    for i, it_r in enumerate(inv_raw_items):
+                        if rem_g < 0.25:
+                            break
+                        share = min(it_r["sval"], floor_quarter(gift_locked_target * (it_r["sval"] / max(0.25, gift_vals_sum))))
+                        share = min(share, rem_g)
+                        item_locked_vals[i] = share
+                        assigned_gift_locked = floor_quarter(assigned_gift_locked + share)
+                        rem_g = floor_quarter(max(0.0, rem_g - share))
+                    for i, it_r in enumerate(inv_raw_items):
+                        if rem_g < 0.25:
+                            break
+                        room = floor_quarter(max(0.0, it_r["sval"] - item_locked_vals[i]))
+                        add_i = min(room, rem_g)
+                        if add_i >= 0.25:
+                            item_locked_vals[i] = floor_quarter(item_locked_vals[i] + add_i)
+                            assigned_gift_locked = floor_quarter(assigned_gift_locked + add_i)
+                            rem_g = floor_quarter(max(0.0, rem_g - add_i))
+
+                rem_on_stars = floor_quarter(max(0.0, rem_locked_from_spend - assigned_gift_locked))
+                new_profile_locked = min(bal_after, floor_quarter(unspent_locked + rem_on_stars))
+                free_after = floor_quarter(max(0.0, bal_after - new_profile_locked))
+                new_buckets = trim_hold_buckets(buckets_before, free_after)
+                if stars_bonus_total >= 0.25 and total_drop_val > 0 and (unlocked_total + net_profit) >= 0.25:
+                    cash_share = floor_quarter((unlocked_total + net_profit) * (stars_bonus_total / total_drop_val))
+                    if not inv_raw_items:
+                        cash_share = floor_quarter(unlocked_total + net_profit)
+                    cur_hold = floor_quarter(sum(b_i["stars"] for b_i in new_buckets))
+                    cap_add = floor_quarter(max(0.0, free_after - cur_hold))
+                    cash_hold_add = min(cash_share, cap_add)
+                    if cash_hold_add >= 0.25:
+                        new_buckets = add_hold_bucket(new_buckets, cash_hold_add, hour_unlock_ms(ts))
+
+                item_unlock_ts = hour_unlock_ms(ts)
                 inv_ids_by_idx: dict[int, int] = {}
-                if inv_rows_params:
-                    placeholders = ", ".join(["(%s,%s,%s,%s,%s,%s,%s,%s,%s,'HELD',%s,%s)"] * len(inv_rows_params))
+                if inv_raw_items:
+                    inv_rows_params = [
+                        (
+                            uid, cid, it_r["prize_id"], it_r["ptype"], it_r["gift_slug"],
+                            it_r["title"], it_r["rarity"], it_r["sval"], it_r["image_url"],
+                            item_locked_vals[i], item_unlock_ts, ts, ts,
+                        )
+                        for i, it_r in enumerate(inv_raw_items)
+                    ]
+                    placeholders = ", ".join(["(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'HELD',%s,%s)"] * len(inv_rows_params))
                     flat_params = [v for row_t in inv_rows_params for v in row_t]
                     cur.execute(
                         f"""INSERT INTO carbonup_user_inventory
-                        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, created_at, updated_at)
+                        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, image_url, locked_stars, unlock_at_ms, status, created_at, updated_at)
                         VALUES {placeholders} RETURNING id""",
                         tuple(flat_params),
                     )
@@ -4128,15 +4608,17 @@ async def api_cases_open(request: web.Request) -> web.Response:
                     grant_premium_days(cur, uid, -1 if prem_lifetime else prem_days_acc)
 
                 cur.execute(
-                    f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
-                    (total_cost, round(stars_bonus_total, 2), uid),
+                    f"""UPDATE carbonup_profiles
+                    SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s
+                    WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
+                    (bal_after, new_profile_locked, json.dumps(new_buckets), uid),
                 )
                 u_fresh = cur.fetchone()
 
                 drops = []
                 reels = []
                 hist_drops = []
-                total_drop_val = 0.0
+                hist_total_val = 0.0
                 for idx, won in enumerate(won_list):
                     won_ser = ser_map.get(int(won["id"])) or _serialize_prize(won)
                     strip = []
@@ -4149,8 +4631,8 @@ async def api_cases_open(request: web.Request) -> web.Response:
                             strip.append(ser_map.get(int(rp["id"])) or _serialize_prize(rp))
                     reels.append({"winIndex": win_slot, "items": strip})
                     ptype = won["prize_type"]
-                    d_val = round(float(won_ser.get("starsValue") or 0.0), 2)
-                    total_drop_val += d_val
+                    d_val = floor_quarter(won_ser.get("starsValue") or 0.0)
+                    hist_total_val = floor_quarter(hist_total_val + d_val)
                     hist_drops.append({
                         "title": won_ser.get("title") or "Приз",
                         "prizeType": ptype,
@@ -4168,7 +4650,7 @@ async def api_cases_open(request: web.Request) -> web.Response:
                     """INSERT INTO carbonup_case_openings
                     (user_id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (uid, cid, str(c["title"] or "Кейс")[:80], qty, total_cost, round(total_drop_val, 2), json.dumps(hist_drops, ensure_ascii=False), ts),
+                    (uid, cid, str(c["title"] or "Кейс")[:80], qty, total_cost, hist_total_val, json.dumps(hist_drops, ensure_ascii=False), ts),
                 )
 
                 return _json_ok({"drops": drops, "reels": reels, "totalCost": total_cost, "user": serialize_user(cur, u_fresh)})
@@ -4182,7 +4664,7 @@ async def api_cases_openings_my(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 cur.execute(
-                    "SELECT id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at FROM carbonup_case_openings WHERE user_id=%s ORDER BY created_at DESC LIMIT 35",
+                    "SELECT id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at FROM carbonup_case_openings WHERE user_id=%s ORDER BY created_at DESC LIMIT 60",
                     (u["rec_uid"],),
                 )
                 rows = [
@@ -4191,8 +4673,8 @@ async def api_cases_openings_my(request: web.Request) -> web.Response:
                         "caseId": int(r["case_id"]),
                         "caseTitle": r["case_title"],
                         "qty": int(r["qty"]),
-                        "totalCost": round(float(r["total_cost"] or 0.0), 2),
-                        "totalValue": round(float(r["total_value"] or 0.0), 2),
+                        "totalCost": floor_quarter(r["total_cost"] or 0.0),
+                        "totalValue": floor_quarter(r["total_value"] or 0.0),
                         "drops": safe_json_loads(r.get("drops_json"), []),
                         "createdAt": r["created_at"],
                     }
@@ -4210,7 +4692,7 @@ async def api_inventory_list(request: web.Request) -> web.Response:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
                 cur.execute(
-                    """SELECT id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, withdrawal_id, created_at
+                    """SELECT id, prize_type, gift_slug, title, rarity, stars_value, locked_stars, unlock_at_ms, image_url, status, withdrawal_id, created_at
                     FROM carbonup_user_inventory WHERE user_id=%s
                     ORDER BY CASE WHEN status='HELD' THEN 0 ELSE 1 END, created_at DESC LIMIT 80""",
                     (uid,),
@@ -4222,7 +4704,9 @@ async def api_inventory_list(request: web.Request) -> web.Response:
                         "giftSlug": r["gift_slug"],
                         "title": r["title"],
                         "rarity": r["rarity"],
-                        "starsValue": round(float(r["stars_value"] or 0.0), 2),
+                        "starsValue": floor_quarter(r["stars_value"] or 0.0),
+                        "lockedStars": floor_quarter(r.get("locked_stars") or 0.0),
+                        "unlockAtMs": int(r.get("unlock_at_ms") or 0),
                         "imageUrl": r["image_url"] or "/api/gift-art/stars_pack",
                         "status": r["status"],
                         "withdrawalId": r["withdrawal_id"],
@@ -4243,14 +4727,34 @@ async def api_inventory_sell(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
-                cur.execute("SELECT id, status, stars_value FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
+                ts = now_ms()
+                cur.execute(
+                    "SELECT id, status, stars_value, locked_stars, unlock_at_ms FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE",
+                    (inv_id, uid),
+                )
                 it = cur.fetchone()
                 if not it or it["status"] != "HELD":
                     return _json_err("Предмет уже использован или не найден")
-                sval = round(float(it["stars_value"] or 0.0), 2)
-                cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id=%s", (now_ms(), inv_id))
+                cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                pr = cur.fetchone() or {}
+                sval = floor_quarter(it["stars_value"] or 0.0)
+                item_locked = min(sval, floor_quarter(it.get("locked_stars") or 0.0))
+                item_free = floor_quarter(max(0.0, sval - item_locked))
+                uat = int(it.get("unlock_at_ms") or 0) or hour_unlock_ms(ts)
+                bal_after = floor_quarter(float(pr.get("stars_balance") or 0.0) + sval)
+                new_locked = min(bal_after, floor_quarter(float(pr.get("wager_locked_stars") or 0.0) + item_locked))
+                free_after = floor_quarter(max(0.0, bal_after - new_locked))
+                buckets = trim_hold_buckets(parse_hold_buckets(pr.get("win_hold_buckets_json"), ts), free_after)
+                if item_free >= 0.25 and uat > ts:
+                    buckets = add_hold_bucket(buckets, item_free, uat)
+                    buckets = trim_hold_buckets(buckets, free_after)
+
+                cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id=%s", (ts, inv_id))
                 apply_economy_outflow(cur, sval, "SELL_GIFT", uid)
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (sval, uid))
+                cur.execute(
+                    f"UPDATE carbonup_profiles SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                    (bal_after, new_locked, json.dumps(buckets), uid),
+                )
                 return _json_ok({"credited": sval, "user": serialize_user(cur, cur.fetchone())})
 
     return await run_db(_work)
@@ -4265,19 +4769,46 @@ async def api_inventory_sell_all(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
+                ts = now_ms()
                 if ids:
                     clean_ids = [int(x) for x in ids if str(x).isdigit()]
-                    cur.execute("SELECT id, stars_value FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' AND id = ANY(%s) FOR UPDATE", (uid, clean_ids))
+                    cur.execute(
+                        "SELECT id, stars_value, locked_stars, unlock_at_ms FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' AND id = ANY(%s) FOR UPDATE",
+                        (uid, clean_ids),
+                    )
                 else:
-                    cur.execute("SELECT id, stars_value FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' FOR UPDATE", (uid,))
+                    cur.execute(
+                        "SELECT id, stars_value, locked_stars, unlock_at_ms FROM carbonup_user_inventory WHERE user_id=%s AND status='HELD' FOR UPDATE",
+                        (uid,),
+                    )
                 rows = cur.fetchall()
                 if not rows:
                     return _json_err("Нет предметов для продажи")
-                total = round(sum(float(r["stars_value"] or 0.0) for r in rows), 2)
+                cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                pr = cur.fetchone() or {}
+                total = floor_quarter(sum(floor_quarter(r["stars_value"] or 0.0) for r in rows))
+                locked_add = 0.0
+                buckets = parse_hold_buckets(pr.get("win_hold_buckets_json"), ts)
+                for r in rows:
+                    sv = floor_quarter(r["stars_value"] or 0.0)
+                    il = min(sv, floor_quarter(r.get("locked_stars") or 0.0))
+                    ifr = floor_quarter(max(0.0, sv - il))
+                    uat = int(r.get("unlock_at_ms") or 0) or hour_unlock_ms(ts)
+                    locked_add = floor_quarter(locked_add + il)
+                    if ifr >= 0.25 and uat > ts:
+                        buckets = add_hold_bucket(buckets, ifr, uat)
+                bal_after = floor_quarter(float(pr.get("stars_balance") or 0.0) + total)
+                new_locked = min(bal_after, floor_quarter(float(pr.get("wager_locked_stars") or 0.0) + locked_add))
+                free_after = floor_quarter(max(0.0, bal_after - new_locked))
+                buckets = trim_hold_buckets(buckets, free_after)
+
                 r_ids = [int(r["id"]) for r in rows]
-                cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id = ANY(%s)", (now_ms(), r_ids))
+                cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id = ANY(%s)", (ts, r_ids))
                 apply_economy_outflow(cur, total, "SELL_GIFT", uid)
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (total, uid))
+                cur.execute(
+                    f"UPDATE carbonup_profiles SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                    (bal_after, new_locked, json.dumps(buckets), uid),
+                )
                 return _json_ok({"soldCount": len(rows), "credited": total, "user": serialize_user(cur, cur.fetchone())})
 
     return await run_db(_work)
@@ -4947,10 +5478,20 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                     target = raw_target
 
                 if kind in ("NFT_GIFT", "REGULAR_GIFT"):
-                    cur.execute("SELECT id, status, prize_type, stars_value, gift_slug, title FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
+                    cur.execute(
+                        "SELECT id, status, prize_type, stars_value, locked_stars, unlock_at_ms, gift_slug, title FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE",
+                        (inv_id, uid),
+                    )
                     it = cur.fetchone()
                     if not it or it["status"] != "HELD":
                         return _json_err("Предмет недоступен для вывода"), 0, None, None, False
+                    item_locked = floor_quarter(it.get("locked_stars") or 0.0)
+                    if item_locked >= 0.25:
+                        return _json_err(f"Подарок получен за неотыгранные средства (отыграйте {fmt_stars(item_locked)} ⭐ или продайте подарок в инвентаре и отыграйте баланс)"), 0, None, None, False
+                    uat = int(it.get("unlock_at_ms") or 0)
+                    if uat > ts:
+                        msk_str = datetime.fromtimestamp(uat / 1000.0, MSK_TZ).strftime("%d.%m %H:%M")
+                        return _json_err(f"Вывод подарка будет доступен через 12ч после выигрыша (после {msk_str} МСК)"), 0, None, None, False
                     req_kind = "NFT_GIFT" if it["prize_type"] == "NFT_GIFT" else "REGULAR_GIFT"
                     if req_kind == "NFT_GIFT":
                         if sc.get("wd_nft_disabled"):
@@ -4958,7 +5499,7 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                     else:
                         if sc.get("wd_reg_gift_disabled"):
                             return _json_err("Вывод обычных подарков временно отключён администратором"), 0, None, None, False
-                    sval = float(it["stars_value"] or 0.0)
+                    sval = floor_quarter(it["stars_value"] or 0.0)
                     if req_kind == "NFT_GIFT" and sval < MIN_WITHDRAW_NFT_STARS:
                         return _json_err(f"Вывод NFT-подарка возможен от {int(MIN_WITHDRAW_NFT_STARS)} ⭐. Подарки дешевле можно продать за ⭐."), 0, None, None, False
                     rub_eq = rub_from_stars(sval, spr)
@@ -4982,28 +5523,40 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                         return _json_err("Вывод TON / GRAM временно отключён администратором"), 0, None, None, False
                     req_ton_raw = float(b.get("tonAmount") or 0.0) if kind == "TON" else 0.0
                     if kind == "TON" and req_ton_raw > 0:
-                        ton_eq = round(req_ton_raw, 8)
-                        exact_rub = ton_eq * ton_rub
-                        rub_eq = round(exact_rub, 6) if exact_rub < 1.0 else round(exact_rub, 2)
-                        amt = round(max(0.000001, exact_rub * spr), 6)
-                    else:
-                        amt = round(max(0.0, float(b.get("starsAmount") or 0.0)), 6)
+                        amt = floor_quarter(max(0.0, req_ton_raw * ton_rub * spr))
                         exact_rub = amt / spr
                         rub_eq = round(exact_rub, 6) if exact_rub < 1.0 else round(exact_rub, 2)
                         ton_eq = round(exact_rub / ton_rub, 8)
-                    if amt <= 0:
-                        return _json_err("Сумма вывода должна быть больше 0"), 0, None, None, False
+                    else:
+                        amt = floor_quarter(max(0.0, float(b.get("starsAmount") or 0.0)))
+                        exact_rub = amt / spr
+                        rub_eq = round(exact_rub, 6) if exact_rub < 1.0 else round(exact_rub, 2)
+                        ton_eq = round(exact_rub / ton_rub, 8)
+                    if amt < 0.25:
+                        return _json_err("Минимальный шаг вывода — 0.25 ⭐"), 0, None, None, False
                     if kind == "TON":
                         if ton_eq + 1e-9 < min_ton:
-                            min_ton_stars = round(min_ton * ton_rub * spr, 6)
-                            return _json_err(f"Минимальный вывод TON — от {fmt_stars(min_ton)} TON (~{fmt_stars(min_ton_stars)} ⭐)"), 0, None, None, False
-                    elif amt + 1e-9 < min_wd:
-                        return _json_err(f"Минимальная сумма вывода Stars — {fmt_stars(min_wd)} ⭐"), 0, None, None, False
-                    cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
-                    bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
-                    if bal + 1e-9 < amt:
+                            min_ton_stars = floor_quarter(min_ton * ton_rub * spr)
+                            return _json_err(f"Минимальный вывод TON — от {fmt_dec(min_ton, 4)} TON (~{fmt_stars(min_ton_stars)} ⭐)"), 0, None, None, False
+                    elif amt + 1e-9 < max(0.25, floor_quarter(min_wd)):
+                        return _json_err(f"Минимальная сумма вывода Stars — {fmt_stars(max(0.25, floor_quarter(min_wd)))} ⭐"), 0, None, None, False
+                    cur.execute(
+                        "SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE",
+                        (uid,),
+                    )
+                    pr = cur.fetchone() or {}
+                    bd = compute_balance_breakdown(pr, ts)
+                    if amt > bd["totalStars"] + 1e-9:
                         return _json_err("Недостаточно ⭐ на балансе"), 0, None, None, False
-                    amt_deduct = min(bal, amt) if bal < amt else amt
+                    if amt > bd["availableStars"] + 1e-9:
+                        parts = []
+                        if bd["wagerLockedStars"] > 0:
+                            parts.append(f"не отыграно {fmt_stars(bd['wagerLockedStars'])} ⭐")
+                        if bd["hold12hStars"] > 0:
+                            parts.append(f"на удержании 12ч {fmt_stars(bd['hold12hStars'])} ⭐")
+                        detail_msg = (" (" + ", ".join(parts) + ")") if parts else ""
+                        return _json_err(f"К выводу сейчас доступно только {fmt_stars(bd['availableStars'])} ⭐{detail_msg}"), 0, None, None, False
+                    new_bal = floor_quarter(max(0.0, bd["totalStars"] - amt))
                     cur.execute(
                         """INSERT INTO carbonup_withdrawals
                         (user_id, kind, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
@@ -5012,7 +5565,10 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                     )
                     w_row = cur.fetchone()
                     wid = int(w_row["id"])
-                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=GREATEST(0, stars_balance-%s) WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (amt_deduct, uid))
+                    cur.execute(
+                        f"UPDATE carbonup_profiles SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                        (new_bal, bd["wagerLockedStars"], json.dumps(bd["holdBuckets"]), uid),
+                    )
                     u_fresh = cur.fetchone()
 
                 u_tg = int(u_fresh["tg_user_id"]) if u_fresh.get("tg_user_id") else None
@@ -5038,8 +5594,8 @@ def _serialize_game(g: dict[str, Any]) -> dict[str, Any]:
         "title": g["title"],
         "subtitle": g["subtitle"],
         "statusTag": g["status_tag"],
-        "minBet": float(g["min_bet"]),
-        "maxBet": float(g["max_bet"]),
+        "minBet": max(0.25, floor_quarter(g["min_bet"])),
+        "maxBet": floor_quarter(g["max_bet"]),
         "houseEdgePct": float(g["house_edge_pct"]),
         "accentColor": g["accent_color"],
         "imageUrl": g["image_url"] or f"/api/gift-art/game_{g['game_key']}",
@@ -5052,14 +5608,39 @@ def _check_game_bet(cur, u: dict[str, Any], gkey: str, bet: float) -> tuple[dict
     g = next((x for x in get_games_cached(cur) if x["game_key"] == gkey), None)
     if not g or g["status_tag"] != "ENABLED":
         raise ValueError("Игра сейчас отключена или ограничена")
-    b_val = round(float(bet or 0.0), 2)
-    if b_val < float(g["min_bet"]) or b_val > float(g["max_bet"]):
-        raise ValueError(f"Ставка от {fmt_stars(g['min_bet'])} до {fmt_stars(g['max_bet'])} ⭐")
-    cur.execute("SELECT stars_balance FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (u["rec_uid"],))
-    bal = float((cur.fetchone() or {}).get("stars_balance") or 0.0)
+    b_val = floor_quarter(bet or 0.0)
+    min_b = max(0.25, floor_quarter(g["min_bet"]))
+    max_b = floor_quarter(g["max_bet"])
+    if b_val < min_b or b_val > max_b:
+        raise ValueError(f"Ставка от {fmt_stars(min_b)} до {fmt_stars(max_b)} ⭐")
+    cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (u["rec_uid"],))
+    pr = cur.fetchone() or {}
+    bal = floor_quarter(pr.get("stars_balance") or 0.0)
     if bal < b_val:
         raise ValueError("Недостаточно ⭐ на балансе")
+    u["stars_balance"] = bal
+    u["wager_locked_stars"] = floor_quarter(pr.get("wager_locked_stars") or 0.0)
+    u["win_hold_buckets_json"] = pr.get("win_hold_buckets_json") or "[]"
     return g, b_val
+
+
+def _clamp_wager_after_loss(cur, uid: int, ts_ms: int) -> dict[str, Any]:
+    cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_game_rounds WHERE user_id=%s AND status='ACTIVE'", (uid,))
+    active_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+    if active_cnt == 0:
+        cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+        pr = cur.fetchone() or {}
+        bal = floor_quarter(pr.get("stars_balance") or 0.0)
+        locked = min(bal, floor_quarter(pr.get("wager_locked_stars") or 0.0))
+        free_after = floor_quarter(max(0.0, bal - locked))
+        buckets = trim_hold_buckets(parse_hold_buckets(pr.get("win_hold_buckets_json"), ts_ms), free_after)
+        cur.execute(
+            f"UPDATE carbonup_profiles SET wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+            (locked, json.dumps(buckets), uid),
+        )
+        return cur.fetchone()
+    cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+    return cur.fetchone()
 
 
 def _cap_game_multiplier(cur, g: dict[str, Any], bet: float, raw_mult: float) -> float:
@@ -5089,8 +5670,8 @@ async def api_games_list(request: web.Request) -> web.Response:
                 )
                 hist = [
                     {
-                        "id": int(r["id"]), "gameKey": r["game_key"], "bet": float(r["bet_stars"]),
-                        "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]),
+                        "id": int(r["id"]), "gameKey": r["game_key"], "bet": floor_quarter(r["bet_stars"]),
+                        "multiplier": float(r["multiplier"]), "payout": floor_quarter(r["payout_stars"]),
                         "summary": r["result_summary"], "createdAt": r["created_at"],
                     }
                     for r in cur.fetchall()
@@ -5123,7 +5704,7 @@ async def api_game_coinflip_play(request: web.Request) -> web.Response:
                 won = roll < win_prob
                 outcome = choice if won else ("TAILS" if choice == "HEADS" else "HEADS")
                 mult = 1.90 if won else 0.0
-                payout = round(bet * mult, 2) if won else 0.0
+                payout = floor_quarter(bet * mult) if won else 0.0
 
                 smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
                 track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
@@ -5134,8 +5715,14 @@ async def api_game_coinflip_play(request: web.Request) -> web.Response:
                     VALUES (%s,'coinflip',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
                     (uid, bet, mult, payout, json.dumps({"choice": choice, "outcome": outcome}), summary, ts, ts),
                 )
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, payout, uid))
-                return _json_ok({"won": won, "outcome": outcome, "multiplier": mult, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+                bal_before = float(u.get("stars_balance") or 0.0)
+                u_fresh = apply_wager_settlement(
+                    cur, uid, bal_before - bet + payout,
+                    float(u.get("wager_locked_stars") or 0.0),
+                    parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                    bet, payout, ts,
+                )
+                return _json_ok({"won": won, "outcome": outcome, "multiplier": mult, "payout": payout, "user": serialize_user(cur, u_fresh)})
 
     return await run_db(_work)
 
@@ -5188,7 +5775,7 @@ async def api_game_dice_play(request: web.Request) -> web.Response:
                             pool = [x for x in (1, 2, 3, 4, 5, 6) if x != target]
                             roll = pool[secrets.randbelow(len(pool))]
                         mode_lbl = f"Точное ({target})"
-                    payout = round(bet * mult, 2) if won else 0.0
+                    payout = floor_quarter(bet * mult) if won else 0.0
                     summary = f"Кубик {roll} • {mode_lbl}"
                     st_json = json.dumps({"mode": mode, "target": target, "roll": roll})
                 else:
@@ -5203,7 +5790,7 @@ async def api_game_dice_play(request: web.Request) -> web.Response:
                     else:
                         thr = 100 - chance
                         roll = (thr + 1 + secrets.randbelow(max(1, chance))) if won else (secrets.randbelow(max(1, thr)) + 1)
-                    payout = round(bet * mult, 2) if won else 0.0
+                    payout = floor_quarter(bet * mult) if won else 0.0
                     summary = f"Выпало {roll} ({'<' if direction=='UNDER' else '>'}{chance if direction=='UNDER' else (100-chance)})"
                     st_json = json.dumps({"roll": roll, "chance": chance, "direction": direction})
 
@@ -5215,8 +5802,14 @@ async def api_game_dice_play(request: web.Request) -> web.Response:
                     VALUES (%s,'dice',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
                     (uid, bet, mult if won else 0.0, payout, st_json, summary, ts, ts),
                 )
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, payout, uid))
-                return _json_ok({"won": won, "roll": roll, "multiplier": mult if won else 0.0, "targetMult": mult, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+                bal_before = float(u.get("stars_balance") or 0.0)
+                u_fresh = apply_wager_settlement(
+                    cur, uid, bal_before - bet + payout,
+                    float(u.get("wager_locked_stars") or 0.0),
+                    parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                    bet, payout, ts,
+                )
+                return _json_ok({"won": won, "roll": roll, "multiplier": mult if won else 0.0, "targetMult": mult, "payout": payout, "user": serialize_user(cur, u_fresh)})
 
     return await run_db(_work)
 
@@ -5295,8 +5888,8 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                         s_idx = idx
                         break
                 mult = float(sectors[s_idx])
-                payout = round(bet * mult, 2)
-                bait_ex = round(max(0.0, payout - bet), 2) if (bait_trigger and payout > bet) else 0.0
+                payout = floor_quarter(bet * mult)
+                bait_ex = floor_quarter(max(0.0, payout - bet)) if (bait_trigger and payout > bet) else 0.0
                 smart_record_round(cur, uid, bet, payout, sc, bait_ex)
                 track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 ts = now_ms()
@@ -5305,8 +5898,76 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                     VALUES (%s,'wheel',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
                     (uid, bet, mult, payout, json.dumps({"risk": risk, "sectorIndex": s_idx}), f"Колесо ({risk}): x{mult}", ts, ts),
                 )
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, payout, uid))
-                return _json_ok({"sectorIndex": s_idx, "multiplier": mult, "payout": payout, "sectors": sectors, "user": serialize_user(cur, cur.fetchone())})
+                u_fresh = apply_wager_settlement(
+                    cur, uid, bal - bet + payout,
+                    float(u.get("wager_locked_stars") or 0.0),
+                    parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                    bet, payout, ts,
+                )
+                return _json_ok({"sectorIndex": s_idx, "multiplier": mult, "payout": payout, "sectors": sectors, "user": serialize_user(cur, u_fresh)})
+
+    return await run_db(_work)
+
+
+async def api_game_upgrader_play(request: web.Request) -> web.Response:
+    b = safe_json_loads(await request.text(), {})
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                uid = int(u["rec_uid"])
+                try:
+                    _g, bet = _check_game_bet(cur, u, "upgrader", float(b.get("bet") or 0))
+                except ValueError as e:
+                    return _json_err(str(e))
+                sc = get_sys_config(cur)
+                penalty_pct = max(0.0, min(90.0, float(sc.get("upgrader_penalty_pct") if sc.get("upgrader_penalty_pct") is not None else 20.0)))
+                max_chance = max(5.0, min(85.0, round((100.0 / 1.10) * (1.0 - penalty_pct / 100.0), 2)))
+                chance = round(max(1.0, min(max_chance, float(b.get("chancePct") or 50.0))), 2)
+                mult = round(max(1.10, (100.0 / chance) * (1.0 - penalty_pct / 100.0)), 2)
+                base_prob = chance / 100.0
+                win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc)
+                roll = secrets.randbelow(10_000) / 10_000.0
+                won = roll < win_prob
+
+                green_deg = round(chance * 3.6, 4)
+                margin = min(1.5, green_deg * 0.12, (360.0 - green_deg) * 0.12)
+                if won:
+                    lo = margin
+                    hi = max(lo + 0.2, green_deg - margin)
+                else:
+                    lo = green_deg + margin
+                    hi = max(lo + 0.2, 360.0 - margin)
+                landed_deg = round(lo + (secrets.randbelow(10_000) / 10_000.0) * (hi - lo), 2)
+
+                payout = floor_quarter(bet * mult) if won else 0.0
+                smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
+                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
+                ts = now_ms()
+                summary = f"Апгрейдер {chance:.1f}% (x{mult:.2f}) • {'Победа' if won else 'Мимо'}"
+                cur.execute(
+                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                    VALUES (%s,'upgrader',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                    (uid, bet, mult if won else 0.0, payout, json.dumps({"chancePct": chance, "greenDeg": green_deg, "landedDeg": landed_deg, "penaltyPct": penalty_pct}), summary, ts, ts),
+                )
+                bal_before = float(u.get("stars_balance") or 0.0)
+                u_fresh = apply_wager_settlement(
+                    cur, uid, bal_before - bet + payout,
+                    float(u.get("wager_locked_stars") or 0.0),
+                    parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                    bet, payout, ts,
+                )
+                return _json_ok({
+                    "won": won,
+                    "chancePct": chance,
+                    "greenDeg": green_deg,
+                    "landedDeg": landed_deg,
+                    "multiplier": mult if won else 0.0,
+                    "targetMult": mult,
+                    "payout": payout,
+                    "user": serialize_user(cur, u_fresh),
+                })
 
     return await run_db(_work)
 
@@ -5347,7 +6008,6 @@ async def api_game_mines_start(request: web.Request) -> web.Response:
                 smart_on = bool(sc.get("smart_economy_flag", True))
                 debt = float(u.get("bait_debt_stars") or 0.0)
                 eff_edge = float(g["house_edge_pct"] or 9.0)
-                # Dynamic bomb-shift chance if negative boost or bait debt is active
                 trap_bias = 0.0
                 if boost_pct < 0:
                     trap_bias += abs(boost_pct) * 0.006
@@ -5364,7 +6024,8 @@ async def api_game_mines_start(request: web.Request) -> web.Response:
                 )
                 rid = int(cur.fetchone()["id"])
                 track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, uid))
+                new_bal = floor_quarter(max(0.0, float(u.get("stars_balance") or 0.0) - bet))
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (new_bal, uid))
                 return _json_ok({"roundId": rid, "minesCount": mines_cnt, "revealed": [], "currentMult": 1.0, "nextMult": _mines_mult(1, mines_cnt, state["edge"]), "user": serialize_user(cur, cur.fetchone())})
 
     return await run_db(_work)
@@ -5395,19 +6056,20 @@ async def api_game_mines_reveal(request: web.Request) -> web.Response:
                 trap_bias = float(st.get("trapBias") or 0.0)
                 if trap_bias > 0 and cell not in bombs and len(bombs) < 25 - len(rev):
                     if (secrets.randbelow(1000) / 1000.0) < trap_bias:
-                        # Swap nearest safe cell with a bomb respecting remaining count
                         bombs.pop()
                         bombs.append(cell)
                         bombs.sort()
                         st["mines"] = bombs
+                ts = now_ms()
+                bet_f = floor_quarter(r["bet_stars"])
                 if cell in bombs:
-                    ts = now_ms()
-                    smart_record_round(cur, uid, float(r["bet_stars"]), 0.0, sc, 0.0)
+                    smart_record_round(cur, uid, bet_f, 0.0, sc, 0.0)
                     cur.execute(
                         "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, state_json=%s, result_summary=%s, finished_at=%s WHERE id=%s",
                         (json.dumps(st), f"Подрыв на мине (шаг {len(rev)+1})", ts, rid),
                     )
-                    return _json_ok({"hitBomb": True, "cell": cell, "bombs": bombs, "revealed": rev, "multiplier": 0, "payout": 0})
+                    u_fresh = _clamp_wager_after_loss(cur, uid, ts)
+                    return _json_ok({"hitBomb": True, "cell": cell, "bombs": bombs, "revealed": rev, "multiplier": 0, "payout": 0, "user": serialize_user(cur, u_fresh)})
                 rev.append(cell)
                 st["revealed"] = rev
                 mult = _mines_mult(len(rev), int(st.get("minesCount") or len(bombs)), float(st.get("edge") or 9.0))
@@ -5415,14 +6077,20 @@ async def api_game_mines_reveal(request: web.Request) -> web.Response:
                 auto_win = len(rev) >= (25 - len(bombs))
                 payout = 0.0
                 if auto_win:
-                    payout = round(float(r["bet_stars"]) * mult, 2)
-                    smart_record_round(cur, uid, float(r["bet_stars"]), payout, sc, 0.0)
+                    payout = floor_quarter(bet_f * mult)
+                    smart_record_round(cur, uid, bet_f, payout, sc, 0.0)
                     cur.execute(
                         "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, state_json=%s, result_summary=%s, finished_at=%s WHERE id=%s",
-                        (mult, payout, json.dumps(st), f"Все {len(rev)} кристаллов открыты!", now_ms(), rid),
+                        (mult, payout, json.dumps(st), f"Все {len(rev)} кристаллов открыты!", ts, rid),
                     )
-                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (payout, uid))
-                    u_fresh = cur.fetchone()
+                    cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                    pr = cur.fetchone() or {}
+                    u_fresh = apply_wager_settlement(
+                        cur, uid, float(pr.get("stars_balance") or 0.0) + payout,
+                        float(pr.get("wager_locked_stars") or 0.0),
+                        parse_hold_buckets(pr.get("win_hold_buckets_json"), ts),
+                        bet_f, payout, ts,
+                    )
                 else:
                     cur.execute("UPDATE carbonup_game_rounds SET multiplier=%s, state_json=%s WHERE id=%s", (mult, json.dumps(st), rid))
                     u_fresh = u
@@ -5453,15 +6121,24 @@ async def api_game_mines_cashout(request: web.Request) -> web.Response:
                 rev = st.get("revealed") or []
                 if not rev:
                     return _json_err("Откройте хотя бы 1 клетку перед выводом")
+                ts = now_ms()
                 mult = float(r["multiplier"] or 1.0)
-                payout = round(float(r["bet_stars"]) * mult, 2)
-                smart_record_round(cur, uid, float(r["bet_stars"]), payout, sc, 0.0)
+                bet_f = floor_quarter(r["bet_stars"])
+                payout = floor_quarter(bet_f * mult)
+                smart_record_round(cur, uid, bet_f, payout, sc, 0.0)
                 cur.execute(
                     "UPDATE carbonup_game_rounds SET status='FINISHED', payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
-                    (payout, f"Мины: забрано x{mult} ({len(rev)} кл.)", now_ms(), rid),
+                    (payout, f"Мины: забрано x{mult} ({len(rev)} кл.)", ts, rid),
                 )
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (payout, uid))
-                return _json_ok({"multiplier": mult, "payout": payout, "bombs": st.get("mines") or [], "user": serialize_user(cur, cur.fetchone())})
+                cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                pr = cur.fetchone() or {}
+                u_fresh = apply_wager_settlement(
+                    cur, uid, float(pr.get("stars_balance") or 0.0) + payout,
+                    float(pr.get("wager_locked_stars") or 0.0),
+                    parse_hold_buckets(pr.get("win_hold_buckets_json"), ts),
+                    bet_f, payout, ts,
+                )
+                return _json_ok({"multiplier": mult, "payout": payout, "bombs": st.get("mines") or [], "user": serialize_user(cur, u_fresh)})
 
     return await run_db(_work)
 
@@ -5513,7 +6190,8 @@ async def api_game_crash_start(request: web.Request) -> web.Response:
                 )
                 rid = int(cur.fetchone()["id"])
                 track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance-%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (bet, uid))
+                new_bal = floor_quarter(max(0.0, bal - bet))
+                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (new_bal, uid))
                 return _json_ok({"roundId": rid, "startedAt": ts, "serverNow": ts, "crashAt": crash_pt, "user": serialize_user(cur, cur.fetchone())})
 
     return await run_db(_work)
@@ -5540,16 +6218,18 @@ async def api_game_crash_check(request: web.Request) -> web.Response:
                 st = safe_json_loads(r["state_json"], {})
                 crash_at = float(st.get("crashAt") or 1.5)
                 started_at = int(st.get("startedAt") or r["created_at"])
-                cur_x = _crash_x_at_elapsed(now_ms() - started_at)
+                ts = now_ms()
+                cur_x = _crash_x_at_elapsed(ts - started_at)
                 if r["status"] != "ACTIVE":
-                    return _json_ok({"finished": True, "crashed": float(r["multiplier"] or 0) == 0, "crashAt": crash_at, "payout": float(r["payout_stars"] or 0)})
+                    return _json_ok({"finished": True, "crashed": float(r["multiplier"] or 0) == 0, "crashAt": crash_at, "payout": floor_quarter(r["payout_stars"] or 0)})
                 if cur_x >= crash_at:
-                    smart_record_round(cur, uid, float(r["bet_stars"]), 0.0, sc, 0.0)
+                    smart_record_round(cur, uid, floor_quarter(r["bet_stars"]), 0.0, sc, 0.0)
                     cur.execute(
                         "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
-                        (f"Краш на x{crash_at:.2f}", now_ms(), rid),
+                        (f"Краш на x{crash_at:.2f}", ts, rid),
                     )
-                    return _json_ok({"finished": True, "crashed": True, "crashAt": crash_at, "currentX": crash_at, "payout": 0})
+                    u_fresh = _clamp_wager_after_loss(cur, uid, ts)
+                    return _json_ok({"finished": True, "crashed": True, "crashAt": crash_at, "currentX": crash_at, "payout": 0, "user": serialize_user(cur, u_fresh)})
                 return _json_ok({"finished": False, "crashed": False, "currentX": cur_x})
 
     return await run_db(_work)
@@ -5572,25 +6252,34 @@ async def api_game_crash_cashout(request: web.Request) -> web.Response:
                 st = safe_json_loads(r["state_json"], {})
                 crash_at = float(st.get("crashAt") or 1.5)
                 started_at = int(st.get("startedAt") or r["created_at"])
-                server_x = _crash_x_at_elapsed(now_ms() - started_at)
-                bet_f = float(r["bet_stars"])
+                ts = now_ms()
+                server_x = _crash_x_at_elapsed(ts - started_at)
+                bet_f = floor_quarter(r["bet_stars"])
                 if server_x >= crash_at:
                     smart_record_round(cur, uid, bet_f, 0.0, sc, 0.0)
                     cur.execute(
                         "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=0, payout_stars=0, result_summary=%s, finished_at=%s WHERE id=%s",
-                        (f"Не успели! Краш на x{crash_at:.2f}", now_ms(), rid),
+                        (f"Не успели! Краш на x{crash_at:.2f}", ts, rid),
                     )
-                    return _json_ok({"crashed": True, "crashAt": crash_at, "payout": 0, "user": serialize_user(cur, u)})
+                    u_fresh = _clamp_wager_after_loss(cur, uid, ts)
+                    return _json_ok({"crashed": True, "crashAt": crash_at, "payout": 0, "user": serialize_user(cur, u_fresh)})
                 claim_x = max(1.01, min(server_x, float(b.get("claimX") or server_x)))
-                payout = round(bet_f * claim_x, 2)
-                bait_ex = round(max(0.0, payout - bet_f), 2) if (st.get("baitEligible") and payout > bet_f) else 0.0
+                payout = floor_quarter(bet_f * claim_x)
+                bait_ex = floor_quarter(max(0.0, payout - bet_f)) if (st.get("baitEligible") and payout > bet_f) else 0.0
                 smart_record_round(cur, uid, bet_f, payout, sc, bait_ex)
                 cur.execute(
                     "UPDATE carbonup_game_rounds SET status='FINISHED', multiplier=%s, payout_stars=%s, result_summary=%s, finished_at=%s WHERE id=%s",
-                    (claim_x, payout, f"Успешный выход на x{claim_x:.2f} (краш x{crash_at:.2f})", now_ms(), rid),
+                    (claim_x, payout, f"Успешный выход на x{claim_x:.2f} (краш x{crash_at:.2f})", ts, rid),
                 )
-                cur.execute(f"UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (payout, uid))
-                return _json_ok({"crashed": False, "multiplier": claim_x, "crashAt": crash_at, "payout": payout, "user": serialize_user(cur, cur.fetchone())})
+                cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (uid,))
+                pr = cur.fetchone() or {}
+                u_fresh = apply_wager_settlement(
+                    cur, uid, float(pr.get("stars_balance") or 0.0) + payout,
+                    float(pr.get("wager_locked_stars") or 0.0),
+                    parse_hold_buckets(pr.get("win_hold_buckets_json"), ts),
+                    bet_f, payout, ts,
+                )
+                return _json_ok({"crashed": False, "multiplier": claim_x, "crashAt": crash_at, "payout": payout, "user": serialize_user(cur, u_fresh)})
 
     return await run_db(_work)
 
@@ -5806,7 +6495,7 @@ async def api_calendar_claim(request: web.Request) -> web.Response:
                     return _json_err("Условия не выполнены: " + ", ".join(missing))
 
                 rt = str(step.get("rewardType") or "STARS").upper()
-                sval = max(0.0, float(step.get("starsValue") or 0.0))
+                sval = floor_quarter(max(0.0, float(step.get("starsValue") or 0.0)))
                 pdays = int(step.get("premDays") or 0)
                 gslug = str(step.get("giftSlug") or "").strip()
                 ts = now_ms()
@@ -5823,13 +6512,16 @@ async def api_calendar_claim(request: web.Request) -> web.Response:
                     gift_title = str(preset.get("title") or step.get("title") or "Подарок")
                     cur.execute(
                         """INSERT INTO carbonup_user_inventory
-                        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, created_at, updated_at)
-                        VALUES (%s,0,0,%s,%s,%s,%s,%s,%s,'HELD',%s,%s)""",
-                        (uid, ptype, gslug, gift_title, rarity, sval, img_u, ts, ts),
+                        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, locked_stars, unlock_at_ms, image_url, status, created_at, updated_at)
+                        VALUES (%s,0,0,%s,%s,%s,%s,%s,%s,%s,%s,'HELD',%s,%s)""",
+                        (uid, ptype, gslug, gift_title, rarity, sval, sval, hour_unlock_ms(ts), img_u, ts, ts),
                     )
                     apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
                 else:
-                    cur.execute("UPDATE carbonup_profiles SET stars_balance=stars_balance+%s WHERE rec_uid=%s", (sval, uid))
+                    cur.execute(
+                        "UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, wager_locked_stars=wager_locked_stars+%s WHERE rec_uid=%s",
+                        (sval, sval, uid),
+                    )
                     apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
 
                 new_prog = {"claimedStep": next_idx + 1, "lastClaimDate": today}
@@ -5941,10 +6633,26 @@ async def api_ma_user_action(request: web.Request) -> web.Response:
                 tu_fresh = None
                 if action == "stars":
                     _require_admin_perm(u, "grantStars")
-                    delta = float(b.get("delta") or 0.0)
+                    raw_d = float(b.get("delta") or 0.0)
+                    delta = floor_quarter(raw_d) if raw_d >= 0 else -floor_quarter(abs(raw_d))
                     if not is_adm and abs(delta) > float(perms.get("maxGrantStars") or 500):
                         return _json_err("Превышен лимит выдачи/списания ⭐")
-                    cur.execute(f"UPDATE carbonup_profiles SET stars_balance=GREATEST(0, stars_balance+%s) WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (delta, target_uid))
+                    cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (target_uid,))
+                    pr_t = cur.fetchone() or {}
+                    ts = now_ms()
+                    bal_t = floor_quarter(pr_t.get("stars_balance") or 0.0)
+                    locked_t = min(bal_t, floor_quarter(pr_t.get("wager_locked_stars") or 0.0))
+                    new_bal_t = floor_quarter(max(0.0, bal_t + delta))
+                    if delta > 0:
+                        new_locked_t = min(new_bal_t, floor_quarter(locked_t + delta))
+                    else:
+                        new_locked_t = min(new_bal_t, locked_t)
+                    free_t = floor_quarter(max(0.0, new_bal_t - new_locked_t))
+                    buckets_t = trim_hold_buckets(parse_hold_buckets(pr_t.get("win_hold_buckets_json"), ts), free_t)
+                    cur.execute(
+                        f"UPDATE carbonup_profiles SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
+                        (new_bal_t, new_locked_t, json.dumps(buckets_t), target_uid),
+                    )
                     tu_fresh = cur.fetchone()
                     if delta != 0:
                         log_economy_ledger(
@@ -6013,7 +6721,8 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
     title = str(b.get("title") or "").strip()[:60]
     subtitle = str(b.get("subtitle") or "").strip()[:140]
     badge = str(b.get("badgeText") or "").strip()[:16]
-    price = max(1.0, float(b.get("priceStars") or 25.0))
+    badge_color = clean_hex(b.get("badgeColor")) or "#FFC107"
+    price = max(0.25, floor_quarter(b.get("priceStars") or 25.0))
     price_disc = max(0.0, min(60.0, float(b.get("priceDiscountPct") if b.get("priceDiscountPct") is not None else DEFAULT_GIFT_CASE_DISCOUNT_PCT)))
     accent = clean_hex(b.get("accentColor")) or "#22D3EE"
     img_url = str(b.get("imageUrl") or "").strip() or "/api/gift-art/case_neon_start"
@@ -6031,15 +6740,15 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
                 _require_admin_perm(u, "manageCases")
                 if cid > 0:
                     cur.execute(
-                        """UPDATE carbonup_cases SET title=%s, subtitle=%s, badge_text=%s, price_stars=%s, accent_color=%s, image_url=%s, price_discount_pct=%s, is_active=%s, sort_order=%s WHERE id=%s""",
-                        (title, subtitle, badge, price, accent, img_url, price_disc, is_active, sort_order, cid),
+                        """UPDATE carbonup_cases SET title=%s, subtitle=%s, badge_text=%s, badge_color=%s, price_stars=%s, accent_color=%s, image_url=%s, price_discount_pct=%s, is_active=%s, sort_order=%s WHERE id=%s""",
+                        (title, subtitle, badge, badge_color, price, accent, img_url, price_disc, is_active, sort_order, cid),
                     )
                     cur.execute("DELETE FROM carbonup_case_prizes WHERE case_id=%s", (cid,))
                 else:
                     cur.execute(
-                        """INSERT INTO carbonup_cases (title, subtitle, badge_text, price_stars, accent_color, image_url, price_discount_pct, is_active, sort_order, created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                        (title, subtitle, badge, price, accent, img_url, price_disc, is_active, sort_order, now_ms()),
+                        """INSERT INTO carbonup_cases (title, subtitle, badge_text, badge_color, price_stars, accent_color, image_url, price_discount_pct, is_active, sort_order, created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                        (title, subtitle, badge, badge_color, price, accent, img_url, price_disc, is_active, sort_order, now_ms()),
                     )
                     cid = int(cur.fetchone()["id"])
                 for p in prizes:
@@ -6047,9 +6756,8 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
                     gslug = str(p.get("giftSlug") or "").strip()
                     ptitle = str(p.get("title") or "Приз").strip()[:80]
                     prarity = str(p.get("rarity") or "COMMON").upper()
-                    manual_val = max(0.0, float(p.get("starsValue") or 15.0))
-                    # Auto-price regular & NFT gifts from live TG/MRKT market - discount%
-                    psval = compute_case_prize_stars(pt, gslug, manual_val, price_disc)
+                    manual_val = floor_quarter(max(0.0, float(p.get("starsValue") or 15.0)))
+                    psval = floor_quarter(compute_case_prize_stars(pt, gslug, manual_val, price_disc))
                     pprem = int(p.get("premDays") or 0)
                     pw = max(1, int(p.get("weight") or 100))
                     pimg = str(p.get("imageUrl") or "").strip() or (f"/api/gift-art/{gslug}" if gslug else "/api/gift-art/stars_pack")
@@ -6091,14 +6799,16 @@ async def api_ma_game_update(request: web.Request) -> web.Response:
                 st = str(b.get("statusTag") or "ENABLED").upper()
                 if st not in ("ENABLED", "RESTRICTED", "HIDDEN"):
                     st = "ENABLED"
+                min_b = max(0.25, floor_quarter(b.get("minBet") or 5.0))
+                max_b = max(min_b, floor_quarter(b.get("maxBet") or 5000.0))
                 cur.execute(
                     """UPDATE carbonup_games SET title=%s, subtitle=%s, status_tag=%s, min_bet=%s, max_bet=%s, house_edge_pct=%s, accent_color=%s, image_url=%s WHERE game_key=%s""",
                     (
                         str(b.get("title") or gkey)[:50],
                         str(b.get("subtitle") or "")[:140],
                         st,
-                        max(1.0, float(b.get("minBet") or 5.0)),
-                        max(5.0, float(b.get("maxBet") or 5000.0)),
+                        min_b,
+                        max_b,
                         max(0.0, min(60.0, float(b.get("houseEdgePct") or 8.0))),
                         clean_hex(b.get("accentColor")) or "#22D3EE",
                         str(b.get("imageUrl") or "").strip() or f"/api/gift-art/game_{gkey}",
@@ -6561,6 +7271,7 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                     "smartHouseMarginPct": ("smart_house_margin_pct", 1.0, 50.0),
                     "smartPoolStars": ("smart_pool_stars", 0.0, 100_000_000.0),
                     "smartBaitChancePct": ("smart_bait_chance_pct", 0.0, 80.0),
+                    "upgraderPenaltyPct": ("upgrader_penalty_pct", 0.0, 90.0),
                 }
                 for js_k, (col, lo, hi) in mapping.items():
                     if js_k in b and b[js_k] is not None:
@@ -6578,6 +7289,9 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                     updates.append("smart_economy_flag=%s"); vals.append(bool(b["smartEconomyEnabled"]))
                 if "autoWithdrawalsEnabled" in b:
                     updates.append("auto_withdrawals_flag=%s"); vals.append(bool(b["autoWithdrawalsEnabled"]))
+                if "fakeFeed" in b and isinstance(b["fakeFeed"], dict):
+                    ff_clean = normalize_fake_feed_config(b["fakeFeed"])
+                    updates.append("fake_feed_config_json=%s"); vals.append(json.dumps(ff_clean, ensure_ascii=False))
                 if ("tonRubRate" in b or "gramRubRate" in b) and not bool(b.get("gramAutoRate", False)):
                     updates.append("rates_source=%s"); vals.append("Вручную")
                     updates.append("rates_updated_at=%s"); vals.append(now_ms())
@@ -6621,16 +7335,21 @@ async def api_ma_support_list(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 _require_admin_perm(u, "manageSupport")
+                ts_now = now_ms()
                 cur.execute(
                     """SELECT t.id, t.user_id, t.ticket_kind, t.subject, t.message_text, t.status,
                         t.reply_text, t.admin_name, t.hide_admin_nick, t.has_media_flag, t.media_name,
                         t.created_at, t.updated_at,
-                        p.entry_tag, p.title_first, p.vip_flag, p.premium_until_ms
+                        p.entry_tag, p.title_first, p.vip_flag, p.premium_until_ms,
+                        p.ban_flag, p.ban_reason, p.ban_until_ms, p.warnings_count
                     FROM carbonup_support_tickets t
                     LEFT JOIN carbonup_profiles p ON p.rec_uid=t.user_id ORDER BY t.updated_at DESC LIMIT 80"""
                 )
-                rows = [
-                    {
+                rows = []
+                for t in cur.fetchall():
+                    bu = t.get("ban_until_ms")
+                    is_b = bool(t.get("ban_flag")) and (not bu or int(bu) > ts_now)
+                    rows.append({
                         "id": int(t["id"]), "userId": int(t["user_id"]), "userLogin": t.get("entry_tag") or "",
                         "userName": t.get("title_first") or "", "ticketKind": t["ticket_kind"],
                         "subject": t["subject"], "messageText": t["message_text"], "status": t["status"],
@@ -6638,10 +7357,12 @@ async def api_ma_support_list(request: web.Request) -> web.Response:
                         "hideAdminNick": bool(t["hide_admin_nick"]),
                         "hasMedia": bool(t.get("has_media_flag")), "mediaName": t.get("media_name") or "",
                         "priority": is_user_premium_active(t),
+                        "userIsBanned": is_b,
+                        "userBanReason": t.get("ban_reason") or "",
+                        "userBanUntilMs": bu,
+                        "userWarningsCount": int(t.get("warnings_count") or 0),
                         "createdAt": t["created_at"], "updatedAt": t["updated_at"],
-                    }
-                    for t in cur.fetchall()
-                ]
+                    })
                 return _json_ok({"tickets": rows})
 
     return await run_db(_work)
@@ -7570,7 +8291,14 @@ body.light-theme.glass-on .floating-user-banner{background:rgba(255,255,255,.9);
   transform:translateY(calc(-165% - var(--safe-t)));
   opacity:0;visibility:hidden;pointer-events:none;
 }
-.banner-stars-val{font-size:18px;font-weight:900;color:var(--gold2);letter-spacing:-.2px;display:inline-flex;align-items:center;gap:4px}
+.banner-stars-val{min-height:20px;font-size:18px;font-weight:900;color:var(--gold2);letter-spacing:-.2px;display:inline-flex;align-items:center;gap:4px}
+.banner-swap-in{display:inline-flex;align-items:center;gap:5px;animation:bannerSwapIn .36s cubic-bezier(.22,1,.36,1) both}
+.banner-cal-msg{font-size:12.5px;font-weight:800;color:#22D3EE;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+@keyframes bannerSwapIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.ban-gate-fs{position:fixed;inset:0;z-index:180;overflow-y:auto;display:flex;align-items:center;justify-content:center;padding:20px;
+  background:radial-gradient(circle at 50% 22%,rgba(239,68,68,.38),rgba(38,6,14,.97) 58%,#090306 100%)}
+.ban-card-red{width:100%;max-width:410px;border-radius:24px;padding:20px;background:rgba(28,8,14,.92);border:1.5px solid rgba(248,113,113,.55);
+  box-shadow:0 20px 54px rgba(185,28,28,.45);display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
 
 .gcard{position:relative;border-radius:var(--radius);background:var(--card);border:1px solid var(--border);
   padding:14px;max-width:100%;contain:layout style;transition:transform .18s cubic-bezier(.34,1.5,.64,1),border-color .2s,box-shadow .2s}
@@ -7620,6 +8348,10 @@ body.light-theme.glass-on .gcard{background:rgba(255,255,255,.84);border:1px sol
 .b-mod{background:rgba(0,230,118,.22);color:#6EE7B7;border:1px solid rgba(0,230,118,.52)}
 .b-prem{background:rgba(255,193,7,.18);color:#FFD54F;border:1px solid rgba(255,193,7,.45)}
 .b-gold{background:rgba(255,193,7,.2);color:var(--gold)}
+.b-green{background:rgba(16,185,129,.22);color:#6EE7B7;border:1px solid rgba(16,185,129,.45)}
+.b-red{background:rgba(239,68,68,.2);color:#FCA5A5;border:1px solid rgba(239,68,68,.45)}
+.b-cyan{background:rgba(34,211,238,.18);color:#22D3EE;border:1px solid rgba(34,211,238,.45)}
+.b-purple{background:rgba(167,139,250,.2);color:#C4B5FD;border:1px solid rgba(167,139,250,.45)}
 
 .seg-box{position:relative;display:flex;background:var(--obsidian);padding:4px;border-radius:16px;border:1px solid var(--border);overflow:hidden}
 .seg-thumb{position:absolute;top:4px;bottom:4px;left:4px;border-radius:12px;background:rgba(34,211,238,.18);
@@ -7688,20 +8420,13 @@ body.glass-on .support-aurora{display:block}
 .support-aurora .sup-orb.o2{width:82vw;height:82vw;max-width:460px;max-height:460px;right:-16vw;bottom:-10vh;background:radial-gradient(circle,var(--st-c2),transparent 70%)}
 .support-fs > :not(.support-aurora){position:relative;z-index:1}
 
-/* Toggle Switch + Liquid Floating Controls */
-.tg-sw{position:relative;display:inline-flex;align-items:center;width:52px;height:30px;flex-shrink:0;cursor:pointer;touch-action:none;user-select:none}
+/* Click-only Toggle Switch & Range Sliders */
+.tg-sw{position:relative;display:inline-flex;align-items:center;width:52px;height:30px;flex-shrink:0;cursor:pointer;user-select:none}
 .tg-sw input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:2}
 .tg-sw-track{position:relative;width:52px;height:30px;border-radius:999px;background:rgba(148,163,184,.24);border:1px solid var(--border);transition:background .22s,border-color .22s}
-.tg-sw-knob{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .24s cubic-bezier(.34,1.5,.64,1),box-shadow .2s}
+.tg-sw-knob{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .24s cubic-bezier(.34,1.5,.64,1)}
 .tg-sw input:checked + .tg-sw-track{background:linear-gradient(135deg,#22D3EE,#38BDF8);border-color:rgba(34,211,238,.82)}
 .tg-sw input:checked + .tg-sw-track .tg-sw-knob{transform:translateX(22px);background:#04101B}
-body.floating-on .tg-sw.dragging .tg-sw-knob{transition:none;transform:translateX(var(--drag-x,0px)) scale(1.24)!important;box-shadow:0 6px 20px rgba(34,211,238,.65),0 0 0 5px rgba(34,211,238,.22)!important;background:var(--cyan)!important}
-body.floating-on .tg-sw.dragging .tg-sw-track{background:color-mix(in srgb,#22D3EE calc(var(--drag-p,0)*65%),rgba(148,163,184,.28))!important;border-color:rgba(34,211,238,.78)!important}
-body.floating-on .tg-sw-knob,body.floating-on .seg-thumb,body.floating-on .nav-pill{box-shadow:0 4px 16px rgba(34,211,238,.42)}
-body.floating-on input[type=range]{-webkit-appearance:none;appearance:none;height:8px;border-radius:999px;background:rgba(148,163,184,.28);outline:none}
-body.floating-on input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:24px;height:24px;border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#ECFEFF,#22D3EE);border:2px solid #fff;box-shadow:0 4px 14px rgba(34,211,238,.55);cursor:pointer;transition:transform .16s}
-body.floating-on input[type=range]:active::-webkit-slider-thumb{transform:scale(1.25)}
 
 .ios-file-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .ios-file-inp{position:absolute;inset:0;width:100%;height:100%;opacity:0.001;font-size:16px;margin:0;padding:0;cursor:pointer;z-index:2}
@@ -7822,6 +8547,29 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(26,35,58,.78),rg
 .cal-day{border-radius:16px;padding:9px;background:var(--obsidian);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px;align-items:center;text-align:center}
 .cal-day.done{border-color:rgba(0,230,118,.5);background:rgba(0,230,118,.08)}
 .cal-day.current{border-color:var(--cyan);background:rgba(34,211,238,.12);box-shadow:0 0 14px rgba(34,211,238,.18)}
+
+/* Stylized Withdrawal Dropdown Table, Fake Wins Feed & Upgrader */
+.wd-drop-wrap{position:relative;display:flex;flex-direction:column;gap:6px}
+.wd-drop-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:14px;
+  background:var(--obsidian);border:1px solid var(--border);text-align:left;transition:border-color .2s,box-shadow .2s}
+.wd-drop-trigger.open{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(34,211,238,.12)}
+.wd-drop-menu{display:none;flex-direction:column;border-radius:15px;overflow:hidden;border:1px solid rgba(34,211,238,.45);
+  background:var(--obsidian);box-shadow:0 14px 32px rgba(0,0,0,.55);animation:screenIn .18s ease}
+.wd-drop-menu.open{display:flex}
+.wd-drop-row{width:100%;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;padding:10px 12px;text-align:left;
+  border-bottom:1px solid rgba(148,163,184,.14);transition:background .15s}
+.wd-drop-row:last-child{border-bottom:none}
+.wd-drop-row:active,.wd-drop-row.selected{background:rgba(34,211,238,.12)}
+
+.live-feed-strip{position:relative;overflow:hidden;border-radius:18px;background:var(--card);border:1px solid var(--border);padding:8px 10px}
+.live-feed-track{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}
+.live-feed-track::-webkit-scrollbar{display:none}
+.live-feed-card{flex:0 0 auto;min-width:158px;max-width:186px;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:14px;
+  background:var(--obsidian);border:1px solid var(--border);animation:feedSlideIn .38s cubic-bezier(.22,1,.36,1)}
+@keyframes feedSlideIn{from{opacity:0;transform:translateX(-18px) scale(.94)}to{opacity:1;transform:none}}
+
+.upgrader-wheel-wrap{position:relative;width:244px;height:244px;display:flex;align-items:center;justify-content:center}
+.upgrader-needle{position:absolute;inset:0;pointer-events:none;transition:transform 2.5s cubic-bezier(.12,.88,.18,1)}
 </style>
 </head>
 <body class="glass-on">
@@ -8069,15 +8817,28 @@ function fmtDateTime(ms){
 function renderFieldLabel(lbl){ return `<span class="inp-lbl">${esc(lbl)}</span>`; }
 
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-function fmtStars(v){
+function floorQuarter(v){
   const n = Number(v||0);
-  const r6 = Math.round(n*1000000)/1000000;
-  if (Math.abs(r6) < 1e-7) return '0';
-  if (Math.abs(r6 - Math.round(r6)) < 1e-6) return String(Math.round(r6));
-  if (Math.abs(r6) >= 1 && Math.abs(r6 - Math.round(r6*100)/100) < 1e-6){
-    return String(Math.round(r6*100)/100);
-  }
-  return r6.toFixed(6).replace(/0+$/,'').replace(/\.$/,'');
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.floor(n * 4 + 1e-9) / 4;
+}
+function fmtStars(v){
+  const q = floorQuarter(v);
+  if (q <= 0) return '0';
+  return Math.abs(q - Math.round(q)) < 1e-9 ? String(Math.round(q)) : q.toFixed(2);
+}
+function fmtDec(v, decimals=4){
+  const n = Number(v||0);
+  if (!isFinite(n) || Math.abs(n) < 1e-9) return '0';
+  const f = Math.pow(10, decimals);
+  const r = Math.round(n * f) / f;
+  return r.toFixed(decimals).replace(/\.?0+$/,'');
+}
+function _badgeTextColor(hex){
+  const m = String(hex||'').replace('#','');
+  if (m.length !== 6) return '#0B1120';
+  const r = parseInt(m.slice(0,2),16), g = parseInt(m.slice(2,4),16), b = parseInt(m.slice(4,6),16);
+  return (r*0.299 + g*0.587 + b*0.114) > 150 ? '#0B1120' : '#FFFFFF';
 }
 function mskTodayStr(){ return new Date(Date.now() + 3*3600*1000).toISOString().slice(0,10); }
 function toast(msg, kind=''){
@@ -8306,110 +9067,16 @@ function renderAvatarHtml(u, size=42, showOnline=false){
 function renderToggleHtml(attrsStr, checked, disabled=false){
   return `<span class="tg-sw"><input type="checkbox" ${attrsStr||''} ${checked?'checked':''} ${disabled?'disabled':''}/><span class="tg-sw-track"><span class="tg-sw-knob"></span></span></span>`;
 }
-function isFloatingActive(){ return !(S.settings && S.settings.forceDisableFloatingMiniApp) && !!S.localFloatingControls; }
+function isFloatingActive(){ return false; }
 function applyFloatingMode(){
-  document.body.classList.toggle('floating-on', isFloatingActive());
-  bindFloatingInteractiveControls(document);
+  document.body.classList.remove('floating-on');
 }
-function bindFloatingInteractiveControls(scope=document){
-  if (!isFloatingActive() || !scope || !scope.querySelectorAll) return;
-  scope.querySelectorAll('.tg-sw').forEach(sw=>{
-    if (sw.getAttribute('data-fl-bound')==='1') return;
-    sw.setAttribute('data-fl-bound','1');
-    const inp = sw.querySelector('input[type="checkbox"]');
-    if (!inp) return;
-    let dragging = false, moved = false, startX = 0, initChecked = false;
-    sw.addEventListener('pointerdown', e=>{
-      if (inp.disabled) return;
-      dragging = true; moved = false; startX = e.clientX; initChecked = inp.checked;
-      sw.classList.add('dragging');
-      sw.style.setProperty('--drag-x', initChecked?'22px':'0px');
-      sw.style.setProperty('--drag-p', initChecked?'1':'0');
-      S._activeDragCount = (S._activeDragCount||0) + 1;
-      try{ sw.setPointerCapture(e.pointerId); }catch(_){}
-    });
-    sw.addEventListener('pointermove', e=>{
-      if (!dragging) return;
-      const dx = e.clientX - startX;
-      if (Math.abs(dx) > 4) moved = true;
-      const base = initChecked ? 22 : 0;
-      const px = Math.max(0, Math.min(22, base + dx));
-      sw.style.setProperty('--drag-x', px+'px');
-      sw.style.setProperty('--drag-p', (px/22).toFixed(2));
-    });
-    const finish = (commit, e)=>{
-      if (!dragging) return;
-      dragging = false;
-      sw.classList.remove('dragging');
-      sw.style.removeProperty('--drag-x'); sw.style.removeProperty('--drag-p');
-      S._activeDragCount = Math.max(0, (S._activeDragCount||1) - 1);
-      try{ if(e && sw.hasPointerCapture && sw.hasPointerCapture(e.pointerId)) sw.releasePointerCapture(e.pointerId); }catch(_){}
-      if (commit && moved){
-        const dx = (e ? e.clientX : startX) - startX;
-        const base = initChecked ? 22 : 0;
-        const next = (base + dx) >= 11;
-        if (next !== inp.checked){
-          inp.checked = next;
-          inp.dispatchEvent(new Event('change', { bubbles:true }));
-        }
-        sw.setAttribute('data-suppress-click', String(Date.now()+220));
-      }
-    };
-    sw.addEventListener('pointerup', e=>finish(true, e));
-    sw.addEventListener('pointercancel', e=>finish(false, e));
-    sw.addEventListener('click', e=>{
-      const until = Number(sw.getAttribute('data-suppress-click')||0);
-      if (Date.now() < until){ e.preventDefault(); e.stopPropagation(); }
-    }, true);
-  });
-  scope.querySelectorAll('.seg-box').forEach(seg=>{
-    if (seg.getAttribute('data-fl-bound')==='1') return;
-    seg.setAttribute('data-fl-bound','1');
-    const thumb = seg.querySelector('.seg-thumb');
-    const btns = Array.from(seg.querySelectorAll('.seg-btn'));
-    if (!thumb || btns.length < 2) return;
-    let dragging = false, startX = 0, moved = false;
-    seg.addEventListener('pointerdown', e=>{
-      dragging = true; moved = false; startX = e.clientX;
-      S._activeDragCount = (S._activeDragCount||0) + 1;
-      try{ seg.setPointerCapture(e.pointerId); }catch(_){}
-    });
-    seg.addEventListener('pointermove', e=>{
-      if (!dragging) return;
-      if (Math.abs(e.clientX - startX) > 6) moved = true;
-      if (!moved) return;
-      const r = seg.getBoundingClientRect();
-      const idx = Math.max(0, Math.min(btns.length - 1, Math.floor(((e.clientX - r.left) / Math.max(1, r.width)) * btns.length)));
-      thumb.style.transform = `translateX(${idx*100}%)`;
-    });
-    const endSeg = (commit, e)=>{
-      if (!dragging) return;
-      dragging = false;
-      S._activeDragCount = Math.max(0, (S._activeDragCount||1) - 1);
-      try{ if(e && seg.hasPointerCapture && seg.hasPointerCapture(e.pointerId)) seg.releasePointerCapture(e.pointerId); }catch(_){}
-      if (commit && moved && e){
-        const r = seg.getBoundingClientRect();
-        const idx = Math.max(0, Math.min(btns.length - 1, Math.floor(((e.clientX - r.left) / Math.max(1, r.width)) * btns.length)));
-        if (btns[idx]) btns[idx].click();
-      }
-    };
-    seg.addEventListener('pointerup', e=>endSeg(true, e));
-    seg.addEventListener('pointercancel', e=>endSeg(false, e));
-  });
-  scope.querySelectorAll('input[type="range"]').forEach(rng=>{
-    if (rng.getAttribute('data-fl-bound')==='1') return;
-    rng.setAttribute('data-fl-bound','1');
-    const dec = ()=>{ S._activeDragCount = Math.max(0, (S._activeDragCount||1) - 1); };
-    rng.addEventListener('pointerdown', ()=>{ S._activeDragCount = (S._activeDragCount||0) + 1; });
-    rng.addEventListener('pointerup', dec);
-    rng.addEventListener('pointercancel', dec);
-  });
-}
+function bindFloatingInteractiveControls(){ }
 function applyThemeAndGlass(){
   const forcedOff = !!(S.settings && S.settings.forceDisableGlassMiniApp);
   document.body.classList.toggle('glass-on', !forcedOff && S.localGlassOn);
   document.body.classList.toggle('light-theme', S.localTheme === 'light');
-  document.body.classList.toggle('floating-on', isFloatingActive());
+  document.body.classList.remove('floating-on');
 }
 
 function spawnBubbleDroplets(el, labelText='+3'){
@@ -8495,6 +9162,19 @@ function handleStageScroll(el){
     syncTopGreetingBanner();
   }
 }
+function goToCalendarSection(){
+  S.tab = 'settings';
+  S.settingsTab = 'shop';
+  S.activeCaseId = 0;
+  S.activeGameKey = '';
+  S.islandCollapsed = false;
+  S.islandExpandedAtScroll = -1;
+  render();
+  setTimeout(()=>{
+    const el = document.getElementById('calendarCard');
+    if (el) el.scrollIntoView({ behavior:'smooth', block:'center' });
+  }, 120);
+}
 function syncTopGreetingBanner(){
   const host = document.getElementById('topBannerHost');
   if (!host || !S.user) return;
@@ -8547,9 +9227,30 @@ function syncTopGreetingBanner(){
   const nextNick = `<span style="font-size:${inSettings?'12.5px':'13.5px'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Привет, ${renderNickHtml(u.firstName||u.login, u.nickColor1, u.nickColor2)}</span>${premLabel?`<span class="badge b-prem">${esc(premLabel)}</span>`:''}`;
   if (nr && nr.innerHTML !== nextNick) nr.innerHTML = nextNick;
 
+  const curFmt = fmtStars(u.stars);
+  if (S._lastBannerStars === undefined) S._lastBannerStars = curFmt;
+  else if (S._lastBannerStars !== curFmt){
+    S._lastBannerStars = curFmt;
+    S._bannerFlashUntil = Date.now() + 4500;
+    if (S._bannerFlashTimer) clearTimeout(S._bannerFlashTimer);
+    S._bannerFlashTimer = setTimeout(()=>{
+      S._bannerFlashUntil = 0;
+      syncTopGreetingBanner();
+    }, 4550);
+  }
+  const cal = S.settings?.calendar || {};
+  const calActive = cal.enabled !== false && Array.isArray(cal.days) && cal.days.length > 0;
+  const calUnclaimed = calActive && !(u.calendarProgress && u.calendarProgress.claimedToday);
+  const showCalPrompt = calUnclaimed && Date.now() >= (S._bannerFlashUntil || 0);
+  const bKey = (showCalPrompt ? 'cal' : ('bal:' + curFmt)) + (inSettings ? '_s' : '_n');
+
   const stEl = document.getElementById('flBannerStars');
-  const nextStars = `${ic('star',inSettings?15:17,'#FFD54F')}<span>${fmtStars(u.stars)}</span>`;
-  if (stEl && stEl.innerHTML !== nextStars) stEl.innerHTML = nextStars;
+  if (stEl && stEl.getAttribute('data-bkey') !== bKey){
+    stEl.setAttribute('data-bkey', bKey);
+    stEl.innerHTML = showCalPrompt
+      ? `<span class="banner-swap-in banner-cal-msg" onclick="event.stopPropagation();goToCalendarSection()">${ic('calendar',13,'#22D3EE')}<span>Не забрали награду календаря!</span></span>`
+      : `<span class="banner-swap-in">${ic('star',inSettings?15:17,'#FFD54F')}<span>${curFmt}</span></span>`;
+  }
 
   const actHost = document.getElementById('flBannerAction');
   const modeKey = (showDaily ? 'daily' : 'topup') + (inSettings ? '_s' : '');
@@ -8648,12 +9349,31 @@ async function startTgTwoCodeAuth(kind){
 function renderBlockedGate(kind){
   const root = document.getElementById('appRoot');
   const isBan = kind === 'ban';
+  if (isBan){
+    const u = S.user || {};
+    const termTxt = u.banUntilMs ? ('до ' + fmtDateTime(u.banUntilMs)) : 'Навсегда';
+    root.innerHTML = `<div class="ban-gate-fs">
+      <div class="ban-card-red">
+        ${heroArt('ban')}
+        <div class="h1" style="color:#FCA5A5">Вы были заблокированы</div>
+        <div class="badge b-red" style="font-size:12px;padding:4px 10px">Срок: ${esc(termTxt)}</div>
+        <div class="gcard" style="width:100%;padding:10px 12px;background:rgba(127,29,29,.26);border-color:rgba(248,113,113,.38);text-align:left">
+          <div style="font-size:11px;color:#FCA5A5;font-weight:700;margin-bottom:3px">Причина блокировки</div>
+          <div style="font-size:13px;color:#FEF2F2;white-space:pre-wrap">${esc(u.banReason || 'Нарушение правил платформы')}</div>
+        </div>
+        <button class="btn btn-cyan" style="width:100%" onclick="openSupportWindow('BAN_APPEAL')">${ic('headphones',16,'#04101B')}<span>Подать апелляцию</span></button>
+        <button class="btn btn-ghost btn-sm" style="width:100%;border-color:rgba(248,113,113,.35);color:#FECACA" onclick="doLogout()">Выйти из аккаунта</button>
+      </div>
+    </div>`;
+    applyFloatingMode();
+    return;
+  }
   root.innerHTML = `<div class="screen-scroll" style="display:flex;align-items:center;justify-content:center">
     <div class="gcard col" style="max-width:390px;align-items:center;text-align:center;gap:12px">
-      ${heroArt(isBan?'ban':'wrench')}
-      <div class="h2">${isBan?'Аккаунт заблокирован':'Технические работы'}</div>
-      <div class="muted">${isBan?esc(S.user.banReason||'Обратитесь в поддержку'):'Сервер обновляется. Попробуйте чуть позже.'}</div>
-      ${isBan?`<button class="btn btn-cyan" onclick="openSupportWindow('BAN_APPEAL')">Написать апелляцию</button>`:`<button class="btn btn-ghost" onclick="bootstrapApp()">Обновить</button>`}
+      ${heroArt('wrench')}
+      <div class="h2">Технические работы</div>
+      <div class="muted">Сервер обновляется. Попробуйте чуть позже.</div>
+      <button class="btn btn-ghost" onclick="bootstrapApp()">Обновить</button>
     </div>
   </div>`;
   applyFloatingMode();
@@ -9073,12 +9793,14 @@ async function refreshInventorySilently(){
   finally{ S._invLoading = false; }
 }
 
-function renderCaseOpeningsHistoryHtml(limit=12){
-  const list = (S.caseOpenings || []).slice(0, limit);
-  if (!list.length) return `<div class="muted">Открытий кейсов пока не было</div>`;
+function renderCaseOpeningsHistoryHtml(limit=12, filterCaseId=0){
+  let src = S.caseOpenings || [];
+  if (filterCaseId) src = src.filter(o => Number(o.caseId) === Number(filterCaseId));
+  const list = src.slice(0, limit);
+  if (!list.length) return `<div class="muted">${filterCaseId ? 'Открытий этого кейса пока не было' : 'Открытий кейсов пока не было'}</div>`;
   return list.map(o=>{
     const drops = Array.isArray(o.drops) ? o.drops : [];
-    const profit = roundStars(Number(o.totalValue||0) - Number(o.totalCost||0));
+    const profit = floorQuarter(Number(o.totalValue||0) - Number(o.totalCost||0));
     return `<details class="gcard" style="padding:10px">
       <summary style="list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px">
         <div style="min-width:0">
@@ -9086,7 +9808,7 @@ function renderCaseOpeningsHistoryHtml(limit=12){
           <div class="muted" style="font-size:11px">${fmtDateTime(o.createdAt)} • Потрачено ${fmtStars(o.totalCost)} зв.</div>
         </div>
         <div class="col" style="align-items:flex-end;gap:2px;flex-shrink:0">
-          <span style="font-weight:900;color:${profit>=0?'#00E676':'#F8FAFC'}">+${fmtStars(o.totalValue)} зв.</span>
+          <span style="font-weight:900;color:${Number(o.totalValue||0)>=Number(o.totalCost||0)?'#00E676':'#F8FAFC'}">+${fmtStars(o.totalValue)} зв.</span>
           <span class="muted" style="font-size:10.5px">${drops.length} дропов</span>
         </div>
       </summary>
@@ -9097,44 +9819,119 @@ function renderCaseOpeningsHistoryHtml(limit=12){
   }).join('');
 }
 
+const _FF_RU_NAMES = ['Артем К.','Дмитрий','Макс_77','Никита','Алина','Саша_Pro','Кирилл','Егор','Илья_V','Влад','Даня','Соня','Рома','Тимур','Лера','Дима_X'];
+const _FF_EN_NAMES = ['Alex_K','Liam99','Noah_X','MayaWin','EthanR','Chloe_T','Daniel_V','Oliver_M','Emma_G','Lucas_Z','Mason7','Aria_B','Logan_D','Zoe_S'];
+function _pickFakeWinItem(){
+  const cfg = (S.settings && S.settings.fakeFeed) || {};
+  const ruPct = Math.max(0, Math.min(100, Number(cfg.ruPct ?? 60)));
+  const useRu = (Math.random() * 100) < ruPct;
+  const pool = useRu ? _FF_RU_NAMES : _FF_EN_NAMES;
+  const nick = pool[Math.floor(Math.random() * pool.length)];
+  const gMin = Math.max(1, Number(cfg.minStars ?? 100));
+  const gMax = Math.max(gMin, Number(cfg.maxStars ?? 200));
+  const tiers = Array.isArray(cfg.tiers) && cfg.tiers.length ? cfg.tiers : [{min:100,max:150,pct:98},{min:150,max:190,pct:1},{min:190,max:200,pct:1}];
+  const totW = tiers.reduce((a,t)=>a+Math.max(0, Number(t.pct||0)), 0);
+  let chosen = tiers[0];
+  if (totW > 0){
+    let r = Math.random() * totW;
+    for (const t of tiers){
+      r -= Math.max(0, Number(t.pct||0));
+      if (r <= 0){ chosen = t; break; }
+    }
+  }
+  const lo = Math.max(gMin, Number(chosen.min ?? gMin));
+  const hi = Math.max(lo, Math.min(gMax, Number(chosen.max ?? gMax)));
+  const target = floorQuarter(lo + Math.random() * Math.max(0, hi - lo)) || lo;
+  const mkt = (S.settings && S.settings.giftMarketStars) || {};
+  const gifts = (GIFT_PRESETS || []).map(g=>({ slug:g.slug, title:g.title, rarity:g.rarity||'RARE', stars:Number(mkt[g.slug] || g.stars || 15) }));
+  let cand = gifts.filter(g=>g.stars >= lo * 0.7 && g.stars <= hi * 1.35);
+  if (!cand.length) cand = gifts;
+  const g = cand[Math.floor(Math.random() * cand.length)] || { slug:'stars_pack', title:'Подарок', rarity:'RARE', stars:target };
+  const val = (g.stars >= lo && g.stars <= hi) ? floorQuarter(g.stars) : target;
+  return { id: Math.random().toString(36).slice(2,9), nick, giftTitle: g.title, imageUrl: '/api/gift-art/' + g.slug, rarity: g.rarity, stars: val };
+}
+function _renderFakeFeedCardHtml(it){
+  return `<div class="live-feed-card rar-${esc(it.rarity||'RARE')}">
+    <img src="${blobUrl(it.imageUrl)}" style="width:34px;height:34px;border-radius:9px;object-fit:cover;flex-shrink:0" alt=""/>
+    <div class="col" style="gap:1px;min-width:0">
+      <div style="font-size:11.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.nick)}</div>
+      <div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.giftTitle)}</div>
+      <div class="row" style="gap:3px;font-size:11px;font-weight:900;color:var(--gold2)">${ic('star',10,'#FFD54F')}${fmtStars(it.stars)}</div>
+    </div>
+  </div>`;
+}
+function ensureFakeFeedTimer(){
+  const cfg = (S.settings && S.settings.fakeFeed) || {};
+  if (cfg.enabled === false){
+    if (S._ffTimer){ clearInterval(S._ffTimer); S._ffTimer = null; }
+    return;
+  }
+  if (!Array.isArray(S._fakeFeedItems) || !S._fakeFeedItems.length){
+    S._fakeFeedItems = Array.from({length:6}, ()=>_pickFakeWinItem());
+  }
+  const sec = Math.max(2, Math.min(30, Number(cfg.intervalSec ?? 4)));
+  if (S._ffTimer && S._ffIntervalSec === sec) return;
+  if (S._ffTimer) clearInterval(S._ffTimer);
+  S._ffIntervalSec = sec;
+  S._ffTimer = setInterval(()=>{
+    if (S.tab !== 'cases' || S.activeCaseId) return;
+    const tr = document.getElementById('fakeFeedTrack');
+    if (!tr) return;
+    const item = _pickFakeWinItem();
+    S._fakeFeedItems = [item, ...(S._fakeFeedItems || [])].slice(0, 12);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = _renderFakeFeedCardHtml(item);
+    const card = wrap.firstElementChild;
+    if (card){
+      tr.prepend(card);
+      while (tr.children.length > 12) tr.removeChild(tr.lastElementChild);
+    }
+  }, sec * 1000);
+}
+function renderFakeFeedStripHtml(){
+  const cfg = (S.settings && S.settings.fakeFeed) || {};
+  if (cfg.enabled === false) return '';
+  ensureFakeFeedTimer();
+  const list = S._fakeFeedItems || [];
+  return `<div class="live-feed-strip col" style="gap:5px">
+    <div class="between" style="font-size:11px"><span class="row" style="gap:5px;font-weight:800;color:#00E676"><span style="width:7px;height:7px;border-radius:50%;background:#00E676;display:inline-block"></span><span>Последние выигрыши</span></span><span class="muted" style="font-size:10.5px">Live</span></div>
+    <div id="fakeFeedTrack" class="live-feed-track">${list.map(_renderFakeFeedCardHtml).join('')}</div>
+  </div>`;
+}
+
 function renderCasesScreen(stage){
   if (S.activeCaseId){ return renderCaseDetailView(stage); }
   const heldCount = (S.inventory||[]).filter(x=>x.status==='HELD').length;
   const sm = getPageSurroundMeta('cases');
   const gridHtml = `<div class="cases-grid" style="grid-template-columns:repeat(${sm.cols},minmax(0,1fr));gap:${sm.gap}px">
-    ${(S.cases||[]).map(c=>`
+    ${(S.cases||[]).map(c=>{
+      const subTxt = (c.subtitle||'').trim();
+      const bCol = c.badgeColor || '#FFC107';
+      const bTxt = _badgeTextColor(bCol);
+      return `
       <div class="case-card pressable" style="border-color:${esc(c.accentColor||'#22D3EE')}44;padding:${sm.compact?'8px':'11px'}" onclick="openCaseDetail(${c.id})">
-        ${c.badgeText?`<span class="badge b-gold" style="position:absolute;top:10px;right:10px;z-index:2">${esc(c.badgeText)}</span>`:''}
+        ${c.badgeText?`<span class="badge" style="position:absolute;top:10px;right:10px;z-index:2;background:${esc(bCol)};color:${bTxt}">${esc(c.badgeText)}</span>`:''}
         <img class="case-art" loading="lazy" decoding="async" style="${sm.compact?'height:84px':''}" src="${blobUrl(c.imageUrl)}" alt="${esc(c.title)}"/>
         <div style="font-weight:800;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</div>
-        <div class="muted" style="font-size:11px;min-height:28px">${esc(c.subtitle||'')}</div>
+        ${subTxt?`<div class="muted" style="font-size:11px">${esc(subTxt)}</div>`:''}
         <div class="between" style="margin-top:auto">
           <span class="row" style="gap:4px;font-weight:900;color:var(--gold2)">${ic('star',14,'#FFD54F')}${fmtStars(c.priceStars)}</span>
           <span class="muted" style="font-size:11px">${(c.prizes||[]).length} дропов</span>
         </div>
-      </div>
-    `).join('')}
+      </div>`;
+    }).join('')}
   </div>`;
   stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('cases')}
-    <div class="between"><div class="h2">Кейсы</div><span class="muted" style="font-size:11px">URBAN GIFTS</span></div>
-    ${renderAdZone('cases','TOP')}
-    <div class="gcard between" style="overflow:hidden;flex-wrap:wrap;gap:10px">
-      <div class="row" style="position:relative;z-index:1;gap:10px;flex:1;min-width:170px">
-        ${ic('gift',22,'#22D3EE')}
-        <div style="min-width:0"><div style="font-weight:800;font-size:14.5px">Подарки и NFT</div><div class="muted">Выбивайте редкие дропы и звёзды</div></div>
-      </div>
-      <button class="btn btn-cyan btn-sm" style="position:relative;z-index:1;flex-shrink:0" onclick="openInventoryModal()">
-        ${ic('wallet',14,'#04101B')}<span>Вывод / Инвентарь (${heldCount})</span>
-      </button>
+    ${renderFakeFeedStripHtml()}
+    <div class="between">
+      <div class="h2">Кейсы</div>
+      <button class="btn btn-cyan btn-sm" onclick="openInventoryModal()">${ic('wallet',14,'#04101B')}<span>Вывод / Инвентарь (${heldCount})</span></button>
     </div>
+    ${renderAdZone('cases','TOP')}
     ${renderAdZone('cases','AFTER_HEADER')}
     ${renderAdAwareBody('cases', gridHtml)}
     ${renderAdZone('cases','BETWEEN')}
-    <div class="gcard col" style="gap:8px">
-      <div class="between"><b class="row" style="gap:6px">${ic('history',15,'#22D3EE')}<span>История открытий кейсов</span></b><span class="muted">${(S.caseOpenings||[]).length}</span></div>
-      ${renderCaseOpeningsHistoryHtml(10)}
-    </div>
     ${renderAdZone('cases','BOTTOM')}
   </div>`;
 }
@@ -9157,12 +9954,13 @@ function renderCaseDetailView(stage){
   const totalCost = roundStars(c.priceStars * S.caseQty);
   const sm = getPageSurroundMeta('case_detail');
   const heldCount = (S.inventory||[]).filter(x=>x.status==='HELD').length;
+  const subTxt = (c.subtitle||'').trim();
   const mainBlock = `<div class="gcard col" style="gap:10px;border-color:${esc(c.accentColor||'#22D3EE')}55">
       <div class="row" style="gap:12px">
         <img loading="lazy" decoding="async" src="${blobUrl(c.imageUrl)}" style="width:74px;height:74px;border-radius:16px;object-fit:cover" alt="case"/>
         <div class="col" style="gap:3px;flex:1">
           <div class="h2">${esc(c.title)}</div>
-          <div class="muted">${esc(c.subtitle||'')}</div>
+          ${subTxt?`<div class="muted">${esc(subTxt)}</div>`:''}
           <div class="row" style="gap:4px;color:var(--gold2);font-weight:900">${ic('star',15,'#FFD54F')}<span>${fmtStars(c.priceStars)} за 1 открытие</span></div>
         </div>
       </div>
@@ -9204,10 +10002,15 @@ function renderCaseDetailView(stage){
         `).join('')}
       </div>
     </div>
+
+    <div class="gcard col" style="gap:8px">
+      <div class="between"><b class="row" style="gap:6px">${ic('history',15,'#22D3EE')}<span>История открытий этого кейса</span></b></div>
+      ${renderCaseOpeningsHistoryHtml(12, c.id)}
+    </div>
     ${renderAdZone('case_detail','BOTTOM')}
   </div>`;
 }
-function roundStars(v){ return Math.round(Number(v||0)*100)/100; }
+function roundStars(v){ return floorQuarter(v); }
 function _stopPreSpin(){
   if (S._preSpinRaf){
     cancelAnimationFrame(S._preSpinRaf);
@@ -9461,20 +10264,30 @@ function _renderInvHeldHtml(held){
   const minNft = Number(st.minWithdrawNftStars || 300);
   const nftOn = !st.wdNftDisabledTg;
   const regOn = !st.wdRegGiftDisabledTg;
+  const nowMs = Date.now();
   return held.map(it=>{
     const isNft = it.prizeType === 'NFT_GIFT';
-    const canWd = isNft ? (nftOn && Number(it.starsValue || 0) >= minNft) : regOn;
+    const lockRem = floorQuarter(it.lockedStars || 0);
+    const holdUntil = Number(it.unlockAtMs || 0);
+    const isHeld12h = holdUntil > nowMs;
+    const methodOk = isNft ? (nftOn && Number(it.starsValue || 0) >= minNft) : regOn;
     const subTxt = isNft
-      ? (nftOn ? (Number(it.starsValue||0)>=minNft ? 'NFT-подарок (вывод доступен)' : `NFT (вывод от ${minNft} зв. или продажа)`) : 'Вывод NFT временно недоступен')
-      : (regOn ? 'Обычный подарок (вывод или продажа)' : 'Вывод обычных подарков временно недоступен');
+      ? (nftOn ? (Number(it.starsValue||0)>=minNft ? 'NFT-подарок' : `NFT (от ${minNft} зв.)`) : 'Вывод NFT отключён')
+      : (regOn ? 'Обычный подарок' : 'Вывод подарков отключён');
     let wdBtn = '';
-    if (canWd){
-      wdBtn = `<button class="btn btn-cyan btn-sm" onclick="openWithdrawNftSheet(${it.id},'${esc(it.title)}','${isNft?'NFT_GIFT':'REGULAR_GIFT'}')">Вывести</button>`;
-    } else if (isNft && nftOn){
-      wdBtn = `<button class="btn btn-ghost btn-sm" style="opacity:.72" onclick="toast('Вывод NFT доступен от ${minNft} зв. Подарок можно продать за зв.','err')">От ${minNft} зв.</button>`;
+    if (!methodOk){
+      if (isNft && nftOn){
+        wdBtn = `<button class="btn btn-ghost btn-sm" style="opacity:.72" onclick="toast('Вывод NFT доступен от ${minNft} зв. Подарок можно продать за зв.','err')">От ${minNft} зв.</button>`;
+      } else {
+        const msg = isNft ? 'Вывод NFT-подарков временно недоступен' : 'Вывод обычных подарков временно недоступен';
+        wdBtn = `<button class="btn btn-ghost btn-sm" style="border:1px solid rgba(239,68,68,.45);color:#FCA5A5" onclick="toast('${msg}','err')">Недоступно</button>`;
+      }
+    } else if (lockRem > 0){
+      wdBtn = `<button class="btn btn-ghost btn-sm" style="border:1px solid rgba(255,193,7,.45);color:#FFD54F" onclick="toast('Сначала отыграйте ${fmtStars(lockRem)} зв. в играх или продайте подарок','err')">Отыграть</button>`;
+    } else if (isHeld12h){
+      wdBtn = `<button class="btn btn-ghost btn-sm" style="border:1px solid rgba(34,211,238,.45);color:#22D3EE" onclick="toast('12ч холд после выигрыша до ${fmtDateTime(holdUntil)}','err')">Холд 12ч</button>`;
     } else {
-      const msg = isNft ? 'Вывод NFT-подарков временно недоступен' : 'Вывод обычных подарков временно недоступен';
-      wdBtn = `<button class="btn btn-ghost btn-sm" style="border:1px solid rgba(239,68,68,.45);color:#FCA5A5" onclick="toast('${msg}','err')">Недоступно</button>`;
+      wdBtn = `<button class="btn btn-cyan btn-sm" onclick="openWithdrawNftSheet(${it.id})">Вывести</button>`;
     }
     return `
     <div class="between gcard rar-${esc(it.rarity)}" style="padding:9px">
@@ -9483,6 +10296,10 @@ function _renderInvHeldHtml(held){
         <div style="min-width:0">
           <div style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.title)}</div>
           <div class="muted">${subTxt} • ${fmtStars(it.starsValue)} зв.</div>
+          ${(lockRem>0 || isHeld12h) ? `<div class="wrap" style="gap:4px;margin-top:3px">
+            ${lockRem>0 ? `<span class="badge b-gold">Отыграть: ${fmtStars(lockRem)} зв.</span>` : ''}
+            ${isHeld12h ? `<span class="badge b-cyan">До ${fmtDateTime(holdUntil)}</span>` : ''}
+          </div>` : ''}
         </div>
       </div>
       <div class="row" style="gap:5px;flex-shrink:0">
@@ -9500,7 +10317,7 @@ function _renderWdHistHtml(){
     return `
     <div class="between" style="padding:7px 0;border-bottom:1px solid rgba(148,163,184,.14);gap:8px">
       <div style="min-width:0">
-        <div style="font-weight:700;font-size:12.5px">${esc(w.giftTitle || (w.kind==='TON'||w.kind==='GRAM' ? `${fmtStars(w.gramEquiv||0)} TON / ${fmtStars(w.starsAmount)} зв.` : `${fmtStars(w.starsAmount)} зв. (${kLbl})`))}</div>
+        <div style="font-weight:700;font-size:12.5px">${esc(w.giftTitle || (w.kind==='TON'||w.kind==='GRAM' ? `${fmtDec(w.gramEquiv||0, 4)} TON / ${fmtStars(w.starsAmount)} зв.` : `${fmtStars(w.starsAmount)} зв. (${kLbl})`))}</div>
         <div class="muted">${fmtDateTime(w.createdAt)} • ${esc(w.targetAddress)} ${w.adminNote?'• '+esc(w.adminNote):''}</div>
       </div>
       <span class="badge ${w.status==='APPROVED'?'b-mod':(w.status==='REJECTED'?'b-admin':'b-gold')}">${esc(ruStatus(w.status))}</span>
@@ -9513,35 +10330,48 @@ function openInventoryModal(){
   const st = S.settings || {};
   const spr = Math.max(0.0001, Number(st.starsPerRub || 1.3));
   const tonRate = Math.max(1, Number(st.tonRubRate || 250));
-  const minW = Math.max(0.00001, Number(st.minWithdrawStars ?? 100));
+  const minW = Math.max(0.25, floorQuarter(st.minWithdrawStars ?? 100) || 100);
   const minTon = Math.max(0.00001, Number(st.minWithdrawTon ?? 0.8));
-  const minTonRub = Math.round(minTon * tonRate * 1000000) / 1000000;
-  const minTonStars = Math.ceil(minTon * tonRate * spr * 1000000) / 1000000;
+  const minTonStars = floorQuarter(Math.ceil(minTon * tonRate * spr * 4) / 4) || 0.25;
   const minNft = Number(st.minWithdrawNftStars || 300);
   const starsWdOn = !st.wdStarsDisabledTg;
   const tonWdOn = !st.wdTonDisabledTg;
   const regWdOn = !st.wdRegGiftDisabledTg;
   const nftWdOn = !st.wdNftDisabledTg;
+  const regReady = held.filter(x=>x.prizeType==='REGULAR_GIFT');
   const nftReady = held.filter(x=>x.prizeType==='NFT_GIFT' && Number(x.starsValue||0) >= minNft);
-  const nftSum = roundStars(nftReady.reduce((a,x)=>a+Number(x.starsValue||0), 0));
-  const invSum = roundStars(held.reduce((a,x)=>a+Number(x.starsValue||0), 0));
-  const balStars = Number(u.stars || 0);
-  const balRubExact = balStars / spr;
-  const balRubDisp = balRubExact > 0 && balRubExact < 0.01 ? (Math.round(balRubExact * 1000000)/1000000) : roundStars(balRubExact);
-  const balTon = Math.round((balRubExact / tonRate) * 1000000) / 1000000;
+  const nftSum = floorQuarter(nftReady.reduce((a,x)=>a+Number(x.starsValue||0), 0));
+  const invSum = floorQuarter(held.reduce((a,x)=>a+Number(x.starsValue||0), 0));
+  const balStars = floorQuarter(u.stars || 0);
+  const availStars = floorQuarter(u.availableStars != null ? u.availableStars : balStars);
+  const wagerLocked = floorQuarter(u.wagerLockedStars || 0);
+  const hold12h = floorQuarter(u.hold12hStars || 0);
+  const holdBuckets = Array.isArray(u.holdBuckets) ? u.holdBuckets : [];
+  const availRubDisp = availStars / spr;
+  const availTon = availRubDisp / tonRate;
   const pendList = (S.withdrawals || []).filter(w=>w.status==='PENDING');
-  const totalReadyStars = Math.round((balStars + nftSum) * 1000000) / 1000000;
+  const totalReadyStars = floorQuarter(availStars + nftSum);
   const linkedTg = u.tgUsername ? ('@' + u.tgUsername) : (u.tgUserId ? ('Telegram ID ' + u.tgUserId) : '');
-  const wdOptsHtml = [
-    `<option value="STARS">Звёзды на привязанный Telegram${starsWdOn?'':' (Недоступно)'}</option>`,
-    `<option value="TON">TON / GRAM на внешний кошелёк${tonWdOn?'':' (Недоступно)'}</option>`,
-  ].join('');
+  const methodsMeta = [
+    { key:'STARS', icName:'star', icCol:'#FFD54F', title:'Звёзды Telegram', sub:`От ${fmtStars(minW)} зв. • На привязанный TG`, ok:starsWdOn },
+    { key:'TON', icName:'wallet', icCol:'#22D3EE', title:'TON / GRAM', sub:`От ${fmtDec(minTon, 4)} TON (~${fmtStars(minTonStars)} зв.) • Кошелёк`, ok:tonWdOn },
+    { key:'REGULAR_GIFT', icName:'gift', icCol:'#38BDF8', title:'Обычные подарки', sub:`В инвентаре: ${regReady.length} шт.`, ok:regWdOn },
+    { key:'NFT_GIFT', icName:'gem', icCol:'#A78BFA', title:'NFT-подарки', sub:`От ${minNft} зв. • Готово: ${nftReady.length} шт.`, ok:nftWdOn },
+  ];
+  const initMethod = starsWdOn ? 'STARS' : (tonWdOn ? 'TON' : (regWdOn ? 'REGULAR_GIFT' : (nftWdOn ? 'NFT_GIFT' : 'STARS')));
+
   openModal(`<div class="modal-sheet" id="invModalSheet"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b>Вывод / Инвентарь</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:12px">
       <div class="gcard col" style="gap:6px;border-color:rgba(0,230,118,.42)">
-        <div class="between"><b>Всего готово к выводу</b><span class="badge b-mod">${fmtStars(totalReadyStars)} зв. экв.</span></div>
-        <div class="between"><span class="muted">Баланс к выводу</span><b>${fmtStars(balStars)} зв. (${fmtStars(balRubDisp)} ₽ / ${fmtStars(balTon)} TON)</b></div>
+        <div class="between"><b>Доступно к выводу</b><span class="badge b-mod">${fmtStars(totalReadyStars)} зв. экв.</span></div>
+        <div class="between"><span class="muted">Отыгранный баланс (без холда)</span><b>${fmtStars(availStars)} зв. (${fmtDec(availRubDisp, 2)} ₽ / ${fmtDec(availTon, 4)} TON)</b></div>
+        <div class="between"><span class="muted">Всего на балансе</span><span>${fmtStars(balStars)} зв.</span></div>
+        ${wagerLocked > 0 ? `<div class="between"><span style="color:#FDE68A;font-size:12px">Нужно отыграть</span><b style="color:#FFC107">${fmtStars(wagerLocked)} зв.</b></div>` : ''}
+        ${hold12h > 0 ? `<div class="col" style="gap:4px;padding:6px 8px;border-radius:10px;background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.25)">
+          <div class="between"><span style="color:#BAE6FD;font-size:12px">12ч холд после выигрыша</span><b style="color:#22D3EE">${fmtStars(hold12h)} зв.</b></div>
+          ${holdBuckets.length ? `<div class="wrap" style="gap:4px">${holdBuckets.map(b=>`<span class="badge b-cyan">${fmtDateTime(b.unlockAt)}: ${fmtStars(b.stars)} зв.</span>`).join('')}</div>` : ''}
+        </div>` : ''}
         <div class="between"><span class="muted">NFT к выводу (от ${minNft} зв.)</span><b>${nftReady.length} шт. (${fmtStars(nftSum)} зв.)</b></div>
         <div class="between"><span class="muted">Весь инвентарь (${held.length} шт.)</span><span>${fmtStars(invSum)} зв.${pendList.length?` • В обработке: ${pendList.length}`:''}</span></div>
       </div>
@@ -9555,54 +10385,60 @@ function openInventoryModal(){
       </div>
 
       <div class="gcard col" style="gap:8px">
-        <b>Вывод Звёзд / TON</b>
-        <div class="row" style="gap:5px;flex-wrap:wrap;font-size:11px">
-          <span class="badge ${regWdOn?'b-green':'b-red'}">Подарки: ${regWdOn?'Доступен':'Недоступно'}</span>
-          <span class="badge ${nftWdOn?'b-green':'b-red'}">NFT: ${nftWdOn?'Доступен':'Недоступно'}</span>
-          <span class="badge ${starsWdOn?'b-green':'b-red'}">Звёзды: ${starsWdOn?'Доступен':'Недоступно'}</span>
-          <span class="badge ${tonWdOn?'b-green':'b-red'}">TON / GRAM: ${tonWdOn?'Доступен':'Недоступно'}</span>
-        </div>
-        <div id="wdLimitHint" class="muted">${starsWdOn?`Звёзды от ${fmtStars(minW)} зв.`:'Звёзды: вывод отключён'} • ${tonWdOn?`TON от ${fmtStars(minTon)} TON (~${fmtStars(minTonStars)} зв.)`:'TON: вывод отключён'} • ${nftWdOn?`NFT от ${minNft} зв.`:'NFT: вывод отключён'}</div>
+        <b>Оформление вывода</b>
+        <input type="hidden" id="wdKind" value="${initMethod}"/>
         <div class="field-col">
           ${renderFieldLabel('Способ вывода')}
-          <select id="wdKind" class="sel" onchange="window._updWdKindUi()">${wdOptsHtml}</select>
+          <div class="wd-drop-wrap">
+            <button type="button" id="wdDropBtn" class="wd-drop-trigger" onclick="window._toggleWdMenu()"></button>
+            <div id="wdDropMenu" class="wd-drop-menu">
+              ${methodsMeta.map(m=>`<button type="button" class="wd-drop-row" data-mk="${m.key}" onclick="window._selectWdMethod('${m.key}')">
+                ${ic(m.icName, 18, m.icCol)}
+                <div class="col" style="gap:1px;min-width:0">
+                  <b style="font-size:13px">${m.title}</b>
+                  <span class="muted" style="font-size:11px">${m.sub}</span>
+                </div>
+                <span class="badge ${m.ok?'b-green':'b-red'}">${m.ok?'Доступен':'Откл.'}</span>
+              </button>`).join('')}
+            </div>
+          </div>
         </div>
         <div id="wdDisabledNotice" class="gcard" style="display:none;padding:10px;border-color:rgba(239,68,68,.48);background:rgba(239,68,68,.09);color:#FCA5A5"></div>
-        <div id="wdTonAmtWrap" class="field-col" style="display:none">
-          ${renderFieldLabel(`Сумма в TON (от ${fmtStars(minTon)} TON)`)}
-          <input id="wdTonAmt" type="number" min="0.00001" step="any" class="inp" placeholder="Минимум ${fmtStars(minTon)}" value="${fmtStars(minTon)}" oninput="window._syncWdFromTon()"/>
-        </div>
-        <div class="field-col">
-          ${renderFieldLabel('Сумма в звёздах')}
-          <input id="wdAmt" type="number" min="0.00001" step="any" class="inp" placeholder="Минимум ${fmtStars(starsWdOn?minW:minTonStars)}" value="${fmtStars(starsWdOn?minW:minTonStars)}" oninput="window._syncWdFromStars()"/>
-        </div>
-        <div id="wdEquivPreview" class="muted" style="font-size:11.5px"></div>
-        <div id="wdTgAutoBox" class="gcard" style="padding:10px;border-color:${linkedTg?'rgba(34,211,238,.45)':'rgba(239,68,68,.45)'}">
-          <div class="between">
-            <span class="muted">Получатель Telegram (авто):</span>
-            <b>${linkedTg ? esc(linkedTg) : 'Не привязан'}</b>
+
+        <div id="wdGiftPickerBox" class="col" style="display:none;gap:8px"></div>
+
+        <div id="wdManualFields" class="col" style="gap:8px">
+          <div id="wdTonAmtWrap" class="field-col" style="display:none">
+            ${renderFieldLabel(`Сумма в TON (от ${fmtDec(minTon, 4)} TON)`)}
+            <input id="wdTonAmt" type="number" min="0.00001" step="any" class="inp" placeholder="Минимум ${fmtDec(minTon, 4)}" value="${fmtDec(minTon, 4)}" oninput="window._syncWdFromTon()"/>
           </div>
-          ${!linkedTg ? `<button class="btn btn-cyan btn-sm" style="margin-top:8px;width:100%" onclick="closeModal(true);startTgTwoCodeAuth('LINK')">Привязать Telegram сейчас</button>` : ''}
+          <div class="field-col">
+            ${renderFieldLabel(`Сумма в звёздах (шаг 0.25 • доступно ${fmtStars(availStars)})`)}
+            <input id="wdAmt" type="number" min="0.25" step="0.25" class="inp" placeholder="Минимум ${fmtStars(starsWdOn?minW:minTonStars)}" value="${fmtStars(starsWdOn?minW:minTonStars)}" oninput="window._syncWdFromStars()"/>
+          </div>
+          <div id="wdEquivPreview" class="muted" style="font-size:11.5px"></div>
+          <div id="wdTgAutoBox" class="gcard" style="padding:10px;border-color:${linkedTg?'rgba(34,211,238,.45)':'rgba(239,68,68,.45)'}">
+            <div class="between">
+              <span class="muted">Получатель Telegram (авто):</span>
+              <b>${linkedTg ? esc(linkedTg) : 'Не привязан'}</b>
+            </div>
+            ${!linkedTg ? `<button class="btn btn-cyan btn-sm" style="margin-top:8px;width:100%" onclick="closeModal(true);startTgTwoCodeAuth('LINK')">Привязать Telegram сейчас</button>` : ''}
+          </div>
+          <div id="wdTonAddrWrap" class="field-col" style="display:none">
+            ${renderFieldLabel('Адрес кошелька TON / GRAM')}
+            <input id="wdAddr" class="inp" placeholder="UQ... или EQ..."/>
+          </div>
+          <div class="field-col">
+            ${renderFieldLabel('Комментарий (необязательно)')}
+            <input id="wdNote" class="inp" placeholder="Примечание к заявке"/>
+          </div>
+          <button id="wdSubmitBtn" class="btn btn-emerald" onclick="submitManualWithdrawal()">Отправить заявку на вывод</button>
         </div>
-        <div id="wdTonAddrWrap" class="field-col" style="display:none">
-          ${renderFieldLabel('Адрес кошелька TON / GRAM')}
-          <input id="wdAddr" class="inp" placeholder="UQ... или EQ..."/>
-        </div>
-        <div class="field-col">
-          ${renderFieldLabel('Комментарий (необязательно)')}
-          <input id="wdNote" class="inp" placeholder="Примечание к заявке"/>
-        </div>
-        <button id="wdSubmitBtn" class="btn btn-emerald" onclick="submitManualWithdrawal()">Отправить заявку на вывод</button>
       </div>
 
       <div class="gcard col" style="gap:6px">
         <b>История заявок (${(S.withdrawals||[]).length})</b>
         <div id="wdHistBody" class="col">${_renderWdHistHtml()}</div>
-      </div>
-
-      <div class="gcard col" style="gap:8px">
-        <b>История открытий кейсов (${(S.caseOpenings||[]).length})</b>
-        ${renderCaseOpeningsHistoryHtml(12)}
       </div>
     </div>
   </div>`);
@@ -9610,14 +10446,14 @@ function openInventoryModal(){
     const prev = document.getElementById('wdEquivPreview');
     if (!prev) return;
     const k = document.getElementById('wdKind')?.value || 'STARS';
-    const sv = Math.max(0, Number(document.getElementById('wdAmt')?.value || 0));
+    const sv = floorQuarter(document.getElementById('wdAmt')?.value || 0);
     const tv = Math.max(0, Number(document.getElementById('wdTonAmt')?.value || 0));
     if (k === 'TON'){
-      const rubV = Math.round(tv * tonRate * 1000000) / 1000000;
-      prev.textContent = `К списанию: ${fmtStars(sv)} зв. = ${fmtStars(tv)} TON (~${fmtStars(rubV)} ₽)`;
+      const rubV = tv * tonRate;
+      prev.textContent = `К списанию: ${fmtStars(sv)} зв. = ${fmtDec(tv, 4)} TON (~${fmtDec(rubV, 2)} ₽)`;
     } else {
-      const rubV = Math.round((sv / spr) * 1000000) / 1000000;
-      prev.textContent = `Эквивалент: ${fmtStars(sv)} зв. (~${fmtStars(rubV)} ₽)`;
+      const rubV = sv / spr;
+      prev.textContent = `Эквивалент: ${fmtStars(sv)} зв. (~${fmtDec(rubV, 2)} ₽)`;
     }
   };
   window._syncWdFromTon = ()=>{
@@ -9625,7 +10461,7 @@ function openInventoryModal(){
     const amtInp = document.getElementById('wdAmt');
     if (!tonInp || !amtInp) return;
     const tv = Math.max(0, Number(tonInp.value || 0));
-    amtInp.value = fmtStars(Math.ceil(tv * tonRate * spr * 1000000) / 1000000);
+    amtInp.value = fmtStars(Math.ceil(tv * tonRate * spr * 4) / 4);
     _updWdPreview();
   };
   window._syncWdFromStars = ()=>{
@@ -9634,12 +10470,40 @@ function openInventoryModal(){
     if (!amtInp) return;
     if (tonInp){
       const sv = Math.max(0, Number(amtInp.value || 0));
-      tonInp.value = fmtStars(Math.round((sv / (tonRate * spr)) * 1000000) / 1000000);
+      tonInp.value = fmtDec(sv / (tonRate * spr), 4);
     }
     _updWdPreview();
   };
+  window._toggleWdMenu = ()=>{
+    const btn = document.getElementById('wdDropBtn');
+    const menu = document.getElementById('wdDropMenu');
+    if (!btn || !menu) return;
+    const open = !menu.classList.contains('open');
+    menu.classList.toggle('open', open);
+    btn.classList.toggle('open', open);
+  };
+  window._selectWdMethod = (mk)=>{
+    const kInp = document.getElementById('wdKind');
+    if (kInp) kInp.value = mk;
+    const btn = document.getElementById('wdDropBtn');
+    const menu = document.getElementById('wdDropMenu');
+    if (menu) menu.classList.remove('open');
+    if (btn) btn.classList.remove('open');
+    window._updWdKindUi();
+  };
   window._updWdKindUi = ()=>{
     const k = document.getElementById('wdKind')?.value || 'STARS';
+    const meta = methodsMeta.find(m=>m.key===k) || methodsMeta[0];
+    const dropBtn = document.getElementById('wdDropBtn');
+    if (dropBtn && meta){
+      dropBtn.innerHTML = `<div class="row" style="gap:9px;min-width:0">${ic(meta.icName, 18, meta.icCol)}<div class="col" style="gap:1px;min-width:0"><b style="font-size:13px">${meta.title}</b><span class="muted" style="font-size:11px">${meta.sub}</span></div></div>
+        <div class="row" style="gap:6px;flex-shrink:0"><span class="badge ${meta.ok?'b-green':'b-red'}">${meta.ok?'Доступен':'Откл.'}</span>${ic('chevD',16)}</div>`;
+    }
+    document.querySelectorAll('#wdDropMenu .wd-drop-row').forEach(r=>{
+      r.classList.toggle('selected', r.getAttribute('data-mk') === k);
+    });
+    const manualBox = document.getElementById('wdManualFields');
+    const giftBox = document.getElementById('wdGiftPickerBox');
     const amtInp = document.getElementById('wdAmt');
     const tonAmtInp = document.getElementById('wdTonAmt');
     const tonAmtWrap = document.getElementById('wdTonAmtWrap');
@@ -9647,12 +10511,34 @@ function openInventoryModal(){
     const tonWrap = document.getElementById('wdTonAddrWrap');
     const disBox = document.getElementById('wdDisabledNotice');
     const subBtn = document.getElementById('wdSubmitBtn');
+    const isGiftMode = k === 'REGULAR_GIFT' || k === 'NFT_GIFT';
     const isTon = k === 'TON';
-    const isOff = isTon ? !tonWdOn : !starsWdOn;
+    const isOff = k === 'TON' ? !tonWdOn : (k === 'REGULAR_GIFT' ? !regWdOn : (k === 'NFT_GIFT' ? !nftWdOn : !starsWdOn));
+    if (disBox){
+      disBox.style.display = isOff ? 'block' : 'none';
+      const offMap = {
+        TON: 'Вывод TON / GRAM временно недоступен — отключён администратором.',
+        STARS: 'Вывод Telegram Stars временно недоступен — отключён администратором.',
+        REGULAR_GIFT: 'Вывод обычных подарков временно недоступен — отключён администратором.',
+        NFT_GIFT: 'Вывод NFT-подарков временно недоступен — отключён администратором.',
+      };
+      disBox.textContent = offMap[k] || '';
+    }
+    if (isGiftMode){
+      if (manualBox) manualBox.style.display = 'none';
+      if (giftBox){
+        giftBox.style.display = 'flex';
+        const filtered = held.filter(x => x.prizeType === k);
+        giftBox.innerHTML = filtered.length ? _renderInvHeldHtml(filtered) : `<div class="muted">В инвентаре нет подарков выбранного типа.</div>`;
+      }
+      return;
+    }
+    if (giftBox) giftBox.style.display = 'none';
+    if (manualBox) manualBox.style.display = 'flex';
     if (isTon){
       if (tonAmtWrap) tonAmtWrap.style.display = 'flex';
       if (tonAmtInp){
-        if (!(Number(tonAmtInp.value) >= minTon)) tonAmtInp.value = fmtStars(minTon);
+        if (!(Number(tonAmtInp.value) >= minTon)) tonAmtInp.value = fmtDec(minTon, 4);
         window._syncWdFromTon();
       }
       if (tgBox) tgBox.style.display = 'none';
@@ -9664,28 +10550,23 @@ function openInventoryModal(){
       if (tonWrap) tonWrap.style.display = 'none';
     }
     _updWdPreview();
-    if (disBox){
-      disBox.style.display = isOff ? 'block' : 'none';
-      disBox.textContent = isTon
-        ? 'Вывод TON / GRAM временно недоступен — отключён администратором.'
-        : 'Вывод Telegram Stars временно недоступен — отключён администратором.';
-    }
     if (subBtn){
       subBtn.disabled = isOff;
       subBtn.textContent = isOff ? 'Вывод временно недоступен' : 'Отправить заявку на вывод';
     }
   };
-  const sel = document.getElementById('wdKind');
-  if (sel && !starsWdOn && tonWdOn) sel.value = 'TON';
   window._updWdKindUi();
   refreshInventorySilently();
 }
-function openWithdrawNftSheet(invId, title, kind='NFT_GIFT'){
+function openWithdrawNftSheet(invId, title='', kind=''){
+  const item = (S.inventory||[]).find(x=>Number(x.id)===Number(invId));
+  const useTitle = title || (item && item.title) || 'Подарок';
+  const useKind = kind || (item && item.prizeType) || 'NFT_GIFT';
   const u = S.user || {};
   const st = S.settings || {};
-  const gKind = kind === 'REGULAR_GIFT' ? 'REGULAR_GIFT' : 'NFT_GIFT';
+  const gKind = useKind === 'REGULAR_GIFT' ? 'REGULAR_GIFT' : 'NFT_GIFT';
   const isDisabled = gKind === 'REGULAR_GIFT' ? !!st.wdRegGiftDisabledTg : !!st.wdNftDisabledTg;
-  const hdrTxt = gKind === 'REGULAR_GIFT' ? `Вывод подарка: ${esc(title)}` : `Вывод NFT: ${esc(title)}`;
+  const hdrTxt = gKind === 'REGULAR_GIFT' ? `Вывод подарка: ${esc(useTitle)}` : `Вывод NFT: ${esc(useTitle)}`;
   const linkedTg = u.tgUsername ? ('@' + u.tgUsername) : (u.tgUserId ? ('Telegram ID ' + u.tgUserId) : '');
   openModal(`<div class="modal-dialog"><div class="modal-hdr"><b>${hdrTxt}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:10px">
@@ -9772,18 +10653,20 @@ function _wheelSvgHtml(risk='MEDIUM'){
   </svg>`;
 }
 function _betPresetsHtml(g){
-  const minB = Number(g.minBet||1), maxB = Number(g.maxBet||5000);
-  const bal = Number((S.user && S.user.stars) || 0);
-  const capMax = Math.max(minB, Math.min(maxB, Math.floor(bal) || minB));
+  const minB = Math.max(0.25, floorQuarter(g.minBet || 1) || 0.25);
+  const maxB = Math.max(minB, floorQuarter(g.maxBet || 5000) || 5000);
+  const bal = floorQuarter((S.user && S.user.stars) || 0);
+  const capMax = Math.max(minB, Math.min(maxB, bal || minB));
   window._adjBet = (mode)=>{
     const inp = document.getElementById('gBet');
     if (!inp) return;
     let cur = Number(inp.value) || minB;
     if (mode==='min') cur = minB;
-    else if (mode==='half') cur = Math.max(minB, Math.round(cur * 0.5));
-    else if (mode==='dbl') cur = Math.min(capMax, Math.round(cur * 2));
+    else if (mode==='half') cur = Math.max(minB, floorQuarter(cur * 0.5) || minB);
+    else if (mode==='dbl') cur = Math.min(capMax, floorQuarter(cur * 2) || minB);
     else if (mode==='max') cur = capMax;
-    inp.value = String(cur);
+    inp.value = fmtStars(cur);
+    if (window._onUpBetChange) window._onUpBetChange();
   };
   return `<div class="row" style="gap:6px;width:100%">
     <button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._adjBet('min')">Min</button>
@@ -9791,6 +10674,26 @@ function _betPresetsHtml(g){
     <button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._adjBet('dbl')">x2</button>
     <button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._adjBet('max')">Max</button>
   </div>`;
+}
+function _upgraderMath(chanceRaw){
+  const penalty = Math.max(0, Math.min(60, Number((S.settings && S.settings.upgraderPenaltyPct) ?? 20)));
+  const maxChance = Math.max(5, Math.min(85, Math.round(((100 / 1.10) * (1 - penalty / 100)) * 100) / 100));
+  const chance = Math.round(Math.max(1, Math.min(maxChance, Number(chanceRaw || 50))) * 100) / 100;
+  const mult = Math.round(Math.max(1.10, (100 / chance) * (1 - penalty / 100)) * 100) / 100;
+  const greenDeg = Math.round(chance * 3.6 * 10000) / 10000;
+  return { penalty, maxChance, chance, mult, greenDeg };
+}
+function _upgraderWheelSvg(chance){
+  const { greenDeg } = _upgraderMath(chance);
+  const r = 96;
+  const C = 2 * Math.PI * r;
+  const gLen = C * (greenDeg / 360);
+  return `<svg viewBox="0 0 244 244" width="244" height="244">
+    <circle cx="122" cy="122" r="114" fill="#0B1120" stroke="#1E293B" stroke-width="2"/>
+    <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.28)" stroke-width="22"/>
+    <circle id="upGreenArc" cx="122" cy="122" r="${r}" fill="none" stroke="#00E676" stroke-width="22" stroke-dasharray="${gLen.toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 122 122)"/>
+    <circle cx="122" cy="122" r="72" fill="#0F172A" stroke="rgba(34,211,238,.28)" stroke-width="2"/>
+  </svg>`;
 }
 
 async function loadGamesData(){
@@ -9803,10 +10706,21 @@ function renderGamesScreen(stage){
   if (S.activeGameKey) return renderActiveGameView(stage);
   const sm = getPageSurroundMeta('games');
   const activeAds = (S.ads||[]).filter(a=>a.pageKey==='games' && a.isActive);
-  const gCols = activeAds.some(a=>Number((a.style||{}).pushGridCols)===2) ? 2 : 1;
+  const gCols = activeAds.some(a=>Number((a.style||{}).pushGridCols)===1) ? 1 : 2;
   const gamesListHtml = `<div style="${gCols===2?`display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${sm.gap}px`:`display:flex;flex-direction:column;gap:${sm.gap}px`}">
     ${(S.games||[]).map(g=>{
       const restricted = g.statusTag === 'RESTRICTED';
+      if (gCols === 2){
+        return `<div class="gcard pressable col" style="padding:${sm.compact?'9px':'12px'};gap:7px;opacity:${restricted?'.55':'1'};border-color:${esc(g.accentColor||'#22D3EE')}44" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
+          <div class="between" style="align-items:flex-start">
+            <img loading="lazy" decoding="async" src="${blobUrl(g.imageUrl)}" style="width:48px;height:48px;border-radius:13px;object-fit:cover;flex-shrink:0" alt="${esc(g.title)}"/>
+            ${restricted?`<span class="badge b-admin">ОГРАН.</span>`:ic('arrowR',16,'#22D3EE')}
+          </div>
+          <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.title)}</div>
+          <div class="muted" style="font-size:11px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(g.subtitle)}</div>
+          <div class="muted" style="font-size:10.5px;margin-top:auto">${fmtStars(g.minBet)}–${fmtStars(g.maxBet)} зв.</div>
+        </div>`;
+      }
       return `<div class="gcard pressable between" style="padding:${sm.compact?'9px 11px':'14px'};opacity:${restricted?'.55':'1'};border-color:${esc(g.accentColor||'#22D3EE')}44" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
         <div class="row" style="gap:${sm.compact?8:12}px;flex:1;min-width:0">
           <img loading="lazy" decoding="async" src="${blobUrl(g.imageUrl)}" style="width:${sm.compact?44:58}px;height:${sm.compact?44:58}px;border-radius:14px;object-fit:cover;flex-shrink:0" alt="${esc(g.title)}"/>
@@ -9848,6 +10762,7 @@ function openGameView(key){
   if (!S._diceExact) S._diceExact = 6;
   if (!S._wheelRisk) S._wheelRisk = 'MEDIUM';
   if (!S._minesCount) S._minesCount = 5;
+  if (!S._upChance) S._upChance = 50;
   render();
 }
 
@@ -9869,7 +10784,7 @@ function renderActiveGameView(stage){
         <circle id="crashTip" cx="12" cy="98" r="5" fill="#FFD54F"/>
       </svg>
       <div class="row" style="width:100%;gap:8px">
-        <div class="col" style="flex:1;gap:3px"><span class="muted" style="font-size:11px">Ставка</span><input id="gBet" type="number" class="inp" value="${g.minBet}" min="${g.minBet}" max="${g.maxBet}"/></div>
+        <div class="col" style="flex:1;gap:3px"><span class="muted" style="font-size:11px">Ставка</span><input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}" min="${g.minBet}" max="${g.maxBet}"/></div>
         <div class="col" style="width:116px;gap:3px"><span class="muted" style="font-size:11px">Авто-стоп (x)</span><input id="crashAutoStop" type="number" step="0.1" class="inp" placeholder="Напр. 2.0" value="${esc(S._crashAutoStop||'')}" oninput="S._crashAutoStop=this.value"/></div>
       </div>
       ${_betPresetsHtml(g)}
@@ -9897,7 +10812,7 @@ function renderActiveGameView(stage){
               </div>
             </div>
             <input id="minesCnt" type="range" min="1" max="15" value="${mc}" oninput="S._minesCount=Number(this.value);document.getElementById('minesCntLbl').textContent=this.value"/>
-            <div class="field-col">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${g.minBet}"/></div>
+            <div class="field-col">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
             ${_betPresetsHtml(g)}
             <button class="btn btn-cyan" onclick="minesStart()">Начать игру</button>
           </div>`}
@@ -9911,7 +10826,7 @@ function renderActiveGameView(stage){
         </div>
       </div>
       <div id="coinRes" class="muted">Выберите сторону и сделайте бросок</div>
-      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${g.minBet}"/></div>
+      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
       ${_betPresetsHtml(g)}
       <div class="row" style="width:100%">
         <button class="btn btn-gold" style="flex:1" onclick="playCoinflip('HEADS')">Орёл</button>
@@ -9928,9 +10843,65 @@ function renderActiveGameView(stage){
         ${[['LOW','1–3 (x1.88)'],['HIGH','4–6 (x1.88)'],['EVEN','Чёт (x1.88)'],['ODD','Нечет (x1.88)'],['EXACT','Точное (x5.64)']].map(([k,lbl])=>`<button type="button" class="chip ${dm===k?'active':''}" onclick="S._diceMode='${k}';render()">${lbl}</button>`).join('')}
       </div>
       ${dm==='EXACT' ? `<div class="row" style="gap:6px;width:100%">${[1,2,3,4,5,6].map(n=>`<button type="button" class="chip ${ex===n?'active':''}" style="flex:1;justify-content:center" onclick="S._diceExact=${n};render()">${n}</button>`).join('')}</div>` : ''}
-      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${g.minBet}"/></div>
+      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
       ${_betPresetsHtml(g)}
       <button class="btn btn-cyan" style="width:100%" onclick="playDiceMode()">Бросить кубик</button>
+    </div>`;
+  } else if (g.gameKey === 'upgrader'){
+    const um = _upgraderMath(S._upChance || 50);
+    S._upChance = um.chance;
+    const defBet = Math.max(g.minBet, 10);
+    const estWin = floorQuarter(defBet * um.mult);
+    window._setUpChance = (ch)=>{
+      const m = _upgraderMath(ch);
+      S._upChance = m.chance;
+      const sl = document.getElementById('upChanceRange');
+      if (sl) sl.value = String(m.chance);
+      const cEl = document.getElementById('upCenterChance'), mEl = document.getElementById('upCenterMult');
+      if (cEl) cEl.textContent = m.chance.toFixed(1).replace(/\.0$/,'') + '%';
+      if (mEl) mEl.textContent = 'x' + m.mult.toFixed(2);
+      const arc = document.getElementById('upGreenArc');
+      if (arc){
+        const C = 2 * Math.PI * 96;
+        arc.setAttribute('stroke-dasharray', `${(C * (m.greenDeg / 360)).toFixed(2)} ${C.toFixed(2)}`);
+      }
+      if (window._onUpBetChange) window._onUpBetChange();
+    };
+    window._setUpMultPreset = (targetM)=>{
+      const penalty = um.penalty;
+      const ch = ((100 * (1 - penalty / 100)) / targetM);
+      window._setUpChance(ch);
+    };
+    window._onUpBetChange = ()=>{
+      const b = Number(document.getElementById('gBet')?.value || 0);
+      const m = _upgraderMath(S._upChance || 50);
+      const pEl = document.getElementById('upWinPreview');
+      if (pEl) pEl.textContent = fmtStars(floorQuarter(b * m.mult)) + ' зв.';
+    };
+    bodyHtml = `<div class="gcard col" style="gap:11px;align-items:center">
+      <div class="upgrader-wheel-wrap">
+        ${_upgraderWheelSvg(um.chance)}
+        <div id="upgraderNeedle" class="upgrader-needle" style="transform:rotate(${S.upgraderAngle||0}deg)">
+          <svg viewBox="0 0 244 244" width="244" height="244">
+            <polygon points="122,4 114,22 130,22" fill="#FFD54F" stroke="#0B1120" stroke-width="1.5"/>
+          </svg>
+        </div>
+        <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none">
+          <div id="upCenterChance" style="font-size:26px;font-weight:900;color:#00E676">${um.chance.toFixed(1).replace(/\.0$/,'')}%</div>
+          <div id="upCenterMult" class="muted" style="font-size:13px;font-weight:800;color:#FFD54F">x${um.mult.toFixed(2)}</div>
+        </div>
+      </div>
+      <div id="upResInfo" class="muted">Выигрыш при остановке стрелки в зелёной зоне</div>
+      <div class="col" style="width:100%;gap:6px">
+        <div class="between"><span class="muted">Шанс (1% – ${um.maxChance}%)</span><b id="upWinPreview" style="color:var(--emerald)">${fmtStars(estWin)} зв.</b></div>
+        <input id="upChanceRange" type="range" min="1" max="${um.maxChance}" step="0.5" value="${um.chance}" style="width:100%" oninput="window._setUpChance(this.value)"/>
+        <div class="row" style="gap:6px;width:100%">
+          ${[1.5, 2, 3, 5, 10].map(m=>`<button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._setUpMultPreset(${m})">x${m}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(defBet)}" oninput="window._onUpBetChange()"/></div>
+      ${_betPresetsHtml(g)}
+      <button id="upPlayBtn" class="btn btn-emerald" style="width:100%" onclick="playUpgrader()">Апгрейд!</button>
     </div>`;
   } else {
     const wr = S._wheelRisk || 'MEDIUM';
@@ -9943,7 +10914,7 @@ function renderActiveGameView(stage){
       <div class="row" style="width:100%;gap:6px">
         ${[['LOW','Низкий'],['MEDIUM','Средний'],['HIGH','Высокий']].map(([k,lbl])=>`<button type="button" class="chip ${wr===k?'active':''}" style="flex:1;justify-content:center" onclick="S._wheelRisk='${k}';render()">${lbl}</button>`).join('')}
       </div>
-      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" class="inp" value="${Math.max(10, g.minBet)}"/></div>
+      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(Math.max(10, g.minBet))}"/></div>
       ${_betPresetsHtml(g)}
       <button id="wheelSpinBtn" class="btn btn-gold" style="width:100%" onclick="playWheel()">Крутить колесо</button>
     </div>`;
@@ -10043,6 +11014,35 @@ async function playWheel(){
     }, 2650);
   }catch(e){
     S._wheelBusy = false;
+    if (btn) btn.disabled = false;
+    toast(e.message,'err');
+  }
+}
+async function playUpgrader(){
+  if (S._upBusy) return;
+  S._upBusy = true;
+  const btn = document.getElementById('upPlayBtn'); if (btn) btn.disabled = true;
+  try{
+    const bet = Number(document.getElementById('gBet').value);
+    const chancePct = Number(S._upChance || 50);
+    const r = await api('/api/games/upgrader/play', { method:'POST', body:JSON.stringify({ bet, chancePct }) });
+    const nd = document.getElementById('upgraderNeedle');
+    const baseSpin = (Math.floor((S.upgraderAngle||0) / 360) + 5) * 360;
+    const targetDeg = baseSpin + Number(r.landedDeg || 0);
+    S.upgraderAngle = targetDeg;
+    if (nd) nd.style.transform = `rotate(${targetDeg}deg)`;
+    setTimeout(()=>{
+      S._upBusy = false;
+      if (btn) btn.disabled = false;
+      const info = document.getElementById('upResInfo');
+      if (info) info.innerHTML = r.won
+        ? `<b style="color:#00E676">Апгрейд прошёл! x${r.multiplier} • +${fmtStars(r.payout)} зв.!</b>`
+        : `<span style="color:#EF4444">Стрелка мимо (${Number(r.chancePct).toFixed(1)}%) — не повезло</span>`;
+      if (r.won) triggerWinCelebration(`Апгрейдер x${r.multiplier}`, `+${fmtStars(r.payout)} зв.`, r.multiplier >= 3 ? 1.3 : 1);
+      S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
+    }, 2550);
+  }catch(e){
+    S._upBusy = false;
     if (btn) btn.disabled = false;
     toast(e.message,'err');
   }
@@ -10196,7 +11196,7 @@ function renderCalendarBlockHtml(){
     }
   }
   const allMet = !prog.claimedToday && reqs.every(r=>r.ok);
-  return `<div class="gcard col" style="gap:9px;border-color:rgba(34,211,238,.45)">
+  return `<div id="calendarCard" class="gcard col" style="gap:9px;border-color:rgba(34,211,238,.45)">
     <div class="between">
       <b class="row" style="gap:7px">${ic('calendar',17,'#22D3EE')}<span>Календарь наград</span></b>
       <span class="badge b-gold">День ${prog.claimedToday ? Math.min(days.length, Number(prog.claimedStep||0)) : (stepIdx+1)} / ${days.length}</span>
@@ -10283,7 +11283,6 @@ function renderSettingsScreen(stage){
           </div>
         </div>
         <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b class="row" style="gap:6px">${ic('sparkles',15,'#38BDF8')}<span>Жидкое стекло</span></b><div class="muted">${st.forceDisableGlassMiniApp?'Принудительно отключено админом':'Полупрозрачное размытие панелей'}</div></div>${renderToggleHtml(`onchange="S.localGlassOn=this.checked;localStorage.setItem('carbonup_glass',this.checked?'1':'0');applyThemeAndGlass()"`, S.localGlassOn&&!st.forceDisableGlassMiniApp, st.forceDisableGlassMiniApp)}</label>
-        <label class="gcard between" style="cursor:pointer;border-color:${S.localFloatingControls&&!st.forceDisableFloatingMiniApp?'rgba(34,211,238,.55)':'var(--border)'}"><div class="col" style="gap:2px;flex:1"><b class="row" style="gap:6px">${ic('sliders',15,'#22D3EE')}<span>Плавающие тумблеры и слайдеры</span></b><div class="muted">${st.forceDisableFloatingMiniApp?'Принудительно отключено админом':'Зажмите и перетащите тумблер или слайдер'}</div></div>${renderToggleHtml(`onchange="S.localFloatingControls=this.checked;localStorage.setItem('carbonup_floating',this.checked?'1':'0');applyThemeAndGlass();render()"`, S.localFloatingControls&&!st.forceDisableFloatingMiniApp, st.forceDisableFloatingMiniApp)}</label>
         ${seasons.length ? `<div class="muted">Сезонные эффекты:</div>` + seasons.map(([k,lbl])=>`<label class="gcard between" style="cursor:pointer"><b class="row" style="gap:7px">${ic('sparkles',14,'#38BDF8')}<span>${lbl}</span></b>${renderToggleHtml(`onchange="toggleSeason('${k}',this.checked)"`, S.localSeasons[k]!==false)}</label>`).join('') : ''}
       </div>
     ` : `
@@ -10347,12 +11346,10 @@ function renderSettingsScreen(stage){
           <span style="font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${renderNickHtml(u.firstName||u.login, u.nickColor1, u.nickColor2)}</span>
           <div class="row" style="gap:6px;flex-wrap:wrap"><span class="muted">@${esc(u.login)}</span>${renderRoleBadgeHtml(u)}</div>
         </div>
-        <button class="btn btn-ghost btn-sm" style="flex-shrink:0" onclick="openSettingsHubOverlay('profile', event)">${ic('edit',14,'#22D3EE')}<span>Изменить</span></button>
       </div>
       <div class="wrap" style="gap:6px">
         <span class="badge b-gold">${ic('star',12,'#FFD54F')} ${fmtStars(u.stars)}</span>
         ${u.isPremium ? `<span class="badge b-prem">${ic('crown',12,'#FFD54F')} ${u.isPremiumLifetime?'VIP Навсегда':'PREMIUM'}</span>` : ''}
-        <button class="badge" style="background:rgba(239,68,68,.18);color:#FCA5A5;border:1px solid rgba(239,68,68,.4)" onclick="openMyWarningsModal()">${ic('alert',12,'#FCA5A5')} Предупр.: ${u.warningCount||0}/3</button>
       </div>
     </div>
 
@@ -10453,7 +11450,6 @@ function renderSettingsHubContent(stageEl, originEl=null){
         </div>
       </div>
       <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b>Жидкое стекло</b><div class="muted">${st.forceDisableGlassMiniApp?'Принудительно отключено админом':'Полупрозрачное размытие панелей'}</div></div>${renderToggleHtml(`onchange="S.localGlassOn=this.checked;localStorage.setItem('carbonup_glass',this.checked?'1':'0');applyThemeAndGlass()"`, S.localGlassOn&&!st.forceDisableGlassMiniApp, st.forceDisableGlassMiniApp)}</label>
-      <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b>Плавающие тумблеры и слайдеры</b><div class="muted">${st.forceDisableFloatingMiniApp?'Принудительно отключено админом':'Зажмите и перетащите тумблер или слайдер'}</div></div>${renderToggleHtml(`onchange="S.localFloatingControls=this.checked;localStorage.setItem('carbonup_floating',this.checked?'1':'0');applyThemeAndGlass();render()"`, S.localFloatingControls&&!st.forceDisableFloatingMiniApp, st.forceDisableFloatingMiniApp)}</label>
       ${seasons.length ? `<div class="muted">Сезонные эффекты:</div>` + seasons.map(([k,lbl])=>`<label class="gcard between" style="cursor:pointer"><b>${lbl}</b>${renderToggleHtml(`onchange="toggleSeason('${k}',this.checked)"`, S.localSeasons[k]!==false)}</label>`).join('') : ''}
     </div>`;
   } else {
@@ -10939,7 +11935,13 @@ function openTicketFullscreen(tid, isAdmin=false){
       <button class="icon-circle" onclick="closeSupportFullscreen()">${ic('close',16)}</button>
     </div>
     <div class="modal-body col" style="gap:12px">
-      ${isAdmin && t.userLogin ? `<div class="muted">От: <b>@${esc(t.userLogin)}</b> (${esc(t.userName||'')})</div>` : ''}
+      ${isAdmin && t.userLogin ? `<div class="col" style="gap:5px">
+        <div class="muted">От: <b>@${esc(t.userLogin)}</b> (${esc(t.userName||'')})</div>
+        <div class="wrap" style="gap:6px">
+          ${t.userIsBanned ? `<span class="badge b-red">ЗАБАНЕН ${t.userBanUntilMs?('до '+fmtDateTime(t.userBanUntilMs)):'Навсегда'}</span>` : `<span class="badge b-green">АКТИВЕН</span>`}
+          <span class="badge b-gold">Предупреждений: ${Number(t.userWarningsCount||0)}/3</span>
+        </div>
+      </div>` : ''}
       <div class="gcard col" style="gap:8px">
         <b>${esc(t.subject)}</b>
         <div style="white-space:pre-wrap;line-height:1.45">${esc(t.messageText)}</div>
@@ -11162,14 +12164,15 @@ function renderAdminCasesSub(stage){
 }
 function openAdmCaseEditor(cid){
   const defDisc = Number((S.settings && S.settings.defaultCaseDiscountPct) || 15);
-  const c = cid ? (S.cases||[]).find(x=>x.id===cid) : { id:0, title:'', subtitle:'', badgeText:'', priceStars:50, priceDiscountPct:defDisc, accentColor:'#22D3EE', imageUrl:'/api/gift-art/case_neon_start', isActive:true, sortOrder:10, prizes:[] };
+  const c = cid ? (S.cases||[]).find(x=>x.id===cid) : { id:0, title:'', subtitle:'', badgeText:'', badgeColor:'#FFC107', priceStars:50, priceDiscountPct:defDisc, accentColor:'#22D3EE', imageUrl:'/api/gift-art/case_neon_start', isActive:true, sortOrder:10, prizes:[] };
   window._editCase = JSON.parse(JSON.stringify(c));
   if (window._editCase.priceDiscountPct == null) window._editCase.priceDiscountPct = defDisc;
+  if (!window._editCase.badgeColor) window._editCase.badgeColor = '#FFC107';
   const _mktStars = (slug, fb, disc)=>{
     const mktMap = (S.settings && S.settings.giftMarketStars) || {};
     const pr = GIFT_PRESETS.find(x=>x.slug===slug);
     const mkt = Number(mktMap[slug] || (pr && pr.stars) || fb || 15);
-    return Math.max(1, Math.round(mkt * (1 - Math.max(0, Math.min(60, Number(disc||0)))/100) * 100) / 100);
+    return Math.max(0.25, floorQuarter(mkt * (1 - Math.max(0, Math.min(60, Number(disc||0)))/100)) || 0.25);
   };
   const _syncGiftPrices = ()=>{
     const ec = window._editCase;
@@ -11187,11 +12190,14 @@ function openAdmCaseEditor(cid){
       <div class="modal-hdr"><b>${ec.id?'Редактор кейса':'Новый кейс'}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
       <div class="modal-body col" style="gap:8px">
         <div class="field-col">${renderFieldLabel('Название кейса')}<input class="inp" placeholder="Название" value="${esc(ec.title)}" oninput="window._editCase.title=this.value"/></div>
-        <div class="field-col">${renderFieldLabel('Описание кейса')}<input class="inp" placeholder="Описание" value="${esc(ec.subtitle)}" oninput="window._editCase.subtitle=this.value"/></div>
+        <div class="field-col">${renderFieldLabel('Описание кейса')}<input class="inp" placeholder="Описание (необязательно)" value="${esc(ec.subtitle)}" oninput="window._editCase.subtitle=this.value"/></div>
         <div class="row">
-          <label class="field-col" style="flex:1">${renderFieldLabel('Цена (зв.)')}<input type="number" class="inp" value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value)"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('Цена (зв.)')}<input type="number" min="0.25" step="0.25" class="inp" value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value)"/></label>
           <label class="field-col" style="flex:1">${renderFieldLabel('Скидка подарков (%)')}<input type="number" min="0" max="60" class="inp" value="${ec.priceDiscountPct??15}" oninput="window._setCaseDisc(this.value)"/></label>
+        </div>
+        <div class="row">
           <label class="field-col" style="flex:1">${renderFieldLabel('Бейдж')}<input class="inp" placeholder="VIP/ХИТ" value="${esc(ec.badgeText||'')}" oninput="window._editCase.badgeText=this.value"/></label>
+          <label class="field-col" style="max-width:110px">${renderFieldLabel('Цвет бейджа')}<input type="color" class="inp" style="height:44px;padding:4px" value="${esc(ec.badgeColor||'#FFC107')}" oninput="window._editCase.badgeColor=this.value"/></label>
         </div>
         <div class="field-col">${renderFieldLabel('Изображение (URL или файл)')}<div class="row"><input class="inp" placeholder="URL или загрузите фото" value="${esc(ec.imageUrl)}" oninput="window._editCase.imageUrl=this.value"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="admCaseImg" class="ios-file-inp" type="file" accept="image/*"/></label></div></div>
         <div class="between"><b>Призы (${ec.prizes.length})</b><button class="btn btn-cyan btn-sm" onclick="window._addCasePrize()">+ Приз</button></div>
@@ -11247,24 +12253,44 @@ async function delAdmCase(cid){ if(!confirm('Удалить кейс?'))return; 
 
 function renderAdminGamesSub(stage){
   stage.innerHTML = adminSubShell('Управление играми', (S.games||[]).map(g=>`<div class="gcard col" style="gap:8px">
-    <div class="between"><b>${esc(g.title)} (${esc(g.gameKey)})</b>
-      <div class="field-col" style="max-width:165px">${renderFieldLabel('Статус')}<select id="gmSt_${g.gameKey}" class="sel">
+    <div class="between" style="gap:8px">
+      <div class="row" style="gap:8px;min-width:0">
+        <img id="gmPrev_${esc(g.gameKey)}" src="${blobUrl(g.imageUrl)}" style="width:40px;height:40px;border-radius:10px;object-fit:cover;flex-shrink:0" alt=""/>
+        <b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.title)} (${esc(g.gameKey)})</b>
+      </div>
+      <div class="field-col" style="max-width:155px">${renderFieldLabel('Статус')}<select id="gmSt_${esc(g.gameKey)}" class="sel">
         <option value="ENABLED" ${g.statusTag==='ENABLED'?'selected':''}>Включена</option>
         <option value="RESTRICTED" ${g.statusTag==='RESTRICTED'?'selected':''}>Ограничена</option>
         <option value="HIDDEN" ${g.statusTag==='HIDDEN'?'selected':''}>Скрыта</option>
       </select></div>
     </div>
-    <div class="row">
-      <div class="field-col" style="flex:1">${renderFieldLabel('Мин. ставка')}<input id="gmMin_${g.gameKey}" type="number" class="inp" value="${g.minBet}"/></div>
-      <div class="field-col" style="flex:1">${renderFieldLabel('Макс. ставка')}<input id="gmMax_${g.gameKey}" type="number" class="inp" value="${g.maxBet}"/></div>
-      <div class="field-col" style="flex:1">${renderFieldLabel('Edge %')}<input id="gmEdge_${g.gameKey}" type="number" class="inp" value="${g.houseEdgePct}"/></div>
+    <div class="row" style="gap:8px">
+      <div class="field-col" style="flex:1">${renderFieldLabel('Название')}<input id="gmTitle_${esc(g.gameKey)}" class="inp" value="${esc(g.title)}"/></div>
+      <div class="field-col" style="flex:1">${renderFieldLabel('Описание')}<input id="gmSub_${esc(g.gameKey)}" class="inp" value="${esc(g.subtitle)}"/></div>
     </div>
-    <button class="btn btn-cyan btn-sm" onclick="saveAdmGame('${esc(g.gameKey)}','${esc(g.title)}','${esc(g.subtitle)}','${esc(g.imageUrl)}')">Сохранить</button>
+    <div class="field-col">${renderFieldLabel('Изображение (URL или файл)')}<div class="row"><input id="gmImg_${esc(g.gameKey)}" class="inp" value="${esc(g.imageUrl)}"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="gmImgFile_${esc(g.gameKey)}" class="ios-file-inp" type="file" accept="image/*"/></label></div></div>
+    <div class="row">
+      <div class="field-col" style="flex:1">${renderFieldLabel('Мин. ставка')}<input id="gmMin_${esc(g.gameKey)}" type="number" min="0.25" step="0.25" class="inp" value="${g.minBet}"/></div>
+      <div class="field-col" style="flex:1">${renderFieldLabel('Макс. ставка')}<input id="gmMax_${esc(g.gameKey)}" type="number" min="0.25" step="0.25" class="inp" value="${g.maxBet}"/></div>
+      <div class="field-col" style="flex:1">${renderFieldLabel('Edge %')}<input id="gmEdge_${esc(g.gameKey)}" type="number" step="0.5" class="inp" value="${g.houseEdgePct}"/></div>
+    </div>
+    <button class="btn btn-cyan btn-sm" onclick="saveAdmGame('${esc(g.gameKey)}')">Сохранить</button>
   </div>`).join(''));
+  (S.games||[]).forEach(g=>{
+    bindIosFileInput('gmImgFile_' + g.gameKey, async (files)=>{
+      const b64 = await fileToBase64(files[0]);
+      const inp = document.getElementById('gmImg_' + g.gameKey);
+      if (inp) inp.value = b64;
+      const pv = document.getElementById('gmPrev_' + g.gameKey);
+      if (pv) pv.src = b64;
+    });
+  });
 }
-async function saveAdmGame(k, title, subtitle, imageUrl){
+async function saveAdmGame(k){
   await api('/api/mini-admin/games/'+encodeURIComponent(k), { method:'POST', body:JSON.stringify({
-    title, subtitle, imageUrl,
+    title: document.getElementById('gmTitle_'+k)?.value || k,
+    subtitle: document.getElementById('gmSub_'+k)?.value || '',
+    imageUrl: document.getElementById('gmImg_'+k)?.value || '',
     statusTag: document.getElementById('gmSt_'+k).value,
     minBet: Number(document.getElementById('gmMin_'+k).value),
     maxBet: Number(document.getElementById('gmMax_'+k).value),
@@ -11285,11 +12311,11 @@ function renderAdminWithdrawalsSub(stage){
   const regK = bk.REGULAR_GIFT || { count:0, stars:0, rub:0 };
   const totCard = `<div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.45)">
     <div class="between"><b>Всего готово к выводу</b><span class="badge b-gold">${tot.pendingCount} заявок</span></div>
-    <div class="between"><span class="muted">Общая сумма</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtStars(tot.pendingRub)} ₽ • ${fmtStars(tot.pendingTon||0)} TON</b></div>
+    <div class="between"><span class="muted">Общая сумма</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtDec(tot.pendingRub, 2)} ₽ • ${fmtDec(tot.pendingTon||0, 4)} TON</b></div>
     <div class="row" style="gap:6px;flex-wrap:wrap;font-size:11px">
       <span class="badge b-green">Подарки: ${regK.count} (${fmtStars(regK.stars)} зв.)</span>
       <span class="badge b-gold">Звёзды: ${stK.count} (${fmtStars(stK.stars)} зв.)</span>
-      <span class="badge b-cyan">TON: ${tonK.count} (${fmtStars(tonK.ton||0)} TON)</span>
+      <span class="badge b-cyan">TON: ${tonK.count} (${fmtDec(tonK.ton||0, 4)} TON)</span>
       <span class="badge b-purple">NFT: ${nftK.count} (${fmtStars(nftK.stars)} зв.)</span>
     </div>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:2px">
@@ -11666,6 +12692,28 @@ function renderAdminEconomySub(stage){
         <label class="field-col" style="flex:1">${renderFieldLabel('Макс. выплата от банка (0.1–0.9)')}<input id="ecRatio" type="number" step="0.05" class="inp" value="${st.maxPayoutRatio??0.4}"/></label>
         <label class="field-col" style="flex:1">${renderFieldLabel('Защита кассы (мин. резерв зв.)')}<input id="ecMinRes" type="number" class="inp" value="${st.minReserveStars??250}"/></label>
       </div>
+      <label class="field-col">${renderFieldLabel('Штраф коэффициента Апгрейдера % (0–60%)')}<input id="ecUpPenalty" type="number" min="0" max="60" step="1" class="inp" value="${st.upgraderPenaltyPct??20}"/></label>
+    </div>
+
+    <div class="gcard col" style="gap:8px;border-color:rgba(0,230,118,.38)">
+      ${(()=>{
+        const ff = st.fakeFeed || { enabled:true, ruPct:60, enPct:40, minStars:100, maxStars:200, intervalSec:4, tiers:[{min:100,max:150,pct:98},{min:150,max:190,pct:1},{min:190,max:200,pct:1}] };
+        const ts = Array.isArray(ff.tiers) && ff.tiers.length === 3 ? ff.tiers : [{min:100,max:150,pct:98},{min:150,max:190,pct:1},{min:190,max:200,pct:1}];
+        return `<label class="between"><b>Фейк-лента выигрышей (Кейсы)</b>${renderToggleHtml(`id="ffEnabled"`, ff.enabled!==false)}</label>
+        <div class="row" style="gap:8px">
+          <label class="field-col" style="flex:1">${renderFieldLabel('Интервал (сек)')}<input id="ffInt" type="number" min="2" max="30" class="inp" value="${ff.intervalSec??4}"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('RU ники (%)')}<input id="ffRuPct" type="number" min="0" max="100" class="inp" value="${ff.ruPct??60}"/></label>
+        </div>
+        <div class="row" style="gap:8px">
+          <label class="field-col" style="flex:1">${renderFieldLabel('Мин. сумма (зв.)')}<input id="ffMinSt" type="number" min="1" class="inp" value="${ff.minStars??100}"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('Макс. сумма (зв.)')}<input id="ffMaxSt" type="number" min="1" class="inp" value="${ff.maxStars??200}"/></label>
+        </div>
+        ${[0,1,2].map(i=>`<div class="row" style="gap:6px">
+          <label class="field-col" style="flex:1">${renderFieldLabel(`Тир ${i+1}: От`)}<input id="ffTMin${i}" type="number" class="inp" value="${ts[i].min}"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('До')}<input id="ffTMax${i}" type="number" class="inp" value="${ts[i].max}"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('Шанс %')}<input id="ffTPct${i}" type="number" class="inp" value="${ts[i].pct}"/></label>
+        </div>`).join('')}`;
+      })()}
     </div>
 
     <div class="gcard col" style="gap:8px;border-color:rgba(167,139,250,.4)">
@@ -11686,7 +12734,7 @@ function renderAdminEconomySub(stage){
         <span class="badge b-gold">${esc(st.ratesSource||'Биржа')}</span>
       </div>
       <div class="between" style="font-size:13px"><span>1 TON сейчас:</span><b style="color:var(--emerald)">${Number(st.tonRubRate||250).toFixed(2)} ₽</b></div>
-      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)} • Мин. вывод: ${fmtStars(st.minWithdrawStars??100)} зв. / ${fmtStars(st.minWithdrawTon??0.8)} TON (~${fmtStars(Math.round((st.minWithdrawTon??0.8)*(st.tonRubRate||250)*1000000)/1000000)} ₽)</div>
+      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)} • Мин. вывод: ${fmtStars(st.minWithdrawStars??100)} зв. / ${fmtDec(st.minWithdrawTon??0.8, 4)} TON (~${fmtDec((st.minWithdrawTon??0.8)*(st.tonRubRate||250), 2)} ₽)</div>
       <label class="between">
         <span style="font-size:13px">Авто-обновление курса с интернета</span>
         ${renderToggleHtml(`id="ecGramAuto"`, st.gramAutoRate !== false)}
@@ -11698,12 +12746,12 @@ function renderAdminEconomySub(stage){
       </div>
       <div class="row" style="gap:8px">
         <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 XTR (от 0.0001)')}<input id="ecSpx" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerXtr??1.0}"/></label>
-        <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод Stars (от 0.00001)')}<input id="ecMinWd" type="number" min="0.00001" step="any" class="inp" value="${Number(st.minWithdrawStars??100)}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод Stars (от 0.25)')}<input id="ecMinWd" type="number" min="0.25" step="0.25" class="inp" value="${Number(st.minWithdrawStars??100)}"/></label>
       </div>
       <div class="row" style="gap:8px;align-items:flex-end">
         <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод TON (от 0.00001)')}<input id="ecMinWdTon" type="number" min="0.00001" step="any" class="inp" value="${Number(st.minWithdrawTon??0.8)}"/></label>
         <div class="row" style="gap:6px;padding-bottom:2px">
-          <button type="button" class="chip" onclick="setMinWdTestPreset(0.00001,0.00001)">Тест 0.00001</button>
+          <button type="button" class="chip" onclick="setMinWdTestPreset(0.25,0.00001)">Тест 0.25</button>
           <button type="button" class="chip" onclick="setMinWdTestPreset(100,0.8)">Сброс</button>
         </div>
       </div>
@@ -11748,6 +12796,20 @@ async function saveAdmEconomy(){
   try{
     const minWdSt = Number(document.getElementById('ecMinWd').value);
     const minWdTn = Number(document.getElementById('ecMinWdTon').value);
+    const ruP = Math.max(0, Math.min(100, Number(document.getElementById('ffRuPct')?.value ?? 60)));
+    const fakeFeed = {
+      enabled: !!document.getElementById('ffEnabled')?.checked,
+      intervalSec: Math.max(2, Math.min(30, Number(document.getElementById('ffInt')?.value || 4))),
+      ruPct: ruP,
+      enPct: 100 - ruP,
+      minStars: Number(document.getElementById('ffMinSt')?.value || 100),
+      maxStars: Number(document.getElementById('ffMaxSt')?.value || 200),
+      tiers: [0,1,2].map(i=>({
+        min: Number(document.getElementById('ffTMin'+i)?.value || 100),
+        max: Number(document.getElementById('ffTMax'+i)?.value || 200),
+        pct: Number(document.getElementById('ffTPct'+i)?.value || 0),
+      })),
+    };
     const r = await api('/api/mini-admin/economy', { method:'POST', body:JSON.stringify({
       masterBiasPct: Number(document.getElementById('ecMasterBias').value),
       syncAllGamesEdge: !!document.getElementById('ecSyncAllGames')?.checked,
@@ -11755,6 +12817,8 @@ async function saveAdmEconomy(){
       maxPayoutRatio: Number(document.getElementById('ecRatio').value),
       minReserveStars: Number(document.getElementById('ecMinRes').value),
       luckyWinBoostPct: Number(document.getElementById('ecBoost').value),
+      upgraderPenaltyPct: Number(document.getElementById('ecUpPenalty')?.value ?? 20),
+      fakeFeed,
       economyReserve: Number(document.getElementById('ecReserve').value),
       smartEconomyEnabled: !!document.getElementById('ecSmartOn')?.checked,
       smartHouseMarginPct: Number(document.getElementById('ecSmartMargin').value),
@@ -11770,10 +12834,11 @@ async function saveAdmEconomy(){
       stars10dPrice: Number(document.getElementById('ecPremXtr10').value),
       stars30dPrice: Number(document.getElementById('ecPremXtr30').value),
       premDiscountPct: Number(document.getElementById('ecPremDisc').value),
-      minWithdrawStars: Math.max(0.00001, isFinite(minWdSt) && minWdSt > 0 ? minWdSt : 0.00001),
+      minWithdrawStars: Math.max(0.25, isFinite(minWdSt) && minWdSt > 0 ? minWdSt : 0.25),
       minWithdrawTon: Math.max(0.00001, isFinite(minWdTn) && minWdTn > 0 ? minWdTn : 0.00001),
     }) });
     S.settings = r.settings;
+    S._fakeFeedItems = null;
     toast('Экономика и курсы обновлены');
     render();
   }catch(e){ toast((e&&e.message)||'Ошибка сохранения','err'); }
@@ -11908,9 +12973,11 @@ function renderAdminSupportSub(stage){
       const m = ticketStatusMeta(t.status);
       return `<div class="gcard pressable col" style="gap:6px;border-color:${m.badge}66" onclick="openTicketFullscreen(${t.id}, true)">
         <div class="between">
-          <div class="row" style="gap:6px;min-width:0">
+          <div class="row" style="gap:6px;min-width:0;flex-wrap:wrap">
             ${t.priority?`<span class="badge b-admin">VIP !</span>`:''}
             <span class="badge" style="background:rgba(56,189,248,.16);color:#38BDF8">${kindRu(t.ticketKind)}</span>
+            ${t.userIsBanned?`<span class="badge b-red">ЗАБАНЕН</span>`:`<span class="badge b-green">АКТИВЕН</span>`}
+            <span class="badge b-gold">${Number(t.userWarningsCount||0)}/3 пред.</span>
             ${t.hasMedia?ic('cam',13,'#22D3EE'):''}
           </div>
           <span class="badge" style="background:${m.badge}33;color:${m.badge}">${esc(m.label)}</span>
@@ -11999,7 +13066,6 @@ function renderAdminSpecialSub(stage){
     <div class="gcard col" style="gap:8px">
       <label class="between"><span>Технические работы</span>${renderToggleHtml(`onchange="updSys({maintenanceEnabled:this.checked})"`, st.maintenanceEnabled)}</label>
       <label class="between"><span>Принудительно отключить Жидкое стекло</span>${renderToggleHtml(`onchange="updSys({forceDisableGlassMiniApp:this.checked})"`, st.forceDisableGlassMiniApp)}</label>
-      <label class="between"><span>Принудительно отключить плавающие тумблеры</span>${renderToggleHtml(`onchange="updSys({forceDisableFloatingMiniApp:this.checked})"`, st.forceDisableFloatingMiniApp)}</label>
       <label class="between"><span>Отключить вход по Telegram</span>${renderToggleHtml(`onchange="updSys({tgAuthDisabledMiniApp:this.checked})"`, st.tgAuthDisabledMiniApp)}</label>
       <label class="between"><span>Отключить оплату Telegram Stars</span>${renderToggleHtml(`onchange="updSys({payStarsDisabledTg:this.checked})"`, st.payStarsDisabledTg)}</label>
       <label class="between"><span>Отключить оплату TON</span>${renderToggleHtml(`onchange="updSys({payGramDisabledTg:this.checked})"`, st.payGramDisabledTg)}</label>
@@ -12397,6 +13463,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/games/coinflip/play", api_game_coinflip_play)
     app.router.add_post("/api/games/dice/play", api_game_dice_play)
     app.router.add_post("/api/games/wheel/play", api_game_wheel_play)
+    app.router.add_post("/api/games/upgrader/play", api_game_upgrader_play)
     app.router.add_post("/api/games/mines/start", api_game_mines_start)
     app.router.add_post("/api/games/mines/reveal", api_game_mines_reveal)
     app.router.add_post("/api/games/mines/cashout", api_game_mines_cashout)
