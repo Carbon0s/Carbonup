@@ -4308,12 +4308,13 @@ async def api_withdrawals_my(request: web.Request) -> web.Response:
     return await run_db(_work)
 
 
-def get_gateway_status() -> dict[str, Any]:
+def get_gateway_status(bot_stars: Optional[int] = None) -> dict[str, Any]:
     has_mnemonic = bool(GRAM_WALLET_MNEMONIC)
     has_fragment = bool(has_mnemonic and FRAGMENT_COOKIE)
     return {
         "botApiReady": bool(BOT_TOKEN and TELEGRAM_SENDGIFT_ENABLED),
         "botUsername": (BOT_ME_USERNAME or BOT_USERNAME or "urbangiftsbot").lstrip("@"),
+        "botStarsBalance": bot_stars,
         "telethonReady": bool(TG_API_ID > 0 and TG_API_HASH and TG_USERBOT_SESSION),
         "nftWebhookReady": bool(NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK),
         "tonMnemonicReady": has_mnemonic,
@@ -4322,6 +4323,26 @@ def get_gateway_status() -> dict[str, Any]:
         "starsWebhookReady": bool(has_fragment or AUTO_PAYOUT_WEBHOOK),
         "payoutAsset": GRAM_PAYOUT_ASSET,
     }
+
+
+async def get_cached_bot_stars() -> Optional[int]:
+    if not BOT_TOKEN or HTTP_SESSION is None:
+        return None
+    cached = cache_get("bot_star_balance")
+    if cached is not None:
+        return None if cached == -1 else int(cached)
+    try:
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/getMyStarBalance"
+        async with HTTP_SESSION.post(url, json={}, timeout=aiohttp.ClientTimeout(total=2.0)) as r:
+            js = await r.json(content_type=None)
+            if js.get("ok") and isinstance(js.get("result"), dict):
+                amt = int(js["result"].get("amount") or 0)
+                cache_set("bot_star_balance", amt, 30.0)
+                return amt
+    except Exception:
+        pass
+    cache_set("bot_star_balance", -1, 15.0)
+    return None
 
 
 def _compute_users_profit_map(cur: Any, user_ids: list[int], spr: float, s_xtr: float) -> dict[int, dict[str, Any]]:
@@ -4665,20 +4686,90 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
     rub_val = float(rub_override if rub_override is not None else (w_row.get("rub_equiv") or 0.0))
     ton_val = float(ton_override if ton_override is not None else (w_row.get("gram_equiv") or 0.0))
 
-    # 1. Direct Bot API sendGift for regular TG gifts when tg_gift_id + numeric TG ID exist
+    # 1. Direct Bot API sendGift for regular TG gifts (ONLY needs BOT_TOKEN + Stars on bot balance + numeric TG user_id; NO 12 words or Fragment needed)
     preset = ALL_GIFT_PRESETS.get(slug) or {}
+    if not preset and gift_title:
+        gt_low = gift_title.strip().lower()
+        for rg in TG_REGULAR_GIFTS:
+            if rg["title"].lower() == gt_low or rg["title"].lower() in gt_low:
+                preset = rg
+                break
     tg_gift_id = str(preset.get("tg_gift_id") or "").strip()
     t_num = target[6:] if target.startswith("tg_id:") else target
     recv_tg_id = int(t_num) if t_num.isdigit() else (int(u_tg_id) if u_tg_id else 0)
-    if TELEGRAM_SENDGIFT_ENABLED and BOT_TOKEN and tg_gift_id and recv_tg_id > 0:
+    if recv_tg_id <= 0 and target.startswith("@"):
+        uname_lookup = target.lstrip("@").strip()
+        if uname_lookup:
+            def _lookup_tg_id_by_uname() -> int:
+                with db_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT tg_user_id FROM carbonup_bot_users WHERE LOWER(username)=LOWER(%s) ORDER BY last_seen_at DESC LIMIT 1",
+                            (uname_lookup,),
+                        )
+                        r_bu = cur.fetchone()
+                        if r_bu and r_bu.get("tg_user_id"):
+                            return int(r_bu["tg_user_id"])
+                        cur.execute(
+                            "SELECT tg_user_id FROM carbonup_profiles WHERE LOWER(tg_username)=LOWER(%s) AND tg_user_id IS NOT NULL ORDER BY rec_uid DESC LIMIT 1",
+                            (uname_lookup,),
+                        )
+                        r_pr = cur.fetchone()
+                        if r_pr and r_pr.get("tg_user_id"):
+                            return int(r_pr["tg_user_id"])
+                return 0
+            try:
+                recv_tg_id = await run_db(_lookup_tg_id_by_uname)
+            except Exception:
+                recv_tg_id = 0
+            if recv_tg_id <= 0 and BOT_TOKEN:
+                gc = await tg_api("getChat", {"chat_id": f"@{uname_lookup}"})
+                if gc.get("ok") and isinstance(gc.get("result"), dict):
+                    cid_val = int(gc["result"].get("id") or 0)
+                    if cid_val > 0:
+                        recv_tg_id = cid_val
+
+    if kind == "REGULAR_GIFT" and TELEGRAM_SENDGIFT_ENABLED and BOT_TOKEN and tg_gift_id and recv_tg_id > 0:
         res = await tg_api("sendGift", {
             "user_id": recv_tg_id,
             "gift_id": tg_gift_id,
             "text": f"URBAN GIFTS Вывод #{wid}",
         })
         if res.get("ok"):
+            cache_del("bot_star_balance")
             return True, f"tg_sendgift_{tg_gift_id}", "Подарок отправлен автоматически через Telegram Bot API"
-        return False, "", str(res.get("description") or "Ошибка sendGift в Bot API")
+        desc = str(res.get("description") or "Ошибка sendGift в Bot API")
+        desc_u = desc.upper()
+        # If Telegram rotated gift IDs, resolve live gift_id via getAvailableGifts and retry once
+        if "GIFT_ID_INVALID" in desc_u or "STARGIFT_INVALID" in desc_u:
+            avail = await tg_api("getAvailableGifts", {})
+            gifts_live = (avail.get("result") or {}).get("gifts") if avail.get("ok") else None
+            if isinstance(gifts_live, list):
+                want_stars = int(round(float(preset.get("stars") or stars_val or 15)))
+                alt_id = ""
+                for gl in gifts_live:
+                    if not isinstance(gl, dict):
+                        continue
+                    if int(gl.get("star_count") or 0) == want_stars and not gl.get("total_count"):
+                        alt_id = str(gl.get("id") or "")
+                        if alt_id and alt_id != tg_gift_id:
+                            break
+                if alt_id:
+                    res2 = await tg_api("sendGift", {
+                        "user_id": recv_tg_id,
+                        "gift_id": alt_id,
+                        "text": f"URBAN GIFTS Вывод #{wid}",
+                    })
+                    if res2.get("ok"):
+                        cache_del("bot_star_balance")
+                        return True, f"tg_sendgift_{alt_id}", "Подарок отправлен автоматически через Telegram Bot API"
+                    desc = str(res2.get("description") or desc)
+                    desc_u = desc.upper()
+        if "BALANCE_TOO_LOW" in desc_u or "STARS" in desc_u or "ENOUGH" in desc_u:
+            return False, "", f"На балансе бота не хватает Stars (⭐) для отправки подарка (для обычных подарков 12 слов и Fragment не нужны — нужны только Stars у бота). Ответ Telegram: {desc}"
+        if "USER_ID_INVALID" in desc_u or "PEER_ID_INVALID" in desc_u or "CHAT NOT FOUND" in desc_u:
+            return False, "", f"Бот не может отправить подарок пользователю (игрок должен сначала написать /start боту или привязать Telegram). Ответ Telegram: {desc}"
+        return False, "", f"Ошибка Bot API sendGift: {desc}"
 
     # 2. Optional in-process Telethon userbot for regular gifts / owned NFT gifts if TG_API_ID + TG_API_HASH + TG_USERBOT_SESSION are set
     if TG_API_ID > 0 and TG_API_HASH and TG_USERBOT_SESSION and kind in ("NFT_GIFT", "REGULAR_GIFT") and (recv_tg_id > 0 or target.startswith("@")):
@@ -4757,23 +4848,33 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
         if not AUTO_PAYOUT_WEBHOOK:
             return False, "", msg_f
 
-    # 5. Signed Webhook fallback for NFT_GIFT / TON / STARS
+    # 5. Signed Webhook fallback for NFT_GIFT / TON / STARS / REGULAR_GIFT
     hook_url = ""
     if kind == "NFT_GIFT":
         hook_url = NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK
     elif kind in ("TON", "GRAM"):
         hook_url = TON_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK
-    elif kind == "STARS":
+    elif kind in ("STARS", "REGULAR_GIFT"):
         hook_url = AUTO_PAYOUT_WEBHOOK
 
     if not hook_url or HTTP_SESSION is None:
+        if kind == "REGULAR_GIFT":
+            if not BOT_TOKEN:
+                return False, "", "Не задан BOT_TOKEN для отправки обычных подарков (12 слов и Fragment для подарков не нужны)"
+            if not TELEGRAM_SENDGIFT_ENABLED:
+                return False, "", "Отправка подарков через Bot API отключена (TELEGRAM_SENDGIFT_ENABLED=false)"
+            if recv_tg_id <= 0:
+                return False, "", f"У получателя ({target or 'без ID'}) не найден числовой Telegram ID: игрок должен привязать Telegram в настройках или написать /start боту (12 слов и Fragment для подарков не нужны)"
+            if not tg_gift_id:
+                return False, "", f"Не найден Telegram gift_id для подарка «{gift_title or slug}» (12 слов и Fragment для подарков не нужны)"
+            return False, "", "Не удалось отправить обычный подарок через Bot API (12 слов и Fragment не нужны)"
         if kind == "NFT_GIFT":
             return False, "", "Не подключён Userbot Telegram (API ID/Hash/Session) или шлюз NFT_PAYOUT_WEBHOOK"
         if kind in ("TON", "GRAM"):
             return False, "", "Укажите 12 слов в GRAM_WALLET_MNEMONIC (или шлюз TON_PAYOUT_WEBHOOK)"
         if GRAM_WALLET_MNEMONIC and not FRAGMENT_COOKIE:
             return False, "", "Для автопокупки Stars через Fragment кроме GRAM_WALLET_MNEMONIC нужна переменная FRAGMENT_COOKIE"
-        return False, "", "Укажите GRAM_WALLET_MNEMONIC + FRAGMENT_COOKIE (или шлюз AUTO_PAYOUT_WEBHOOK)"
+        return False, "", "Для автопокупки Stars укажите GRAM_WALLET_MNEMONIC + FRAGMENT_COOKIE (или шлюз AUTO_PAYOUT_WEBHOOK)"
 
     payload = {
         "withdrawalId": wid,
@@ -5998,6 +6099,7 @@ async def api_ma_game_update(request: web.Request) -> web.Response:
 
 async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
     status_filter = str(request.query.get("status") or "PENDING").upper()
+    bot_stars = await get_cached_bot_stars()
 
     def _work() -> web.Response:
         with db_conn() as conn:
@@ -6078,7 +6180,7 @@ async def api_ma_withdrawals_list(request: web.Request) -> web.Response:
                         "pendingTon": round(float(pend_row.get("tot_ton") or 0.0), 4),
                         "byKind": by_kind,
                     },
-                    "gatewayStatus": get_gateway_status(),
+                    "gatewayStatus": get_gateway_status(bot_stars),
                 })
 
     return await run_db(_work)
@@ -11060,7 +11162,7 @@ function openAdmCaseEditor(cid){
     const g=GIFT_PRESETS.find(x=>x.slug===slug); if(!g)return;
     const p=window._editCase.prizes[idx];
     p.giftSlug=g.slug; p.title=g.title; p.rarity=g.rarity;
-    p.prizeType = g.slug.startsWith('nft_') ? 'NFT_GIFT' : 'REGULAR_GIFT';
+    p.prizeType = g.slug.startsWith('reg_') ? 'REGULAR_GIFT' : 'NFT_GIFT';
     p.starsValue=_mktStars(g.slug, g.stars, window._editCase.priceDiscountPct ?? defDisc);
     p.imageUrl='/api/gift-art/'+g.slug;
     draw();
@@ -11124,7 +11226,7 @@ function renderAdminWithdrawalsSub(stage){
     </div>
     <div class="between" style="padding-top:4px;border-top:1px solid var(--border);font-size:11px;gap:6px;flex-wrap:wrap">
       <div class="row" style="gap:6px;flex-wrap:wrap">
-        <span class="badge ${gw.botApiReady?'b-green':'b-red'}">Бот (@${esc(gw.botUsername||'urbangiftsbot')})</span>
+        <span class="badge ${gw.botApiReady?'b-green':'b-red'}">Подарки (@${esc(gw.botUsername||'urbangiftsbot')}${gw.botStarsBalance!=null?' • '+fmtStars(gw.botStarsBalance)+' зв.':''})</span>
         <span class="badge ${gw.telethonReady||gw.nftWebhookReady?'b-green':'b-gold'}">NFT ${gw.telethonReady||gw.nftWebhookReady?'готов':'нужен Userbot'}</span>
         <span class="badge ${gw.tonWebhookReady?'b-green':'b-gold'}">TON/GRAM ${gw.tonMnemonicReady?'12 слов':(gw.tonWebhookReady?'шлюз':'не настроен')}</span>
         <span class="badge ${gw.starsWebhookReady?'b-green':'b-gold'}">Stars ${gw.fragmentReady?'Fragment':(gw.starsWebhookReady?'шлюз':'нужен FRAGMENT_COOKIE')}</span>
@@ -11233,6 +11335,7 @@ function recalcBatchAutoPreview(){
   const selRub = Math.round((selStars / spr) * 100) / 100;
   const gw = S.adminGatewayStatus || {};
   const warns = [];
+  if (selected.some(x=>x.w.kind==='REGULAR_GIFT') && !gw.botApiReady) warns.push('Для обычных подарков нужен BOT_TOKEN.');
   if (selected.some(x=>x.w.kind==='NFT_GIFT') && !gw.telethonReady && !gw.nftWebhookReady) warns.push('Для NFT нужен Userbot (API ID/Hash/Session) или NFT шлюз.');
   if (selected.some(x=>x.w.kind==='TON' || x.w.kind==='GRAM') && !gw.tonWebhookReady) warns.push('Для TON/GRAM задайте 12 слов в GRAM_WALLET_MNEMONIC или TON_PAYOUT_WEBHOOK.');
   if (selected.some(x=>x.w.kind==='STARS') && !gw.starsWebhookReady) warns.push('Для авто-вывода Stars на Fragment кроме 12 слов нужна переменная FRAGMENT_COOKIE (или шлюз AUTO_PAYOUT_WEBHOOK).');
@@ -11345,7 +11448,7 @@ function openAutoPayoutGuideModal(){
     <div class="modal-body col" style="gap:9px;line-height:1.45">
       <div class="gcard col" style="gap:4px">
         <div class="between"><b>1. Обычные подарки (Bot API)</b><span class="badge ${gw.botApiReady?'b-green':'b-red'}">${gw.botApiReady?'Бот подключён':'Нужен токен'}</span></div>
-        <div class="muted">Нужны только Stars на балансе бота @${esc(gw.botUsername||'urbangiftsbot')}. Доп. комиссии 25 зв. нет — списывается только цена подарка (15/25/50/100 зв.).</div>
+        <div class="muted">12 слов и Fragment НЕ нужны! Нужны только Stars на балансе бота @${esc(gw.botUsername||'urbangiftsbot')}${gw.botStarsBalance!=null?' (сейчас '+fmtStars(gw.botStarsBalance)+' зв.)':''} и привязанный Telegram ID игрока. Доп. комиссии 25 зв. нет — списывается только цена подарка (15/25/50/100 зв.).</div>
       </div>
       <div class="gcard col" style="gap:4px">
         <div class="between"><b>2. NFT-подарки (Userbot аккаунт)</b><span class="badge ${gw.telethonReady||gw.nftWebhookReady?'b-green':'b-gold'}">${gw.telethonReady||gw.nftWebhookReady?'Готов':'Не настроен'}</span></div>
