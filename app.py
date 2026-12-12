@@ -1659,10 +1659,30 @@ def init_db() -> None:
 # ==============================================================================
 # 5. CORE QUERIES, SERIALIZERS, ECONOMY ENGINE & FULFILLMENT
 # ==============================================================================
+def get_inv_liability_stars(cur) -> float:
+    cached = cache_get("inv_liability_stars")
+    if cached is not None:
+        return float(cached)
+    cur.execute(
+        "SELECT COALESCE(SUM(stars_value), 0) AS s FROM carbonup_user_inventory WHERE status IN ('HELD', 'WITHDRAW_PENDING')"
+    )
+    val = round(max(0.0, float((cur.fetchone() or {}).get("s") or 0.0)), 2)
+    cache_set("inv_liability_stars", val, 20.0)
+    return val
+
+
+def get_effective_economy_reserve(sys_cfg: dict[str, Any]) -> float:
+    raw_res = float(sys_cfg.get("economy_reserve_stars") or 0.0)
+    inv_liab = max(0.0, float(sys_cfg.get("_inv_liability_stars") or 0.0))
+    return max(0.0, raw_res - inv_liab)
+
+
 def get_sys_config(cur) -> dict[str, Any]:
     cached = cache_get("sys_config")
     if isinstance(cached, dict):
-        return dict(cached)
+        out = dict(cached)
+        out["_inv_liability_stars"] = get_inv_liability_stars(cur)
+        return out
     cur.execute("SELECT * FROM carbonup_system_config WHERE cfg_uid=1")
     row = cur.fetchone()
     if not row:
@@ -1671,7 +1691,9 @@ def get_sys_config(cur) -> dict[str, Any]:
         row = cur.fetchone() or {}
     if row:
         cache_set("sys_config", dict(row), 15.0)
-    return dict(row)
+    out = dict(row)
+    out["_inv_liability_stars"] = get_inv_liability_stars(cur)
+    return out
 
 
 def is_admin_claimable(cur) -> bool:
@@ -2249,6 +2271,8 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "economyTotalIn": floor_quarter(row.get("economy_total_in_stars") or 0.0),
         "economyTotalOut": floor_quarter(row.get("economy_total_out_stars") or 0.0),
         "economyReserve": floor_quarter(row.get("economy_reserve_stars") or 0.0),
+        "invLiabilityStars": floor_quarter(row.get("_inv_liability_stars") or 0.0),
+        "effectiveReserve": floor_quarter(get_effective_economy_reserve(row)),
         "smartEconomyEnabled": bool(row.get("smart_economy_flag", True)),
         "smartHouseMarginPct": round(float(row.get("smart_house_margin_pct") or 25.0), 2),
         "smartPoolStars": floor_quarter(row.get("smart_pool_stars") or 0.0),
@@ -2720,12 +2744,25 @@ def apply_economy_outflow(cur, stars_amount: float, source_type: str = "WITHDRAW
     apply_economy_net(cur, 0.0, stars_amount, source_type, user_id, note)
 
 
-def smart_record_round(cur, uid: int, bet: float, payout: float, sys_cfg: dict[str, Any], bait_added: float = 0.0, source_type: str = "GAME") -> None:
-    """Updates player net_profit, bait_debt, smart_pool_stars and overall reserve."""
+def smart_record_round(
+    cur,
+    uid: int,
+    bet: float,
+    payout: float,
+    sys_cfg: dict[str, Any],
+    bait_added: float = 0.0,
+    source_type: str = "GAME",
+    value_won: Optional[float] = None,
+) -> None:
+    """Updates player net_profit, bait_debt, smart_pool_stars and overall reserve.
+    For cases dropping inventory gifts, `payout` tracks instant cash/Stars outflow
+    (while gift cashflow settles upon sell/withdraw) and `value_won` tracks full drop value
+    so smart_pool_stars and net_profit_stars update immediately without double-counting ledger outflow."""
     bet_f = max(0.0, float(bet or 0.0))
     pay_f = max(0.0, float(payout or 0.0))
+    val_f = max(0.0, float(pay_f if value_won is None else (value_won or 0.0)))
     apply_economy_net(cur, bet_f, pay_f, source_type, uid)
-    net = round(pay_f - bet_f, 2)
+    net = round(val_f - bet_f, 2)
     margin_pct = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
     pool_delta = 0.0
@@ -2770,7 +2807,7 @@ def smart_compute_game_adjust(
 
     pot_win = bet_f * mult_f
     profit_need = max(0.0, pot_win - bet_f)
-    reserve = float(sys_cfg.get("economy_reserve_stars") or 0.0)
+    reserve = get_effective_economy_reserve(sys_cfg)
     min_res = max(0.0, float(sys_cfg.get("min_reserve_stars") or 250.0))
     max_ratio = max(0.10, min(0.95, float(sys_cfg.get("max_payout_ratio") or 0.40)))
     avail_headroom = max(0.0, (reserve + bet_f) - min_res)
@@ -2828,25 +2865,28 @@ def smart_compute_game_adjust(
     return max(0.0005, min(0.92, p)), bait_excess
 
 
-def select_case_prize_with_economy(
+def _compute_case_weights(
     prizes: list[dict[str, Any]],
     case_price: float,
     sys_cfg: dict[str, Any],
     u_row: Optional[dict[str, Any]] = None,
-) -> tuple[dict[str, Any], float]:
-    """Selects drop with rank-stepped -50..+50 boost, house-edge, reserve protection, and Smart Economy."""
-    if not prizes:
-        raise ValueError("Case has no prizes")
-    reserve = float(sys_cfg.get("economy_reserve_stars") or 0.0)
-    min_res = float(sys_cfg.get("min_reserve_stars") or 250.0)
-    max_ratio = max(0.15, min(0.95, float(sys_cfg.get("max_payout_ratio") or 0.40)))
+    apply_bait: bool = True,
+) -> tuple[list[float], bool]:
+    """Computes economy-governed drop weights so a case respects house edge, smart pool,
+    effective reserve (net of held inventory), and can never exceed target EV/RTP."""
+    c_price = max(0.25, float(case_price or 0.25))
+    reserve = get_effective_economy_reserve(sys_cfg)
+    min_res = max(0.0, float(sys_cfg.get("min_reserve_stars") or 250.0))
+    max_ratio = max(0.10, min(0.95, float(sys_cfg.get("max_payout_ratio") or 0.40)))
     house_edge = max(0.0, min(60.0, float(sys_cfg.get("house_edge_pct") or 12.0)))
     lucky_boost = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
+    smart_margin = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
+    smart_pool = max(0.0, float(sys_cfg.get("smart_pool_stars") or 0.0))
     spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
 
-    avail_headroom = max(0.0, (reserve + case_price) - min_res)
-    strict_cap = max(case_price * 1.6, avail_headroom * max_ratio)
+    avail_headroom = max(0.0, (reserve + c_price) - min_res)
+    strict_cap = max(c_price * 1.5, avail_headroom * max_ratio)
 
     sorted_by_val = sorted(prizes, key=lambda x: float(x.get("stars_value") or 0.0))
     n_p = len(sorted_by_val)
@@ -2855,47 +2895,138 @@ def select_case_prize_with_economy(
     bal = float((u_row or {}).get("stars_balance") or 0.0) if u_row else 0.0
     net_p = float((u_row or {}).get("net_profit_stars") or 0.0) if u_row else 0.0
     debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
-    smart_pool = float(sys_cfg.get("smart_pool_stars") or 0.0)
     bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
     bait_trigger = bool(
-        smart_on and u_row is not None and debt <= 1.0
+        apply_bait
+        and smart_on
+        and u_row is not None
+        and debt <= 1.0
         and bal <= float(stars_from_rub(30.0, spr))
         and (secrets.randbelow(1000) / 10.0) < bait_chance
     )
     cap_100 = float(stars_from_rub(100.0, spr))
     cap_70 = float(stars_from_rub(70.0, spr))
 
-    weights = []
-    for p in prizes:
+    # Target RTP governor (strictly < 100% house-profitable)
+    eff_edge = max(house_edge, smart_margin * 0.65 if smart_on else house_edge)
+    base_rtp = max(0.35, min(0.95, 1.0 - eff_edge / 100.0))
+    if lucky_boost < 0:
+        target_rtp = base_rtp * max(0.35, 1.0 + lucky_boost / 110.0)
+    else:
+        target_rtp = min(0.94, base_rtp + (lucky_boost / 100.0) * (0.94 - base_rtp))
+
+    if smart_on and u_row is not None:
+        if debt > 1.0:
+            target_rtp *= 0.65
+        elif net_p > c_price * 2.5:
+            target_rtp *= max(0.55, 0.85 - min(0.30, (net_p / max(1.0, c_price * 10.0)) * 0.30))
+        elif net_p < -c_price * 2.0 and smart_pool > c_price:
+            target_rtp = min(0.94, target_rtp * 1.05)
+
+    batch_hits = int(sys_cfg.get("_batch_big_hits") or 0)
+    if batch_hits > 0:
+        target_rtp *= (0.58 if batch_hits == 1 else 0.32)
+
+    if reserve < min_res:
+        target_rtp = min(target_rtp, 0.65)
+    target_rtp = max(0.20, min(0.94, target_rtp))
+    target_ev = c_price * target_rtp
+
+    vals = [max(0.0, float(p.get("stars_value") or 0.0)) for p in prizes]
+    weights: list[float] = []
+    for p, val in zip(prizes, vals):
         w = max(1.0, float(p.get("weight") or 100))
-        val = float(p.get("stars_value") or 0.0)
         rank = rank_by_id.get(id(p), 0)
-        # Rank ratio 0.0 (cheapest) -> 1.0 (most expensive); cheapest almost untouched, top gets full lucky_boost%
         rank_ratio = (rank / max(1, n_p - 1)) if n_p > 1 else 1.0
         if lucky_boost < 0:
-            # e.g. at -50%: top item gets 0.50x weight, 2nd gets ~0.55x, cheapest gets ~1.0x
             w *= max(0.05, 1.0 + (lucky_boost / 100.0) * rank_ratio)
         elif lucky_boost > 0:
-            w *= 1.0 + (lucky_boost / 100.0) * (0.25 + 0.75 * rank_ratio)
+            w *= 1.0 + (lucky_boost / 100.0) * (0.20 + 0.80 * rank_ratio)
 
-        if val > strict_cap and reserve < (min_res + val * 1.5):
-            w = max(0.05, w * 0.04)
-        elif val > case_price * 2.5:
-            w = max(0.15, w * max(0.22, 1.0 - (house_edge / 100.0) * 1.6))
+        profit_need = max(0.0, val - c_price)
+        if batch_hits > 0 and val > c_price * 2.0:
+            w = max(0.0001, w * (0.18 ** batch_hits))
 
-        if smart_on and u_row is not None:
-            if debt > 1.0 and val > case_price * 1.1:
-                w = max(0.05, w * 0.25)
-            elif bait_trigger and val > case_price and val <= cap_70 and (bal + val) <= cap_100:
-                w *= 2.8
-            elif net_p < -case_price and smart_pool > val and val >= case_price and val <= case_price * 2.5:
-                w *= 1.35
-            elif net_p > case_price * 3.0 and val > case_price * 1.5:
-                w *= 0.55
-        weights.append(max(0.01, w))
+        if val > strict_cap and reserve < (min_res + val * 1.25):
+            over_r = max(0.0005, strict_cap / max(1.0, val))
+            w = max(0.00005, w * min(0.03, (over_r ** 1.8) * 0.08))
+        elif val > c_price * 2.5:
+            w = max(0.001, w * max(0.10, 1.0 - (house_edge / 100.0) * 1.5))
 
+        if smart_on:
+            if profit_need > smart_pool + max(c_price * 0.5, 5.0) and val > c_price * 1.6:
+                pool_r = max(0.001, smart_pool / max(1.0, profit_need))
+                if val >= c_price * 5.0:
+                    w = max(0.0001, w * min(0.08, pool_r * 0.20))
+                else:
+                    w = max(0.001, w * min(0.40, pool_r * 0.65))
+            if u_row is not None:
+                if debt > 1.0 and val > c_price * 1.1:
+                    w = max(0.0005, w * 0.20)
+                elif (
+                    bait_trigger
+                    and val > c_price
+                    and val <= cap_70
+                    and (bal + val) <= cap_100
+                    and profit_need <= smart_pool + c_price
+                ):
+                    w *= 2.2
+                elif net_p > c_price * 2.5 and val > c_price * 1.4:
+                    cut = max(0.15, 0.55 - min(0.35, net_p / max(1.0, c_price * 15.0)))
+                    w = max(0.001, w * cut)
+        weights.append(max(0.00001, w))
+
+    # Hard Mathematical EV / RTP Cap
+    min_val = min(vals) if vals else 0.0
+    if min_val >= target_ev:
+        # Case misconfigured so every item costs >= target EV (e.g. min drop 620 in 600 case):
+        # Concentrate 99.999%+ onto cheapest item(s) to stop bleeding expensive jackpots.
+        thr = min_val * 1.05
+        weights = [w if v <= thr else w * 1e-6 for w, v in zip(weights, vals)]
+    else:
+        total_w0 = sum(weights)
+        ev0 = (sum(w * v for w, v in zip(weights, vals)) / total_w0) if total_w0 > 0 else 0.0
+        if ev0 > target_ev:
+            expos = [
+                1.0 if v <= target_ev else min(12.0, max(1.0, (v / max(0.25, target_ev)) ** 0.65))
+                for v in vals
+            ]
+
+            def _ev_at(k_scale: float) -> tuple[float, list[float]]:
+                ks = [w if v <= target_ev else max(1e-9, w * (k_scale ** ex)) for w, v, ex in zip(weights, vals, expos)]
+                sw = sum(ks)
+                return ((sum(x * v for x, v in zip(ks, vals)) / sw) if sw > 0 else min_val), ks
+
+            lo, hi = 0.0, 1.0
+            best_w = weights
+            for _ in range(34):
+                mid = 0.5 * (lo + hi)
+                ev_m, w_m = _ev_at(mid)
+                if ev_m <= target_ev:
+                    lo = mid
+                    best_w = w_m
+                else:
+                    hi = mid
+            _, weights = _ev_at(lo)
+            if lo <= 1e-9:
+                weights = best_w
+
+    return weights, bait_trigger
+
+
+def select_case_prize_with_economy(
+    prizes: list[dict[str, Any]],
+    case_price: float,
+    sys_cfg: dict[str, Any],
+    u_row: Optional[dict[str, Any]] = None,
+) -> tuple[dict[str, Any], float]:
+    """Selects drop with rank-stepped -50..+50 boost, house-edge, reserve protection,
+    Smart Economy, and exact mathematical EV/RTP cap."""
+    if not prizes:
+        raise ValueError("Case has no prizes")
+    weights, bait_trigger = _compute_case_weights(prizes, case_price, sys_cfg, u_row, apply_bait=True)
     total_w = sum(weights)
-    pick = secrets.randbelow(1_000_000) / 1_000_000.0 * total_w
+    pick = secrets.randbelow(1_000_000_000) / 1_000_000_000.0 * total_w
     acc = 0.0
     chosen = prizes[-1]
     for p, w in zip(prizes, weights):
@@ -4606,7 +4737,9 @@ async def api_cases_open(request: web.Request) -> web.Response:
                     return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(total_cost)} ⭐)")
 
                 sc_sim = dict(get_sys_config(cur))
-                sc_sim["economy_reserve_stars"] = float(sc_sim.get("economy_reserve_stars") or 0.0) + total_cost
+                u_sim = dict(u)
+                margin_pct_sim = max(1.0, min(50.0, float(sc_sim.get("smart_house_margin_pct") or 25.0)))
+                smart_on_sim = bool(sc_sim.get("smart_economy_flag", True))
 
                 win_slot = 20
                 reel_len = 26
@@ -4621,11 +4754,13 @@ async def api_cases_open(request: web.Request) -> web.Response:
                 gift_vals_sum = 0.0
 
                 for _ in range(qty):
-                    won, bait_ex = select_case_prize_with_economy(prizes, unit_price, sc_sim, u)
+                    sc_sim["economy_reserve_stars"] = float(sc_sim.get("economy_reserve_stars") or 0.0) + unit_price
+                    won, bait_ex = select_case_prize_with_economy(prizes, unit_price, sc_sim, u_sim)
                     bait_total += bait_ex
                     ptype = won["prize_type"]
                     sval = floor_quarter(won.get("stars_value") or 0.0)
                     won_list.append(won)
+                    drop_econ_val = sval
                     if ptype == "STARS":
                         stars_bonus_total = floor_quarter(stars_bonus_total + sval)
                         outflow_total += sval
@@ -4637,16 +4772,31 @@ async def api_cases_open(request: web.Request) -> web.Response:
                         else:
                             prem_days_acc += pdays
                         est_out = min(sval, unit_price * 2.5)
+                        drop_econ_val = est_out
                         outflow_total += est_out
                         sc_sim["economy_reserve_stars"] = max(0.0, float(sc_sim["economy_reserve_stars"]) - est_out)
                     else:
                         gift_vals_sum = floor_quarter(gift_vals_sum + sval)
+                        sc_sim["_inv_liability_stars"] = float(sc_sim.get("_inv_liability_stars") or 0.0) + sval
                         inv_indices.append(len(won_list) - 1)
                         inv_raw_items.append({
                             "prize_id": won["id"], "ptype": ptype, "gift_slug": won.get("gift_slug") or "",
                             "title": won["title"], "rarity": won.get("rarity") or "COMMON",
                             "sval": sval, "image_url": won.get("image_url") or "/api/gift-art/stars_pack",
                         })
+                    step_net = round(drop_econ_val - unit_price, 2)
+                    if smart_on_sim:
+                        if step_net < 0:
+                            sc_sim["smart_pool_stars"] = float(sc_sim.get("smart_pool_stars") or 0.0) + abs(step_net) * ((100.0 - margin_pct_sim) / 100.0)
+                        elif step_net > 0:
+                            sc_sim["smart_pool_stars"] = max(0.0, float(sc_sim.get("smart_pool_stars") or 0.0) - step_net)
+                    if drop_econ_val > unit_price * 2.0:
+                        sc_sim["_batch_big_hits"] = int(sc_sim.get("_batch_big_hits") or 0) + 1
+                    u_sim["net_profit_stars"] = float(u_sim.get("net_profit_stars") or 0.0) + step_net
+                    u_sim["bait_debt_stars"] = max(
+                        0.0,
+                        float(u_sim.get("bait_debt_stars") or 0.0) + bait_ex - (abs(step_net) if step_net < 0 else 0.0),
+                    )
 
                 bal_after = floor_quarter(max(0.0, bal_before - total_cost + stars_bonus_total))
                 total_drop_val = floor_quarter(stars_bonus_total + gift_vals_sum)
@@ -4721,7 +4871,19 @@ async def api_cases_open(request: web.Request) -> web.Response:
 
                 cur.execute("UPDATE carbonup_cases SET opened_count=opened_count+%s WHERE id=%s", (qty, cid))
                 c["opened_count"] = int(c.get("opened_count") or 0) + qty
-                smart_record_round(cur, uid, total_cost, outflow_total, sc_sim, bait_total, source_type="CASE")
+                total_value_won = round(outflow_total + gift_vals_sum, 2)
+                smart_record_round(
+                    cur,
+                    uid,
+                    total_cost,
+                    outflow_total,
+                    sc_sim,
+                    bait_total,
+                    source_type="CASE",
+                    value_won=total_value_won,
+                )
+                if inv_raw_items:
+                    cache_del("inv_liability_stars")
 
                 if prem_lifetime or prem_days_acc > 0:
                     grant_premium_days(cur, uid, -1 if prem_lifetime else prem_days_acc)
@@ -4869,6 +5031,7 @@ async def api_inventory_sell(request: web.Request) -> web.Response:
                     buckets = trim_hold_buckets(buckets, free_after)
 
                 cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id=%s", (ts, inv_id))
+                cache_del("inv_liability_stars")
                 apply_economy_outflow(cur, sval, "SELL_GIFT", uid)
                 cur.execute(
                     f"UPDATE carbonup_profiles SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
@@ -4923,6 +5086,7 @@ async def api_inventory_sell_all(request: web.Request) -> web.Response:
 
                 r_ids = [int(r["id"]) for r in rows]
                 cur.execute("UPDATE carbonup_user_inventory SET status='SOLD', updated_at=%s WHERE id = ANY(%s)", (ts, r_ids))
+                cache_del("inv_liability_stars")
                 apply_economy_outflow(cur, total, "SELL_GIFT", uid)
                 cur.execute(
                     f"UPDATE carbonup_profiles SET stars_balance=%s, wager_locked_stars=%s, win_hold_buckets_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}",
@@ -5764,7 +5928,7 @@ def _clamp_wager_after_loss(cur, uid: int, ts_ms: int) -> dict[str, Any]:
 
 def _cap_game_multiplier(cur, g: dict[str, Any], bet: float, raw_mult: float) -> float:
     sc = get_sys_config(cur)
-    reserve = float(sc.get("economy_reserve_stars") or 0.0)
+    reserve = get_effective_economy_reserve(sc)
     min_res = float(sc.get("min_reserve_stars") or 250.0)
     max_ratio = max(0.15, float(sc.get("max_payout_ratio") or 0.40))
     headroom = max(bet * 2.0, (reserve - min_res) * max_ratio)
@@ -5958,7 +6122,7 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                     return _json_err(str(e))
                 edge = max(2.0, min(35.0, float(g["house_edge_pct"] or 10.0)))
                 sc = get_sys_config(cur)
-                reserve = float(sc.get("economy_reserve_stars") or 0.0)
+                reserve = get_effective_economy_reserve(sc)
                 min_res = float(sc.get("min_reserve_stars") or 250.0)
                 lucky_boost = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
                 smart_on = bool(sc.get("smart_economy_flag", True))
@@ -6640,7 +6804,7 @@ async def api_calendar_claim(request: web.Request) -> web.Response:
                         VALUES (%s,0,0,%s,%s,%s,%s,%s,%s,%s,%s,'HELD',%s,%s)""",
                         (uid, ptype, gslug, gift_title, rarity, sval, sval, hour_unlock_ms(ts), img_u, ts, ts),
                     )
-                    apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
+                    cache_del("inv_liability_stars")
                 else:
                     cur.execute(
                         "UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, wager_locked_stars=wager_locked_stars+%s WHERE rec_uid=%s",
@@ -7083,6 +7247,7 @@ async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
                 if decision == "APPROVED":
                     if w["inventory_id"]:
                         cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                        cache_del("inv_liability_stars")
                     apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
                     n_body = f"Заявка #{wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) одобрена! {admin_note}".strip()
                     create_notice(cur, uid, "Вывод одобрен", n_body, "SUCCESS")
@@ -7147,6 +7312,7 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                         if decision == "APPROVED":
                             if w["inventory_id"]:
                                 cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                                cache_del("inv_liability_stars")
                             apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
                             n_body = f"Заявка #{wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) одобрена! {admin_note}".strip()
                             create_notice(cur, uid, "Вывод одобрен", n_body, "SUCCESS")
@@ -7325,6 +7491,7 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                         )
                         if w.get("inventory_id"):
                             cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                            cache_del("inv_liability_stars")
                         apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
                         n_body = f"Заявка #{_wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) отправлена автоматически! {note_txt}".strip()
                         create_notice(cur, uid_w, f"Авто-вывод #{_wid}", n_body, "SUCCESS")
@@ -8113,6 +8280,7 @@ async def api_web_adm_wd_resolve(request: web.Request) -> web.Response:
                 if decision == "APPROVED":
                     if w["inventory_id"]:
                         cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                        cache_del("inv_liability_stars")
                     apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
                     create_notice(cur, uid, "Вывод одобрен", f"Заявка #{wid} одобрена! {note}".strip(), "SUCCESS")
                     tg_msg = f"<b>Вывод #{wid} одобрен!</b> {html_lib.escape(note)}"
@@ -8162,6 +8330,7 @@ async def api_web_adm_wd_bulk_resolve(request: web.Request) -> web.Response:
                     if decision == "APPROVED":
                         if w["inventory_id"]:
                             cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
+                            cache_del("inv_liability_stars")
                         apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
                         create_notice(cur, uid, "Вывод одобрен", f"Заявка #{wid} одобрена! {note}".strip(), "SUCCESS")
                         tg_msg = f"<b>Вывод #{wid} одобрен!</b> {html_lib.escape(note)}"
@@ -12337,15 +12506,97 @@ function openAdmCaseEditor(cid){
     });
   };
   _syncGiftPrices();
+  const _calcCaseStats = (ec)=>{
+    const cp = Math.max(0.25, Number(ec.priceStars || 0.25));
+    const ps = ec.prizes || [];
+    let tw = 0, wv = 0, minV = ps.length ? Infinity : 0;
+    ps.forEach(p=>{
+      const w = Math.max(1, Number(p.weight || 0));
+      const v = Math.max(0, Number(p.starsValue || 0));
+      tw += w;
+      wv += w * v;
+      if (v < minV) minV = v;
+    });
+    const ev = tw > 0 ? (wv / tw) : 0;
+    const rtp = cp > 0 ? (ev / cp) * 100 : 0;
+    return { cp, tw, ev, rtp, minV, count: ps.length };
+  };
+  const _renderRtpBannerInner = (ec)=>{
+    const st = _calcCaseStats(ec);
+    if (!st.count) return `<span class="muted">Добавьте призы для расчёта отдачи кейса.</span>`;
+    let col = '#00E676', bg = 'rgba(0,230,118,.10)', bd = 'rgba(0,230,118,.32)', note = 'Норма для прибыли площадки.';
+    if (st.minV >= st.cp){
+      col = '#EF4444'; bg = 'rgba(239,68,68,.12)'; bd = 'rgba(239,68,68,.38)';
+      note = `Внимание: минимальный приз (${fmtStars(st.minV)} зв.) не ниже цены кейса (${fmtStars(st.cp)} зв.)! Экономика будет блокировать дорогие дропы.`;
+    } else if (st.rtp > 94){
+      col = '#F59E0B'; bg = 'rgba(245,158,11,.12)'; bd = 'rgba(245,158,11,.36)';
+      note = 'По базовым весам отдача >94%. Экономика автоматически урежет дорогие дропы до целевого RTP, либо нажмите «Авто-веса».';
+    }
+    return `<div style="padding:7px 9px;border-radius:10px;background:${bg};border:1px solid ${bd};font-size:11.5px;line-height:1.38">
+      <div class="between"><span>Базовый RTP (по весам):</span><b style="color:${col}">${st.rtp.toFixed(1)}% (~${fmtStars(st.ev)} зв.)</b></div>
+      <div class="muted" style="font-size:11px;margin-top:2px">${note}</div>
+    </div>`;
+  };
+  window._refreshCaseRtpLive = ()=>{
+    const ec = window._editCase;
+    const st = _calcCaseStats(ec);
+    const box = document.getElementById('admCaseRtpBar');
+    if (box) box.innerHTML = _renderRtpBannerInner(ec);
+    (ec.prizes||[]).forEach((p, idx)=>{
+      const el = document.getElementById('admPrizePct_' + idx);
+      if (el && st.tw > 0){
+        const pct = (Math.max(1, Number(p.weight || 0)) / st.tw) * 100;
+        el.textContent = pct >= 1 ? pct.toFixed(1) + '%' : pct.toFixed(3) + '%';
+      }
+    });
+  };
+  window._autoCaseWeights = ()=>{
+    const ec = window._editCase;
+    const ps = ec.prizes || [];
+    if (!ps.length) return;
+    const cp = Math.max(0.25, Number(ec.priceStars || 25));
+    const targetEv = cp * 0.82;
+    const vals = ps.map(p=>Math.max(0.25, Number(p.starsValue || 0)));
+    const minV = Math.min(...vals);
+    if (minV >= targetEv){
+      ps.forEach((p, i)=>{ p.weight = vals[i] <= minV * 1.05 ? 1000 : 1; });
+      draw();
+      toast('Минимальный приз дороже 82% кейса — вес отдан самому дешёвому призу', 'warn');
+      return;
+    }
+    // Start with smooth inverse-value base weights, then scale prizes > targetEv down so EV <= 0.82 * cp
+    const rawW = vals.map(v=>{
+      if (v <= cp * 0.9) return Math.max(40, Math.round(140 * Math.pow(cp / Math.max(0.25, v), 0.35)));
+      return Math.max(1, Math.round(100 * Math.pow(cp / Math.max(0.25, v), 1.2)));
+    });
+    const expos = vals.map(v=> v <= targetEv ? 1.0 : Math.min(3.8, Math.pow(v / targetEv, 0.55)));
+    let lo = 0.0, hi = 1.0;
+    for (let it = 0; it < 30; it++){
+      const mid = 0.5 * (lo + hi);
+      let sw = 0, wv = 0;
+      for (let i = 0; i < ps.length; i++){
+        const wi = vals[i] <= targetEv ? rawW[i] : rawW[i] * Math.pow(mid, expos[i]);
+        sw += wi; wv += wi * vals[i];
+      }
+      if ((sw > 0 ? wv / sw : minV) <= targetEv) lo = mid; else hi = mid;
+    }
+    const scaled = vals.map((v, i)=> v <= targetEv ? rawW[i] : rawW[i] * Math.pow(lo, expos[i]));
+    const minPos = Math.min(...scaled.filter(x=>x > 0));
+    const mult = minPos > 0 && minPos < 1 ? Math.min(10000, 1 / minPos) : 1;
+    ps.forEach((p, i)=>{ p.weight = Math.max(1, Math.round(scaled[i] * mult)); });
+    draw();
+    toast('Веса сбалансированы под ~82% отдачи');
+  };
   const draw = ()=>{
     const ec = window._editCase;
+    const st = _calcCaseStats(ec);
     openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
       <div class="modal-hdr"><b>${ec.id?'Редактор кейса':'Новый кейс'}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
       <div class="modal-body col" style="gap:8px">
         <div class="field-col">${renderFieldLabel('Название кейса')}<input class="inp" placeholder="Название" value="${esc(ec.title)}" oninput="window._editCase.title=this.value"/></div>
         <div class="field-col">${renderFieldLabel('Описание кейса')}<input class="inp" placeholder="Описание (необязательно)" value="${esc(ec.subtitle)}" oninput="window._editCase.subtitle=this.value"/></div>
         <div class="row">
-          <label class="field-col" style="flex:1">${renderFieldLabel('Цена (зв.)')}<input type="number" min="0.25" step="0.25" class="inp" value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value)"/></label>
+          <label class="field-col" style="flex:1">${renderFieldLabel('Цена (зв.)')}<input type="number" min="0.25" step="0.25" class="inp" value="${ec.priceStars}" oninput="window._editCase.priceStars=Number(this.value);window._refreshCaseRtpLive()"/></label>
           <label class="field-col" style="flex:1">${renderFieldLabel('Скидка подарков (%)')}<input type="number" min="0" max="60" class="inp" value="${ec.priceDiscountPct??15}" oninput="window._setCaseDisc(this.value)"/></label>
         </div>
         <div class="row">
@@ -12353,10 +12604,19 @@ function openAdmCaseEditor(cid){
           <label class="field-col" style="max-width:110px">${renderFieldLabel('Цвет бейджа')}<input type="color" class="inp" style="height:44px;padding:4px" value="${esc(ec.badgeColor||'#FFC107')}" oninput="window._editCase.badgeColor=this.value"/></label>
         </div>
         <div class="field-col">${renderFieldLabel('Изображение (URL или файл)')}<div class="row"><input class="inp" placeholder="URL или загрузите фото" value="${esc(ec.imageUrl)}" oninput="window._editCase.imageUrl=this.value"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="admCaseImg" class="ios-file-inp" type="file" accept="image/*"/></label></div></div>
-        <div class="between"><b>Призы (${ec.prizes.length})</b><button class="btn btn-cyan btn-sm" onclick="window._addCasePrize()">+ Приз</button></div>
+        <div class="between" style="gap:6px">
+          <b>Призы (${ec.prizes.length})</b>
+          <div class="row" style="gap:6px">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="window._autoCaseWeights()">Авто-веса (82%)</button>
+            <button type="button" class="btn btn-cyan btn-sm" onclick="window._addCasePrize()">+ Приз</button>
+          </div>
+        </div>
+        <div id="admCaseRtpBar">${_renderRtpBannerInner(ec)}</div>
         <div class="muted" style="font-size:11px">Цены подарков берутся с TG / Fragment / MRKT с учётом скидки кейса (-${ec.priceDiscountPct??15}%) и блокируются от ручного искажения.</div>
         ${ec.prizes.map((p,i)=>{
           const isGift = p.prizeType === 'NFT_GIFT' || p.prizeType === 'REGULAR_GIFT';
+          const pct = st.tw > 0 ? (Math.max(1, Number(p.weight || 0)) / st.tw) * 100 : 0;
+          const pctTxt = pct >= 1 ? pct.toFixed(1) + '%' : pct.toFixed(3) + '%';
           return `<div class="gcard col" style="gap:5px;padding:8px">
           <div class="row">
             <div class="field-col" style="flex:1">${renderFieldLabel('Тип')}<select class="sel" onchange="window._setPrizeType(${i},this.value)">
@@ -12372,8 +12632,8 @@ function openAdmCaseEditor(cid){
           </div>
           <div class="row" style="align-items:flex-end">
             <div class="field-col" style="flex:1">${renderFieldLabel('Название')}<input class="inp" placeholder="Название" value="${esc(p.title)}" oninput="window._editCase.prizes[${i}].title=this.value"/></div>
-            <div class="field-col" style="max-width:88px">${renderFieldLabel('Цена')}<input type="number" class="inp" style="${isGift?'opacity:.65':''}" title="${isGift?'Авто-цена TG/MRKT':'Звёзд'}" value="${p.starsValue}" ${isGift?'disabled':''} oninput="window._editCase.prizes[${i}].starsValue=Number(this.value)"/></div>
-            <div class="field-col" style="max-width:74px">${renderFieldLabel('Вес')}<input type="number" class="inp" title="Вес" value="${p.weight}" oninput="window._editCase.prizes[${i}].weight=Number(this.value)"/></div>
+            <div class="field-col" style="max-width:86px">${renderFieldLabel('Цена')}<input type="number" class="inp" style="${isGift?'opacity:.65':''}" title="${isGift?'Авто-цена TG/MRKT':'Звёзд'}" value="${p.starsValue}" ${isGift?'disabled':''} oninput="window._editCase.prizes[${i}].starsValue=Number(this.value);window._refreshCaseRtpLive()"/></div>
+            <div class="field-col" style="max-width:84px"><span class="field-lbl" style="display:flex;justify-content:space-between;gap:4px"><span>Вес</span><span id="admPrizePct_${i}" style="color:var(--cyan)">${pctTxt}</span></span><input type="number" min="1" class="inp" title="Вес" value="${p.weight}" oninput="window._editCase.prizes[${i}].weight=Number(this.value);window._refreshCaseRtpLive()"/></div>
             <button class="btn btn-danger btn-sm" onclick="window._editCase.prizes.splice(${i},1);window._redrawCaseModal()">X</button>
           </div>
         </div>`;
@@ -12818,6 +13078,8 @@ function renderAdminEconomySub(stage){
       <div class="between"><span>Приход (ставки / пополнения)</span><b style="color:var(--emerald)">+${fmtStars(st.economyTotalIn)} зв.</b></div>
       <div class="between"><span>Расход (выигрыши / выводы)</span><b style="color:var(--red)">-${fmtStars(st.economyTotalOut)} зв.</b></div>
       <div class="between"><span>Текущий резерв банка</span><b style="color:var(--gold2)">${fmtStars(st.economyReserve)} зв.</b></div>
+      <div class="between"><span>Подарки у игроков (в инвентаре)</span><b style="color:#F59E0B">${fmtStars(st.invLiabilityStars||0)} зв.</b></div>
+      <div class="between"><span>Свободный резерв (с учётом инвентаря)</span><b style="color:var(--green)">${fmtStars(st.effectiveReserve??st.economyReserve)} зв.</b></div>
       <div class="between"><span>Smart Pool (отдача игрокам)</span><b style="color:var(--cyan)">${fmtStars(st.smartPoolStars)} зв.</b></div>
       <label class="field-col">
         ${renderFieldLabel('Ручная корректировка резерва (зв.)')}
