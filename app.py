@@ -103,6 +103,26 @@ TELEGRAM_SENDGIFT_ENABLED = os.environ.get("TELEGRAM_SENDGIFT_ENABLED", "true").
 TG_API_ID = int(os.environ.get("TG_API_ID") or "0")
 TG_API_HASH = os.environ.get("TG_API_HASH", "").strip()
 TG_USERBOT_SESSION = os.environ.get("TG_USERBOT_SESSION", "").strip()
+GRAM_WALLET_MNEMONIC = (
+    os.environ.get("GRAM_WALLET_MNEMONIC", "").strip()
+    or os.environ.get("TON_WALLET_MNEMONIC", "").strip()
+)
+GRAM_WALLET_VERSION = (
+    os.environ.get("GRAM_WALLET_VERSION", "").strip()
+    or os.environ.get("TON_WALLET_VERSION", "").strip()
+    or "v4r2"
+).lower()
+GRAM_PAYOUT_ASSET = (
+    os.environ.get("GRAM_PAYOUT_ASSET", "").strip()
+    or os.environ.get("TON_PAYOUT_ASSET", "").strip()
+    or "TON"
+).upper()
+GRAM_JETTON_MASTER = (
+    os.environ.get("GRAM_JETTON_MASTER", "").strip()
+    or "EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O"
+)
+TONCENTER_API_KEY = os.environ.get("TONCENTER_API_KEY", "").strip()
+FRAGMENT_COOKIE = os.environ.get("FRAGMENT_COOKIE", "").strip()
 
 DEFAULT_CALENDAR_CONFIG: dict[str, Any] = {
     "enabled": True,
@@ -1342,6 +1362,10 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS auto_withdrawals_flag BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS gift_market_json TEXT NOT NULL DEFAULT '{}';
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS calendar_config_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS wd_nft_disabled BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS wd_reg_gift_disabled BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS wd_stars_disabled BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS wd_ton_disabled BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS price_discount_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
             ALTER TABLE carbonup_withdrawals ADD COLUMN IF NOT EXISTS auto_tx_ref TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_support_tickets ADD COLUMN IF NOT EXISTS media_b64 TEXT NOT NULL DEFAULT '';
@@ -1827,6 +1851,10 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "tgAuthDisabledMiniApp": bool(row.get("tg_auth_disabled_miniapp")),
         "payStarsDisabledTg": bool(row.get("pay_stars_disabled_tg")),
         "payGramDisabledTg": bool(row.get("pay_gram_disabled_tg")),
+        "wdNftDisabledTg": bool(row.get("wd_nft_disabled")),
+        "wdRegGiftDisabledTg": bool(row.get("wd_reg_gift_disabled")),
+        "wdStarsDisabledTg": bool(row.get("wd_stars_disabled")),
+        "wdTonDisabledTg": bool(row.get("wd_ton_disabled")),
         "prem10dRub": float(row.get("prem_10d_rub") or DEFAULT_10D_RUB),
         "prem30dRub": float(row.get("prem_30d_rub") or DEFAULT_30D_RUB),
         "starsPerRub": float(row.get("stars_per_rub") or DEFAULT_STARS_PER_RUB),
@@ -4281,13 +4309,18 @@ async def api_withdrawals_my(request: web.Request) -> web.Response:
 
 
 def get_gateway_status() -> dict[str, Any]:
+    has_mnemonic = bool(GRAM_WALLET_MNEMONIC)
+    has_fragment = bool(has_mnemonic and FRAGMENT_COOKIE)
     return {
         "botApiReady": bool(BOT_TOKEN and TELEGRAM_SENDGIFT_ENABLED),
         "botUsername": (BOT_ME_USERNAME or BOT_USERNAME or "urbangiftsbot").lstrip("@"),
         "telethonReady": bool(TG_API_ID > 0 and TG_API_HASH and TG_USERBOT_SESSION),
         "nftWebhookReady": bool(NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK),
-        "tonWebhookReady": bool(TON_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK),
-        "starsWebhookReady": bool(AUTO_PAYOUT_WEBHOOK),
+        "tonMnemonicReady": has_mnemonic,
+        "fragmentReady": has_fragment,
+        "tonWebhookReady": bool(has_mnemonic or TON_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK),
+        "starsWebhookReady": bool(has_fragment or AUTO_PAYOUT_WEBHOOK),
+        "payoutAsset": GRAM_PAYOUT_ASSET,
     }
 
 
@@ -4351,17 +4384,292 @@ def _compute_users_profit_map(cur: Any, user_ids: list[int], spr: float, s_xtr: 
     return out
 
 
+async def _open_gram_wallet() -> tuple[Any, Any, Any, Any, Any]:
+    """Opens Toncenter client and Wallet (v4r2/v5r1/v3r2) from GRAM_WALLET_MNEMONIC (12 or 24 words)."""
+    words = [w.strip().lower() for w in re.split(r"[\s,;]+", GRAM_WALLET_MNEMONIC) if w.strip()]
+    if len(words) not in (12, 24):
+        raise ValueError(f"GRAM_WALLET_MNEMONIC должна содержать 12 или 24 слова (сейчас: {len(words)})")
+
+    ToncenterCls = None
+    try:
+        from tonutils.clients import ToncenterClient  # type: ignore
+        ToncenterCls = ToncenterClient
+    except ImportError:
+        try:
+            from tonutils.client import ToncenterV2Client  # type: ignore
+            ToncenterCls = ToncenterV2Client
+        except ImportError:
+            from tonutils.client import ToncenterClient  # type: ignore
+            ToncenterCls = ToncenterClient
+
+    WalletV4R2Cls = WalletV5R1Cls = WalletV3R2Cls = None
+    try:
+        from tonutils.contracts import WalletV4R2 as _W4, WalletV5R1 as _W5, WalletV3R2 as _W3  # type: ignore
+        WalletV4R2Cls, WalletV5R1Cls, WalletV3R2Cls = _W4, _W5, _W3
+    except ImportError:
+        from tonutils.wallet import WalletV4R2 as _W4, WalletV3R2 as _W3  # type: ignore
+        WalletV4R2Cls, WalletV3R2Cls = _W4, _W3
+        try:
+            from tonutils.wallet import WalletV5R1 as _W5  # type: ignore
+            WalletV5R1Cls = _W5
+        except ImportError:
+            WalletV5R1Cls = _W4
+
+    CellCls = begin_cell_fn = AddressCls = None
+    try:
+        from ton_core import Cell as _C, begin_cell as _bc, Address as _A  # type: ignore
+        CellCls, begin_cell_fn, AddressCls = _C, _bc, _A
+    except ImportError:
+        from pytoniq_core import Cell as _C, begin_cell as _bc, Address as _A  # type: ignore
+        CellCls, begin_cell_fn, AddressCls = _C, _bc, _A
+
+    client_kwargs: dict[str, Any] = {}
+    if TONCENTER_API_KEY:
+        client_kwargs["api_key"] = TONCENTER_API_KEY
+    client = ToncenterCls(**client_kwargs)
+    if hasattr(client, "connect") and asyncio.iscoroutinefunction(client.connect):
+        await client.connect()
+
+    ver = GRAM_WALLET_VERSION.replace("-", "").replace("_", "")
+    if ver in ("v5", "v5r1", "w5") and WalletV5R1Cls is not None:
+        w_cls = WalletV5R1Cls
+    elif ver in ("v3", "v3r2") and WalletV3R2Cls is not None:
+        w_cls = WalletV3R2Cls
+    else:
+        w_cls = WalletV4R2Cls
+
+    res = w_cls.from_mnemonic(client, words)
+    if asyncio.iscoroutine(res):
+        res = await res
+    wallet = res[0] if isinstance(res, tuple) else res
+    return client, wallet, CellCls, begin_cell_fn, AddressCls
+
+
+async def _send_via_gram_wallet(
+    dest_addr: str,
+    amount_coins: float,
+    comment: str = "",
+    jetton_gram: bool = False,
+    raw_payload_b64: Optional[str] = None,
+    exact_nanotons: Optional[int] = None,
+) -> tuple[bool, str, str]:
+    dest = (dest_addr or "").strip()
+    if not dest:
+        return False, "", "Не указан адрес кошелька получателя"
+    if not GRAM_WALLET_MNEMONIC:
+        return False, "", "Не задана переменная GRAM_WALLET_MNEMONIC"
+
+    from decimal import Decimal
+    client = None
+    try:
+        client, wallet, CellCls, begin_cell_fn, AddressCls = await _open_gram_wallet()
+        sender_str = wallet.address.to_str() if hasattr(wallet.address, "to_str") else str(wallet.address)
+
+        if raw_payload_b64 and exact_nanotons is not None:
+            raw_bytes = base64.b64decode(raw_payload_b64)
+            if hasattr(CellCls, "one_from_boc"):
+                body_cell = CellCls.one_from_boc(raw_bytes)
+            else:
+                parsed = CellCls.from_boc(raw_bytes)
+                body_cell = parsed[0] if isinstance(parsed, (list, tuple)) else parsed
+            coins_dec = Decimal(int(exact_nanotons)) / Decimal(1_000_000_000)
+            tx_hash = await wallet.transfer(destination=dest, amount=coins_dec, body=body_cell)
+            ref = str(tx_hash or f"gram_{int(time.time())}")
+            return True, ref, "Транзакция подписана и отправлена из кошелька (12 слов)"
+
+        if jetton_gram:
+            jetton_nano = int(round(max(0.0, float(amount_coins)) * 1_000_000_000))
+            if jetton_nano <= 0:
+                return False, "", "Сумма GRAM должна быть больше 0"
+            j_wallet_addr = ""
+            try:
+                from tonutils.jetton import JettonMasterStandard  # type: ignore
+                jw = await JettonMasterStandard.get_wallet_address(
+                    client=client,
+                    owner_address=sender_str,
+                    jetton_master_address=GRAM_JETTON_MASTER,
+                )
+                j_wallet_addr = jw.to_str() if hasattr(jw, "to_str") else str(jw)
+            except Exception:
+                try:
+                    from tonutils.contracts import JettonMaster  # type: ignore
+                    jm = JettonMaster(client, GRAM_JETTON_MASTER)
+                    jw = await jm.get_wallet_address(sender_str)
+                    j_wallet_addr = jw.to_str() if hasattr(jw, "to_str") else str(jw)
+                except Exception:
+                    j_wallet_addr = ""
+            if not j_wallet_addr and HTTP_SESSION is not None:
+                tc_hdr = {"X-API-Key": TONCENTER_API_KEY} if TONCENTER_API_KEY else {}
+                owner_boc = base64.b64encode(
+                    begin_cell_fn().store_address(AddressCls(sender_str)).end_cell().to_boc()
+                ).decode("ascii")
+                async with HTTP_SESSION.post(
+                    "https://toncenter.com/api/v2/runGetMethod",
+                    json={"address": GRAM_JETTON_MASTER, "method": "get_wallet_address", "stack": [["tvm.Slice", owner_boc]]},
+                    headers=tc_hdr,
+                    timeout=aiohttp.ClientTimeout(total=12),
+                ) as tr:
+                    tjs = await tr.json(content_type=None)
+                    st = ((tjs.get("result") or {}).get("stack") or [])
+                    if st and isinstance(st[0], list) and len(st[0]) >= 2 and isinstance(st[0][1], dict):
+                        b64_res = st[0][1].get("bytes")
+                        if b64_res:
+                            rb = base64.b64decode(b64_res)
+                            c_res = CellCls.one_from_boc(rb) if hasattr(CellCls, "one_from_boc") else CellCls.from_boc(rb)[0]
+                            j_wallet_addr = c_res.begin_parse().load_address().to_str()
+            if not j_wallet_addr:
+                return False, "", "Не удалось определить Jetton-кошелёк GRAM для адреса отправителя"
+
+            jb = (
+                begin_cell_fn()
+                .store_uint(0x0F8A7EA5, 32)
+                .store_uint(0, 64)
+                .store_coins(jetton_nano)
+                .store_address(AddressCls(dest))
+                .store_address(AddressCls(sender_str))
+                .store_bit(0)
+                .store_coins(1)
+            )
+            if comment:
+                fwd = begin_cell_fn().store_uint(0, 32).store_string(comment[:100]).end_cell()
+                jb = jb.store_bit(1).store_ref(fwd)
+            else:
+                jb = jb.store_bit(0)
+            tx_hash = await wallet.transfer(destination=j_wallet_addr, amount=0.05, body=jb.end_cell())
+            ref = str(tx_hash or f"gram_jetton_{int(time.time())}")
+            return True, ref, f"Jetton GRAM ({round(float(amount_coins), 4)}) отправлен из кошелька (12 слов)"
+
+        coins = round(max(0.0, float(amount_coins)), 9)
+        if coins <= 0:
+            return False, "", "Сумма TON должна быть больше 0"
+        tx_hash = await wallet.transfer(destination=dest, amount=coins, body=(comment[:120] if comment else None))
+        ref = str(tx_hash or f"ton_{int(time.time())}")
+        return True, ref, f"Отправлено {coins} TON из кошелька (12 слов)"
+    except ImportError:
+        return False, "", "На сервере не установлена библиотека tonutils (выполните: pip install tonutils ton-core)"
+    except Exception as e:
+        log.warning("Gram/TON mnemonic transfer error: %s", e)
+        return False, "", f"Ошибка кошелька TON/GRAM: {str(e)[:140]}"
+    finally:
+        if client is not None:
+            try:
+                if hasattr(client, "close"):
+                    c_res = client.close()
+                    if asyncio.iscoroutine(c_res):
+                        await c_res
+            except Exception:
+                pass
+
+
+async def _buy_stars_via_fragment(target_username: str, stars_qty: float) -> tuple[bool, str, str]:
+    """Purchases Telegram Stars via Fragment using FRAGMENT_COOKIE + GRAM_WALLET_MNEMONIC."""
+    if not GRAM_WALLET_MNEMONIC:
+        return False, "", "Не задана переменная GRAM_WALLET_MNEMONIC (12 слов)"
+    if not FRAGMENT_COOKIE:
+        return False, "", "Для покупки Stars на Fragment кроме 12 слов нужна переменная FRAGMENT_COOKIE"
+    if HTTP_SESSION is None:
+        return False, "", "HTTP-сессия не готова"
+
+    uname = (target_username or "").strip().lstrip("@")
+    if not uname or uname.startswith("tg_id:") or uname.isdigit():
+        return False, "", "Для вывода Stars через Fragment у получателя должен быть @username в Telegram"
+    qty = int(round(float(stars_qty or 0.0)))
+    if qty < 50:
+        return False, "", "Минимум для автоматической покупки Stars через Fragment — 50 ⭐"
+
+    client = None
+    try:
+        client, wallet, _, _, _ = await _open_gram_wallet()
+        sender_str = wallet.address.to_str() if hasattr(wallet.address, "to_str") else str(wallet.address)
+    except ImportError:
+        return False, "", "На сервере не установлена библиотека tonutils (pip install tonutils ton-core)"
+    except Exception as e:
+        return False, "", f"Ошибка открытия кошелька: {str(e)[:120]}"
+    finally:
+        if client is not None:
+            try:
+                if hasattr(client, "close"):
+                    c_res = client.close()
+                    if asyncio.iscoroutine(c_res):
+                        await c_res
+            except Exception:
+                pass
+
+    frag_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Origin": "https://fragment.com",
+        "Referer": "https://fragment.com/stars/buy",
+        "Cookie": FRAGMENT_COOKIE,
+        "X-Requested-With": "XMLHttpRequest",
+    }
+    try:
+        async with HTTP_SESSION.get("https://fragment.com/stars/buy", headers=frag_headers, timeout=aiohttp.ClientTimeout(total=15)) as r_pg:
+            html_txt = await r_pg.text()
+        m_hash = re.search(r"api\?hash=([a-fA-F0-9]+)", html_txt)
+        if not m_hash:
+            return False, "", "FRAGMENT_COOKIE недействительны или устарели (не найден api?hash)"
+        api_url = f"https://fragment.com/api?hash={m_hash.group(1)}"
+
+        async with HTTP_SESSION.post(api_url, data={"query": uname, "quantity": str(qty), "method": "searchStarsRecipient"}, headers=frag_headers, timeout=aiohttp.ClientTimeout(total=15)) as r_s:
+            js_s = await r_s.json(content_type=None)
+        recipient = ((js_s.get("found") or {}).get("recipient") or "").strip()
+        if not js_s.get("ok") or not recipient:
+            return False, "", f"Fragment: получатель @{uname} не найден ({js_s.get('error') or 'ошибка поиска'})"
+
+        async with HTTP_SESSION.post(api_url, data={"recipient": recipient, "quantity": str(qty), "method": "initBuyStarsRequest"}, headers=frag_headers, timeout=aiohttp.ClientTimeout(total=15)) as r_i:
+            js_i = await r_i.json(content_type=None)
+        req_id = str(js_i.get("req_id") or "").strip()
+        if not req_id:
+            return False, "", f"Fragment initBuyStarsRequest: {js_i.get('error') or 'не удалось создать заказ'}"
+
+        acc_json = json.dumps({"address": sender_str, "chain": "-239"}, separators=(",", ":"))
+        dev_json = json.dumps({"platform": "web", "appName": "Tonkeeper", "appVersion": "3.0"}, separators=(",", ":"))
+        async with HTTP_SESSION.post(
+            api_url,
+            data={"id": req_id, "account": acc_json, "device": dev_json, "transaction": "1", "show_sender": "0", "method": "getBuyStarsLink"},
+            headers=frag_headers,
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as r_l:
+            js_l = await r_l.json(content_type=None)
+        msgs = ((js_l.get("transaction") or {}).get("messages") or [])
+        if not msgs:
+            return False, "", f"Fragment: нужна KYC-верификация или свежие FRAGMENT_COOKIE ({js_l.get('error') or 'нет транзакции'})"
+        m0 = msgs[0]
+        tx_addr = str(m0.get("address") or "").strip()
+        tx_nanos = int(m0.get("amount") or 0)
+        tx_payload = str(m0.get("payload") or "").strip()
+        if not tx_addr or tx_nanos <= 0:
+            return False, "", "Fragment вернул некорректные параметры TON-транзакции"
+
+        ok_tx, ref_tx, msg_tx = await _send_via_gram_wallet(
+            tx_addr,
+            0.0,
+            raw_payload_b64=tx_payload or None,
+            exact_nanotons=tx_nanos,
+        )
+        if not ok_tx:
+            return False, "", msg_tx
+        return True, f"frag_{ref_tx}", f"Куплено {qty} ⭐ через Fragment для @{uname}"
+    except Exception as e:
+        log.warning("Fragment stars buy error: %s", e)
+        return False, "", f"Ошибка Fragment: {str(e)[:140]}"
+
+
 async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: Optional[int], stars_override: Optional[float] = None, rub_override: Optional[float] = None, ton_override: Optional[float] = None) -> tuple[bool, str, str]:
-    """Attempts real automated withdrawal via Bot API (sendGift), optional Telethon userbot, or signed payout webhook."""
+    """Attempts real automated withdrawal via Bot API (sendGift), Telethon, 12-word Gram/TON wallet, Fragment Stars, or signed payout webhook."""
     kind = str(w_row.get("kind") or "").upper()
     slug = str(w_row.get("gift_slug") or "").strip()
     gift_title = str(w_row.get("gift_title") or "").strip()
     target = str(w_row.get("target_address") or "").strip()
+    stars_val = float(stars_override if stars_override is not None else (w_row.get("stars_amount") or 0.0))
+    rub_val = float(rub_override if rub_override is not None else (w_row.get("rub_equiv") or 0.0))
+    ton_val = float(ton_override if ton_override is not None else (w_row.get("gram_equiv") or 0.0))
 
     # 1. Direct Bot API sendGift for regular TG gifts when tg_gift_id + numeric TG ID exist
     preset = ALL_GIFT_PRESETS.get(slug) or {}
     tg_gift_id = str(preset.get("tg_gift_id") or "").strip()
-    recv_tg_id = int(target) if target.isdigit() else (int(u_tg_id) if u_tg_id else 0)
+    t_num = target[6:] if target.startswith("tg_id:") else target
+    recv_tg_id = int(t_num) if t_num.isdigit() else (int(u_tg_id) if u_tg_id else 0)
     if TELEGRAM_SENDGIFT_ENABLED and BOT_TOKEN and tg_gift_id and recv_tg_id > 0:
         res = await tg_api("sendGift", {
             "user_id": recv_tg_id,
@@ -4422,7 +4730,34 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
             if not (NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK):
                 return False, "", f"Ошибка Userbot Telegram: {str(e)[:120]}"
 
-    # 3. Signed Webhook for NFT_GIFT / TON / STARS (userbot transferStarGift, TON hot wallet, Stars payout)
+    # 3. Direct 12-word Gram/TON wallet transfer (TON or Jetton GRAM)
+    if kind in ("TON", "GRAM") and GRAM_WALLET_MNEMONIC:
+        use_jetton = (GRAM_PAYOUT_ASSET == "GRAM")
+        send_amt = ton_val
+        if use_jetton:
+            cached_sc = MEM_CACHE.get("sys_config") if isinstance(MEM_CACHE.get("sys_config"), dict) else {}
+            g_rate = max(0.0001, float((cached_sc or {}).get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE))
+            send_amt = round(max(0.0, rub_val / g_rate), 4)
+        ok_w, ref_w, msg_w = await _send_via_gram_wallet(
+            target,
+            send_amt,
+            comment=f"URBAN GIFTS #{wid}",
+            jetton_gram=use_jetton,
+        )
+        if ok_w:
+            return True, ref_w, msg_w
+        if not (TON_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK):
+            return False, "", msg_w
+
+    # 4. Direct Fragment Stars purchase using 12 words (GRAM_WALLET_MNEMONIC) + FRAGMENT_COOKIE
+    if kind == "STARS" and GRAM_WALLET_MNEMONIC and FRAGMENT_COOKIE:
+        ok_f, ref_f, msg_f = await _buy_stars_via_fragment(target, stars_val)
+        if ok_f:
+            return True, ref_f, msg_f
+        if not AUTO_PAYOUT_WEBHOOK:
+            return False, "", msg_f
+
+    # 5. Signed Webhook fallback for NFT_GIFT / TON / STARS
     hook_url = ""
     if kind == "NFT_GIFT":
         hook_url = NFT_PAYOUT_WEBHOOK or AUTO_PAYOUT_WEBHOOK
@@ -4435,17 +4770,19 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
         if kind == "NFT_GIFT":
             return False, "", "Не подключён Userbot Telegram (API ID/Hash/Session) или шлюз NFT_PAYOUT_WEBHOOK"
         if kind in ("TON", "GRAM"):
-            return False, "", "Не подключён шлюз отправки TON (TON_PAYOUT_WEBHOOK или AUTO_PAYOUT_WEBHOOK)"
-        return False, "", "Не подключён шлюз выплаты звёзд (AUTO_PAYOUT_WEBHOOK)"
+            return False, "", "Укажите 12 слов в GRAM_WALLET_MNEMONIC (или шлюз TON_PAYOUT_WEBHOOK)"
+        if GRAM_WALLET_MNEMONIC and not FRAGMENT_COOKIE:
+            return False, "", "Для автопокупки Stars через Fragment кроме GRAM_WALLET_MNEMONIC нужна переменная FRAGMENT_COOKIE"
+        return False, "", "Укажите GRAM_WALLET_MNEMONIC + FRAGMENT_COOKIE (или шлюз AUTO_PAYOUT_WEBHOOK)"
 
     payload = {
         "withdrawalId": wid,
         "kind": kind,
         "giftSlug": slug,
         "giftTitle": gift_title,
-        "starsAmount": float(stars_override if stars_override is not None else (w_row.get("stars_amount") or 0.0)),
-        "rubEquiv": float(rub_override if rub_override is not None else (w_row.get("rub_equiv") or 0.0)),
-        "tonEquiv": float(ton_override if ton_override is not None else (w_row.get("gram_equiv") or 0.0)),
+        "starsAmount": stars_val,
+        "rubEquiv": rub_val,
+        "tonEquiv": ton_val,
         "targetAddress": target,
         "tgUserId": u_tg_id,
     }
@@ -4490,8 +4827,8 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                 auto_flag = bool(sc.get("auto_withdrawals_flag", False))
                 ts = now_ms()
 
-                # Auto-resolve linked Telegram target for STARS and NFT_GIFT
-                if kind in ("NFT_GIFT", "STARS"):
+                # Auto-resolve linked Telegram target for STARS, NFT_GIFT and REGULAR_GIFT
+                if kind in ("NFT_GIFT", "REGULAR_GIFT", "STARS"):
                     tg_un = str(u.get("tg_username") or "").strip().lstrip("@")
                     tg_uid_val = u.get("tg_user_id")
                     if tg_un:
@@ -4501,27 +4838,32 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                     elif raw_target:
                         target = raw_target
                     else:
-                        return _json_err("Привяжите Telegram в Настройках → Аккаунт для вывода Stars и NFT"), 0, None, None, False
+                        return _json_err("Привяжите Telegram в Настройках → Аккаунт для вывода Stars и подарков"), 0, None, None, False
                 else:
                     target = raw_target
 
-                if kind == "NFT_GIFT":
+                if kind in ("NFT_GIFT", "REGULAR_GIFT"):
                     cur.execute("SELECT id, status, prize_type, stars_value, gift_slug, title FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE", (inv_id, uid))
                     it = cur.fetchone()
                     if not it or it["status"] != "HELD":
                         return _json_err("Предмет недоступен для вывода"), 0, None, None, False
-                    if it["prize_type"] != "NFT_GIFT":
-                        return _json_err("Обычные подарки продаются за ⭐ — вывод доступен для NFT от 300 ⭐"), 0, None, None, False
+                    req_kind = "NFT_GIFT" if it["prize_type"] == "NFT_GIFT" else "REGULAR_GIFT"
+                    if req_kind == "NFT_GIFT":
+                        if sc.get("wd_nft_disabled"):
+                            return _json_err("Вывод NFT-подарков временно отключён администратором"), 0, None, None, False
+                    else:
+                        if sc.get("wd_reg_gift_disabled"):
+                            return _json_err("Вывод обычных подарков временно отключён администратором"), 0, None, None, False
                     sval = float(it["stars_value"] or 0.0)
-                    if sval < MIN_WITHDRAW_NFT_STARS:
+                    if req_kind == "NFT_GIFT" and sval < MIN_WITHDRAW_NFT_STARS:
                         return _json_err(f"Вывод NFT-подарка возможен от {int(MIN_WITHDRAW_NFT_STARS)} ⭐. Подарки дешевле можно продать за ⭐."), 0, None, None, False
                     rub_eq = rub_from_stars(sval, spr)
                     ton_eq = round(rub_eq / ton_rub, 6)
                     cur.execute(
                         """INSERT INTO carbonup_withdrawals
                         (user_id, kind, inventory_id, gift_slug, gift_title, stars_amount, rub_equiv, gram_equiv, target_address, user_note, status, created_at)
-                        VALUES (%s,'NFT_GIFT',%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING *""",
-                        (uid, inv_id, it["gift_slug"], it["title"], sval, rub_eq, ton_eq, target, note, ts),
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) RETURNING *""",
+                        (uid, req_kind, inv_id, it["gift_slug"], it["title"], sval, rub_eq, ton_eq, target, note, ts),
                     )
                     w_row = cur.fetchone()
                     wid = int(w_row["id"])
@@ -4530,6 +4872,10 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
                 else:
                     if kind not in ("STARS", "TON"):
                         kind = "STARS"
+                    if kind == "STARS" and sc.get("wd_stars_disabled"):
+                        return _json_err("Вывод Telegram Stars временно отключён администратором"), 0, None, None, False
+                    if kind == "TON" and sc.get("wd_ton_disabled"):
+                        return _json_err("Вывод TON / GRAM временно отключён администратором"), 0, None, None, False
                     amt = round(float(b.get("starsAmount") or 0.0), 2)
                     rub_eq = rub_from_stars(amt, spr)
                     if kind == "TON":
@@ -6269,8 +6615,11 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                wd_only_keys = {"wdNftDisabledTg", "wdRegGiftDisabledTg", "wdStarsDisabledTg", "wdTonDisabledTg"}
                 if not is_adm:
-                    return _json_err("Только для Администратора", 403)
+                    if not set(b.keys()).issubset(wd_only_keys):
+                        return _json_err("Только для Администратора", 403)
+                    _require_admin_perm(u, "manageWithdrawals")
                 bool_map = {
                     "maintenanceEnabled": "maint_flag",
                     "maintenanceAllowModerators": "maint_mod_flag",
@@ -6285,6 +6634,10 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                     "tgAuthDisabledMiniApp": "tg_auth_disabled_miniapp",
                     "payStarsDisabledTg": "pay_stars_disabled_tg",
                     "payGramDisabledTg": "pay_gram_disabled_tg",
+                    "wdNftDisabledTg": "wd_nft_disabled",
+                    "wdRegGiftDisabledTg": "wd_reg_gift_disabled",
+                    "wdStarsDisabledTg": "wd_stars_disabled",
+                    "wdTonDisabledTg": "wd_ton_disabled",
                     "paymentSandbox": "payment_sandbox_flag",
                     "smartEconomyEnabled": "smart_economy_flag",
                     "autoWithdrawalsEnabled": "auto_withdrawals_flag",
@@ -8978,22 +9331,37 @@ async function sellDropsBulk(ids, fromTheater=false){
 
 function _renderInvHeldHtml(held){
   if (!held.length) return `<div class="muted">${S._invLoading ? 'Синхронизация инвентаря...' : 'Инвентарь пуст — откройте кейс!'}</div>`;
-  const minNft = Number((S.settings && S.settings.minWithdrawNftStars) || 300);
+  const st = S.settings || {};
+  const minNft = Number(st.minWithdrawNftStars || 300);
+  const nftOn = !st.wdNftDisabledTg;
+  const regOn = !st.wdRegGiftDisabledTg;
   return held.map(it=>{
     const isNft = it.prizeType === 'NFT_GIFT';
-    const nftOk = isNft && Number(it.starsValue || 0) >= minNft;
+    const canWd = isNft ? (nftOn && Number(it.starsValue || 0) >= minNft) : regOn;
+    const subTxt = isNft
+      ? (nftOn ? (Number(it.starsValue||0)>=minNft ? 'NFT-подарок (вывод доступен)' : `NFT (вывод от ${minNft} зв. или продажа)`) : 'Вывод NFT временно недоступен')
+      : (regOn ? 'Обычный подарок (вывод или продажа)' : 'Вывод обычных подарков временно недоступен');
+    let wdBtn = '';
+    if (canWd){
+      wdBtn = `<button class="btn btn-cyan btn-sm" onclick="openWithdrawNftSheet(${it.id},'${esc(it.title)}','${isNft?'NFT_GIFT':'REGULAR_GIFT'}')">Вывести</button>`;
+    } else if (isNft && nftOn){
+      wdBtn = `<button class="btn btn-ghost btn-sm" style="opacity:.72" onclick="toast('Вывод NFT доступен от ${minNft} зв. Подарок можно продать за зв.','err')">От ${minNft} зв.</button>`;
+    } else {
+      const msg = isNft ? 'Вывод NFT-подарков временно недоступен' : 'Вывод обычных подарков временно недоступен';
+      wdBtn = `<button class="btn btn-ghost btn-sm" style="border:1px solid rgba(239,68,68,.45);color:#FCA5A5" onclick="toast('${msg}','err')">Недоступно</button>`;
+    }
     return `
     <div class="between gcard rar-${esc(it.rarity)}" style="padding:9px">
       <div class="row" style="gap:8px;min-width:0">
         <img loading="lazy" decoding="async" src="${blobUrl(it.imageUrl)}" style="width:42px;height:42px;border-radius:10px;object-fit:cover;flex-shrink:0" alt="it"/>
         <div style="min-width:0">
           <div style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.title)}</div>
-          <div class="muted">${isNft?(nftOk?'NFT-подарок (вывод доступен)':'NFT (продажа / вывод от '+minNft+' зв.)'):'Обычный подарок (продажа за зв.)'} • ${fmtStars(it.starsValue)} зв.</div>
+          <div class="muted">${subTxt} • ${fmtStars(it.starsValue)} зв.</div>
         </div>
       </div>
       <div class="row" style="gap:5px;flex-shrink:0">
         <button class="btn btn-gold btn-sm" onclick="sellOneInv(${it.id})">${fmtStars(it.starsValue)}</button>
-        ${nftOk ? `<button class="btn btn-cyan btn-sm" onclick="openWithdrawNftSheet(${it.id},'${esc(it.title)}')">Вывести</button>` : ''}
+        ${wdBtn}
       </div>
     </div>`;
   }).join('');
@@ -9023,6 +9391,10 @@ function openInventoryModal(){
   const minTonRub = Number(st.minWithdrawTonRub || 200);
   const minTonStars = Math.ceil(minTonRub * spr);
   const minNft = Number(st.minWithdrawNftStars || 300);
+  const starsWdOn = !st.wdStarsDisabledTg;
+  const tonWdOn = !st.wdTonDisabledTg;
+  const regWdOn = !st.wdRegGiftDisabledTg;
+  const nftWdOn = !st.wdNftDisabledTg;
   const nftReady = held.filter(x=>x.prizeType==='NFT_GIFT' && Number(x.starsValue||0) >= minNft);
   const nftSum = roundStars(nftReady.reduce((a,x)=>a+Number(x.starsValue||0), 0));
   const invSum = roundStars(held.reduce((a,x)=>a+Number(x.starsValue||0), 0));
@@ -9032,6 +9404,10 @@ function openInventoryModal(){
   const pendList = (S.withdrawals || []).filter(w=>w.status==='PENDING');
   const totalReadyStars = roundStars(balStars + nftSum);
   const linkedTg = u.tgUsername ? ('@' + u.tgUsername) : (u.tgUserId ? ('Telegram ID ' + u.tgUserId) : '');
+  const wdOptsHtml = [
+    `<option value="STARS">Звёзды на привязанный Telegram${starsWdOn?'':' (Недоступно)'}</option>`,
+    `<option value="TON">TON / GRAM на внешний кошелёк${tonWdOn?'':' (Недоступно)'}</option>`,
+  ].join('');
   openModal(`<div class="modal-sheet" id="invModalSheet"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b>Вывод / Инвентарь</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:12px">
@@ -9052,14 +9428,21 @@ function openInventoryModal(){
 
       <div class="gcard col" style="gap:8px">
         <b>Вывод Звёзд / TON</b>
-        <div id="wdLimitHint" class="muted">Звёзды от ${minW} зв. • TON от ${minTonRub} ₽ (~${minTonStars} зв.) • NFT от ${minNft} зв.</div>
+        <div class="row" style="gap:5px;flex-wrap:wrap;font-size:11px">
+          <span class="badge ${regWdOn?'b-green':'b-red'}">Подарки: ${regWdOn?'Доступен':'Недоступно'}</span>
+          <span class="badge ${nftWdOn?'b-green':'b-red'}">NFT: ${nftWdOn?'Доступен':'Недоступно'}</span>
+          <span class="badge ${starsWdOn?'b-green':'b-red'}">Звёзды: ${starsWdOn?'Доступен':'Недоступно'}</span>
+          <span class="badge ${tonWdOn?'b-green':'b-red'}">TON / GRAM: ${tonWdOn?'Доступен':'Недоступно'}</span>
+        </div>
+        <div id="wdLimitHint" class="muted">${starsWdOn?`Звёзды от ${minW} зв.`:'Звёзды: вывод отключён'} • ${tonWdOn?`TON от ${minTonRub} ₽ (~${minTonStars} зв.)`:'TON: вывод отключён'} • ${nftWdOn?`NFT от ${minNft} зв.`:'NFT: вывод отключён'}</div>
         <div class="field-col">
           ${renderFieldLabel('Способ вывода')}
-          <select id="wdKind" class="sel" onchange="window._updWdKindUi()"><option value="STARS">Звёзды на привязанный Telegram</option><option value="TON">TON / GRAM на внешний кошелёк</option></select>
+          <select id="wdKind" class="sel" onchange="window._updWdKindUi()">${wdOptsHtml}</select>
         </div>
+        <div id="wdDisabledNotice" class="gcard" style="display:none;padding:10px;border-color:rgba(239,68,68,.48);background:rgba(239,68,68,.09);color:#FCA5A5"></div>
         <div class="field-col">
           ${renderFieldLabel('Сумма в звёздах')}
-          <input id="wdAmt" type="number" class="inp" placeholder="Минимум ${minW}" value="${minW}"/>
+          <input id="wdAmt" type="number" class="inp" placeholder="Минимум ${starsWdOn?minW:minTonStars}" value="${starsWdOn?minW:minTonStars}"/>
         </div>
         <div id="wdTgAutoBox" class="gcard" style="padding:10px;border-color:${linkedTg?'rgba(34,211,238,.45)':'rgba(239,68,68,.45)'}">
           <div class="between">
@@ -9076,7 +9459,7 @@ function openInventoryModal(){
           ${renderFieldLabel('Комментарий (необязательно)')}
           <input id="wdNote" class="inp" placeholder="Примечание к заявке"/>
         </div>
-        <button class="btn btn-emerald" onclick="submitManualWithdrawal()">Отправить заявку на вывод</button>
+        <button id="wdSubmitBtn" class="btn btn-emerald" onclick="submitManualWithdrawal()">Отправить заявку на вывод</button>
       </div>
 
       <div class="gcard col" style="gap:6px">
@@ -9095,7 +9478,11 @@ function openInventoryModal(){
     const amtInp = document.getElementById('wdAmt');
     const tgBox = document.getElementById('wdTgAutoBox');
     const tonWrap = document.getElementById('wdTonAddrWrap');
-    if (k === 'TON'){
+    const disBox = document.getElementById('wdDisabledNotice');
+    const subBtn = document.getElementById('wdSubmitBtn');
+    const isTon = k === 'TON';
+    const isOff = isTon ? !tonWdOn : !starsWdOn;
+    if (isTon){
       if (amtInp && Number(amtInp.value) < minTonStars) amtInp.value = minTonStars;
       if (tgBox) tgBox.style.display = 'none';
       if (tonWrap) tonWrap.style.display = 'flex';
@@ -9104,29 +9491,49 @@ function openInventoryModal(){
       if (tgBox) tgBox.style.display = 'block';
       if (tonWrap) tonWrap.style.display = 'none';
     }
+    if (disBox){
+      disBox.style.display = isOff ? 'block' : 'none';
+      disBox.textContent = isTon
+        ? 'Вывод TON / GRAM временно недоступен — отключён администратором.'
+        : 'Вывод Telegram Stars временно недоступен — отключён администратором.';
+    }
+    if (subBtn){
+      subBtn.disabled = isOff;
+      subBtn.textContent = isOff ? 'Вывод временно недоступен' : 'Отправить заявку на вывод';
+    }
   };
+  const sel = document.getElementById('wdKind');
+  if (sel && !starsWdOn && tonWdOn) sel.value = 'TON';
+  window._updWdKindUi();
   refreshInventorySilently();
 }
-function openWithdrawNftSheet(invId, title){
+function openWithdrawNftSheet(invId, title, kind='NFT_GIFT'){
   const u = S.user || {};
+  const st = S.settings || {};
+  const gKind = kind === 'REGULAR_GIFT' ? 'REGULAR_GIFT' : 'NFT_GIFT';
+  const isDisabled = gKind === 'REGULAR_GIFT' ? !!st.wdRegGiftDisabledTg : !!st.wdNftDisabledTg;
+  const hdrTxt = gKind === 'REGULAR_GIFT' ? `Вывод подарка: ${esc(title)}` : `Вывод NFT: ${esc(title)}`;
   const linkedTg = u.tgUsername ? ('@' + u.tgUsername) : (u.tgUserId ? ('Telegram ID ' + u.tgUserId) : '');
-  openModal(`<div class="modal-dialog"><div class="modal-hdr"><b>Вывод NFT: ${esc(title)}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+  openModal(`<div class="modal-dialog"><div class="modal-hdr"><b>${hdrTxt}</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:10px">
+      ${isDisabled ? `<div class="gcard" style="padding:10px;border-color:rgba(239,68,68,.48);background:rgba(239,68,68,.09);color:#FCA5A5">Этот способ вывода временно недоступен — отключён администратором.</div>` : ''}
       <div class="gcard" style="padding:10px;border-color:${linkedTg?'rgba(34,211,238,.45)':'rgba(239,68,68,.45)'}">
         <div class="between"><span class="muted">Получатель (привязанный Telegram):</span><b>${linkedTg?esc(linkedTg):'Не привязан'}</b></div>
       </div>
-      ${!linkedTg
-        ? `<div class="muted">Для автоматической отправки NFT привяжите Telegram к аккаунту.</div>
-           <button class="btn btn-cyan" onclick="closeModal(true);startTgTwoCodeAuth('LINK')">${ic('telegram',16,'#04101B')}<span>Привязать Telegram</span></button>`
-        : `<div class="field-col">${renderFieldLabel('Примечание (необязательно)')}<input id="wdNftNote" class="inp" placeholder="Комментарий к выводу"/></div>
-           <button class="btn btn-cyan" onclick="submitNftWithdrawal(${invId})">Вывести на ${esc(linkedTg)}</button>`}
+      ${isDisabled
+        ? `<button class="btn btn-ghost" disabled>Вывод временно недоступен</button>`
+        : (!linkedTg
+          ? `<div class="muted">Для отправки подарка привяжите Telegram к аккаунту.</div>
+             <button class="btn btn-cyan" onclick="closeModal(true);startTgTwoCodeAuth('LINK')">${ic('telegram',16,'#04101B')}<span>Привязать Telegram</span></button>`
+          : `<div class="field-col">${renderFieldLabel('Примечание (необязательно)')}<input id="wdNftNote" class="inp" placeholder="Комментарий к выводу"/></div>
+             <button class="btn btn-cyan" onclick="submitNftWithdrawal(${invId},'${gKind}')">Вывести на ${esc(linkedTg)}</button>`)}
     </div></div>`);
 }
-async function submitNftWithdrawal(invId){
+async function submitNftWithdrawal(invId, kind='NFT_GIFT'){
   try{
     const noteEl = document.getElementById('wdNftNote');
-    const r = await api('/api/withdrawals/create', { method:'POST', body:JSON.stringify({ kind:'NFT_GIFT', inventoryId:invId, note: noteEl ? noteEl.value : '' }) });
-    S.user = r.user; toast(r.autoExecuted ? 'NFT отправлен автоматически!' : 'Заявка на вывод NFT создана!');
+    const r = await api('/api/withdrawals/create', { method:'POST', body:JSON.stringify({ kind: kind||'NFT_GIFT', inventoryId:invId, note: noteEl ? noteEl.value : '' }) });
+    S.user = r.user; toast(r.autoExecuted ? 'Подарок отправлен автоматически!' : 'Заявка на вывод подарка создана!');
     S.inventory = (S.inventory||[]).map(x=>x.id===invId ? Object.assign({},x,{status: r.autoExecuted ? 'WITHDRAWN' : 'WITHDRAW_PENDING'}) : x);
     saveUserCache();
     closeModal(); render();
@@ -10696,13 +11103,16 @@ function renderAdminWithdrawalsSub(stage){
   const tot = S.adminWithdrawalTotals || { pendingCount:list.length, pendingStars:0, pendingRub:0, pendingTon:0, byKind:{} };
   const bk = tot.byKind || {};
   const gw = S.adminGatewayStatus || {};
+  const st = S.settings || {};
   const stK = bk.STARS || { count:0, stars:0, rub:0 };
   const tonK = bk.TON || { count:0, stars:0, rub:0, ton:0 };
   const nftK = bk.NFT_GIFT || { count:0, stars:0, rub:0 };
+  const regK = bk.REGULAR_GIFT || { count:0, stars:0, rub:0 };
   const totCard = `<div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.45)">
     <div class="between"><b>Всего готово к выводу</b><span class="badge b-gold">${tot.pendingCount} заявок</span></div>
     <div class="between"><span class="muted">Общая сумма</span><b>${fmtStars(tot.pendingStars)} зв. • ${fmtStars(tot.pendingRub)} ₽ • ${Number(tot.pendingTon||0).toFixed(4)} TON</b></div>
     <div class="row" style="gap:6px;flex-wrap:wrap;font-size:11px">
+      <span class="badge b-green">Подарки: ${regK.count} (${fmtStars(regK.stars)} зв.)</span>
       <span class="badge b-gold">Звёзды: ${stK.count} (${fmtStars(stK.stars)} зв.)</span>
       <span class="badge b-cyan">TON: ${tonK.count} (${Number(tonK.ton||0).toFixed(3)} TON)</span>
       <span class="badge b-purple">NFT: ${nftK.count} (${fmtStars(nftK.stars)} зв.)</span>
@@ -10716,10 +11126,18 @@ function renderAdminWithdrawalsSub(stage){
       <div class="row" style="gap:6px;flex-wrap:wrap">
         <span class="badge ${gw.botApiReady?'b-green':'b-red'}">Бот (@${esc(gw.botUsername||'urbangiftsbot')})</span>
         <span class="badge ${gw.telethonReady||gw.nftWebhookReady?'b-green':'b-gold'}">NFT ${gw.telethonReady||gw.nftWebhookReady?'готов':'нужен Userbot'}</span>
-        <span class="badge ${gw.tonWebhookReady?'b-green':'b-gold'}">TON ${gw.tonWebhookReady?'готов':'нужен шлюз'}</span>
+        <span class="badge ${gw.tonWebhookReady?'b-green':'b-gold'}">TON/GRAM ${gw.tonMnemonicReady?'12 слов':(gw.tonWebhookReady?'шлюз':'не настроен')}</span>
+        <span class="badge ${gw.starsWebhookReady?'b-green':'b-gold'}">Stars ${gw.fragmentReady?'Fragment':(gw.starsWebhookReady?'шлюз':'нужен FRAGMENT_COOKIE')}</span>
       </div>
       <button class="btn btn-ghost btn-sm" style="padding:4px 9px;font-size:11px" onclick="openAutoPayoutGuideModal()">Что нужно?</button>
     </div>
+  </div>
+  <div class="gcard col" style="gap:7px">
+    <div class="between"><b>Включение способов вывода</b><span class="muted" style="font-size:11px">Видно игрокам</span></div>
+    <label class="between"><span>Обычные подарки Telegram</span>${renderToggleHtml(`onchange="toggleWdMethod('wdRegGiftDisabledTg',this.checked)"`, !st.wdRegGiftDisabledTg)}</label>
+    <label class="between"><span>NFT-подарки</span>${renderToggleHtml(`onchange="toggleWdMethod('wdNftDisabledTg',this.checked)"`, !st.wdNftDisabledTg)}</label>
+    <label class="between"><span>Telegram Stars</span>${renderToggleHtml(`onchange="toggleWdMethod('wdStarsDisabledTg',this.checked)"`, !st.wdStarsDisabledTg)}</label>
+    <label class="between"><span>TON / GRAM</span>${renderToggleHtml(`onchange="toggleWdMethod('wdTonDisabledTg',this.checked)"`, !st.wdTonDisabledTg)}</label>
   </div>`;
   const empty = S._admLoading ? '<div class="gcard muted" style="text-align:center;padding:24px">Загрузка заявок...</div>' : '<div class="gcard muted">Ожидающих заявок нет</div>';
   stage.innerHTML = adminSubShell('Заявки на вывод', totCard + (!list.length ? empty : list.map(w=>{
@@ -10778,11 +11196,13 @@ function _computeBatchAutoPlan(){
   const allowPartial = !!((document.getElementById('batchPartialChk')||{}).checked);
   const incStars = !!((document.getElementById('batchKindStars')||{}).checked);
   const incTon = !!((document.getElementById('batchKindTon')||{}).checked);
+  const incReg = !!((document.getElementById('batchKindReg')||{}).checked);
   const incNft = !!((document.getElementById('batchKindNft')||{}).checked);
   const filtered = list.filter(w=>{
     const k = String(w.kind||'').toUpperCase();
     if (k==='STARS') return incStars;
     if (k==='TON' || k==='GRAM') return incTon;
+    if (k==='REGULAR_GIFT') return incReg;
     return incNft;
   }).slice().sort((a,b)=>(Number(b.profitScoreStars||0)-Number(a.profitScoreStars||0)) || (Number(a.createdAt||0)-Number(b.createdAt||0)) || (a.id-b.id));
 
@@ -10814,8 +11234,8 @@ function recalcBatchAutoPreview(){
   const gw = S.adminGatewayStatus || {};
   const warns = [];
   if (selected.some(x=>x.w.kind==='NFT_GIFT') && !gw.telethonReady && !gw.nftWebhookReady) warns.push('Для NFT нужен Userbot (API ID/Hash/Session) или NFT шлюз.');
-  if (selected.some(x=>x.w.kind==='TON' || x.w.kind==='GRAM') && !gw.tonWebhookReady) warns.push('Для TON/GRAM нужен шлюз отправки TON.');
-  if (selected.some(x=>x.w.kind==='STARS') && !gw.starsWebhookReady) warns.push('Для вывода звёзд на баланс нужен шлюз AUTO_PAYOUT_WEBHOOK.');
+  if (selected.some(x=>x.w.kind==='TON' || x.w.kind==='GRAM') && !gw.tonWebhookReady) warns.push('Для TON/GRAM задайте 12 слов в GRAM_WALLET_MNEMONIC или TON_PAYOUT_WEBHOOK.');
+  if (selected.some(x=>x.w.kind==='STARS') && !gw.starsWebhookReady) warns.push('Для авто-вывода Stars на Fragment кроме 12 слов нужна переменная FRAGMENT_COOKIE (или шлюз AUTO_PAYOUT_WEBHOOK).');
 
   box.innerHTML = `
     <div class="gcard col" style="gap:6px;border-color:rgba(34,211,238,.4)">
@@ -10872,9 +11292,10 @@ function openBatchAutoPayoutModal(){
         <button class="chip" onclick="setBatchBudgetPct(100)">Все 100%</button>
       </div>
       <div class="gcard col" style="gap:7px">
+        <label class="between"><span>Включить обычные подарки Telegram</span>${renderToggleHtml('id="batchKindReg" onchange="recalcBatchAutoPreview()"', true)}</label>
         <label class="between"><span>Включить заявки на Звёзды</span>${renderToggleHtml('id="batchKindStars" onchange="recalcBatchAutoPreview()"', true)}</label>
         <label class="between"><span>Включить заявки на TON / GRAM</span>${renderToggleHtml('id="batchKindTon" onchange="recalcBatchAutoPreview()"', true)}</label>
-        <label class="between"><span>Включить NFT / Подарки</span>${renderToggleHtml('id="batchKindNft" onchange="recalcBatchAutoPreview()"', true)}</label>
+        <label class="between"><span>Включить NFT-подарки</span>${renderToggleHtml('id="batchKindNft" onchange="recalcBatchAutoPreview()"', true)}</label>
         <label class="between"><span>Частично добивать остаток (зв. / TON)</span>${renderToggleHtml('id="batchPartialChk" onchange="recalcBatchAutoPreview()"', true)}</label>
       </div>
       <div id="batchAutoPreview" class="col" style="gap:8px"></div>
@@ -10913,6 +11334,10 @@ async function executeBatchAutoPayout(){
   }
 }
 
+async function toggleWdMethod(key, enabled){
+  try{ await updSys({ [key]: !enabled }); }catch(e){ toast((e&&e.message)||'Не удалось сохранить','err'); render(); }
+}
+
 function openAutoPayoutGuideModal(){
   const gw = S.adminGatewayStatus || {};
   openModal(`<div class="modal-dialog">
@@ -10920,15 +11345,19 @@ function openAutoPayoutGuideModal(){
     <div class="modal-body col" style="gap:9px;line-height:1.45">
       <div class="gcard col" style="gap:4px">
         <div class="between"><b>1. Обычные подарки (Bot API)</b><span class="badge ${gw.botApiReady?'b-green':'b-red'}">${gw.botApiReady?'Бот подключён':'Нужен токен'}</span></div>
-        <div class="muted">Нужны только Stars на балансе бота @${esc(gw.botUsername||'urbangiftsbot')} и актуальный ID подарка в настройках кейса.</div>
+        <div class="muted">Нужны только Stars на балансе бота @${esc(gw.botUsername||'urbangiftsbot')}. Доп. комиссии 25 зв. нет — списывается только цена подарка (15/25/50/100 зв.).</div>
       </div>
       <div class="gcard col" style="gap:4px">
         <div class="between"><b>2. NFT-подарки (Userbot аккаунт)</b><span class="badge ${gw.telethonReady||gw.nftWebhookReady?'b-green':'b-gold'}">${gw.telethonReady||gw.nftWebhookReady?'Готов':'Не настроен'}</span></div>
         <div class="muted">Боты не могут владеть NFT напрямую. Нужен рабочий Telegram-аккаунт с NFT и 25 зв. на комиссию, данные с my.telegram.org (API ID + API Hash) и строка сессии (TG_USERBOT_SESSION), либо NFT_PAYOUT_WEBHOOK.</div>
       </div>
       <div class="gcard col" style="gap:4px">
-        <div class="between"><b>3. Вывод TON / GRAM и Stars</b><span class="badge ${gw.tonWebhookReady?'b-green':'b-gold'}">${gw.tonWebhookReady?'Готов':'Нужен шлюз'}</span></div>
-        <div class="muted">Для отправки TON/GRAM или Stars укажите адрес вашего платёжного скрипта в переменных сервера TON_PAYOUT_WEBHOOK / AUTO_PAYOUT_WEBHOOK и секрет AUTO_PAYOUT_SECRET.</div>
+        <div class="between"><b>3. Вывод TON / GRAM (12 слов кошелька)</b><span class="badge ${gw.tonWebhookReady?'b-green':'b-gold'}">${gw.tonMnemonicReady?'12 слов готовы':(gw.tonWebhookReady?'Шлюз':'Не настроен')}</span></div>
+        <div class="muted">Пропишите 12 слов кошелька в <code>GRAM_WALLET_MNEMONIC</code> (дополнительно: <code>GRAM_WALLET_VERSION=v4r2</code> или <code>v5r1</code>, <code>GRAM_PAYOUT_ASSET=TON</code> или <code>GRAM</code>, и <code>TONCENTER_API_KEY</code>). На балансе должен быть небольшой запас TON на комиссию сети.</div>
+      </div>
+      <div class="gcard col" style="gap:4px">
+        <div class="between"><b>4. Автопокупка Stars (Fragment)</b><span class="badge ${gw.starsWebhookReady?'b-green':'b-gold'}">${gw.fragmentReady?'Fragment готов':(gw.starsWebhookReady?'Шлюз':'Нужен FRAGMENT_COOKIE')}</span></div>
+        <div class="muted">Одни 12 слов Fragment не пропускает: нужны <code>GRAM_WALLET_MNEMONIC</code> + баланс TON + KYC-аккаунт на fragment.com и его cookies в <code>FRAGMENT_COOKIE</code> (минимум 50 зв., только на @username).</div>
       </div>
     </div></div>`);
 }
@@ -11381,6 +11810,10 @@ function renderAdminSpecialSub(stage){
       <label class="between"><span>Отключить вход по Telegram</span>${renderToggleHtml(`onchange="updSys({tgAuthDisabledMiniApp:this.checked})"`, st.tgAuthDisabledMiniApp)}</label>
       <label class="between"><span>Отключить оплату Telegram Stars</span>${renderToggleHtml(`onchange="updSys({payStarsDisabledTg:this.checked})"`, st.payStarsDisabledTg)}</label>
       <label class="between"><span>Отключить оплату TON</span>${renderToggleHtml(`onchange="updSys({payGramDisabledTg:this.checked})"`, st.payGramDisabledTg)}</label>
+      <label class="between"><span>Вывод: обычные подарки Telegram</span>${renderToggleHtml(`onchange="toggleWdMethod('wdRegGiftDisabledTg',this.checked)"`, !st.wdRegGiftDisabledTg)}</label>
+      <label class="between"><span>Вывод: NFT-подарки</span>${renderToggleHtml(`onchange="toggleWdMethod('wdNftDisabledTg',this.checked)"`, !st.wdNftDisabledTg)}</label>
+      <label class="between"><span>Вывод: Telegram Stars</span>${renderToggleHtml(`onchange="toggleWdMethod('wdStarsDisabledTg',this.checked)"`, !st.wdStarsDisabledTg)}</label>
+      <label class="between"><span>Вывод: TON / GRAM</span>${renderToggleHtml(`onchange="toggleWdMethod('wdTonDisabledTg',this.checked)"`, !st.wdTonDisabledTg)}</label>
       <label class="between"><span>Sandbox тест оплат</span>${renderToggleHtml(`onchange="updSys({paymentSandbox:this.checked})"`, st.paymentSandbox)}</label>
       <label class="between"><span>Умная система экономики (Smart Economy)</span>${renderToggleHtml(`onchange="updSys({smartEconomyEnabled:this.checked})"`, st.smartEconomyEnabled !== false)}</label>
     </div>
