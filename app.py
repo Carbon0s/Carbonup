@@ -78,8 +78,10 @@ DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "14"))
 DEFAULT_30D_RUB = 199.0
 DEFAULT_10D_RUB = 89.0
 DEFAULT_GRAM_RUB_RATE = 0.45
-DEFAULT_TON_RUB_RATE = 250.0
-DEFAULT_STARS_PER_RUB = 1.3
+DEFAULT_TON_RUB_RATE = 63.5
+DEFAULT_TON_USD_RATE = 0.77
+TG_GIFT_STAR_USD = 0.0124
+DEFAULT_STARS_PER_RUB = 0.98
 DEFAULT_STARS_PER_XTR = 1.0
 DEFAULT_ADMIN_WALLET = "UQAHJCUpqxg3b34QAGBuVLWA2UR9sc7FmJxkr_ueGuP7Hqzi"
 DEFAULT_10D_STARS = 50
@@ -221,28 +223,28 @@ DEFAULT_PERMS: dict[str, Any] = {
     "maxBanHours": 168,
 }
 
-# 20 Official Telegram NFT Collectible Gifts (withdrawable when >= 300 stars; prices synced with Fragment/MRKT)
+# 20 Official Telegram NFT Collectible Gifts (withdrawable when >= 300 stars; prices synced with Fragment/TG Store)
 TG_NFT_GIFTS = [
-    {"slug": "plush_pepe", "title": "Plush Pepe", "rarity": "MYTHIC", "stars": 4800, "c1": "#10B981", "c2": "#34D399", "shape": "crown_orb"},
-    {"slug": "durovs_cap", "title": "Durov's Cap", "rarity": "MYTHIC", "stars": 3900, "c1": "#2563EB", "c2": "#38BDF8", "shape": "cap"},
-    {"slug": "precious_peach", "title": "Precious Peach", "rarity": "LEGENDARY", "stars": 2100, "c1": "#FB923C", "c2": "#F472B6", "shape": "orb"},
-    {"slug": "loot_bag", "title": "Loot Bag", "rarity": "LEGENDARY", "stars": 1750, "c1": "#F59E0B", "c2": "#FACC15", "shape": "bag"},
-    {"slug": "astral_shard", "title": "Astral Shard", "rarity": "LEGENDARY", "stars": 1550, "c1": "#7C3AED", "c2": "#22D3EE", "shape": "shard"},
-    {"slug": "scared_cat", "title": "Scared Cat", "rarity": "EPIC", "stars": 980, "c1": "#EC4899", "c2": "#A855F7", "shape": "cat"},
-    {"slug": "mini_oscar", "title": "Mini Oscar", "rarity": "EPIC", "stars": 890, "c1": "#EAB308", "c2": "#FDE047", "shape": "trophy"},
-    {"slug": "ion_gem", "title": "Ion Gem", "rarity": "EPIC", "stars": 820, "c1": "#06B6D4", "c2": "#3B82F6", "shape": "gem"},
-    {"slug": "swiss_watch", "title": "Swiss Watch", "rarity": "EPIC", "stars": 760, "c1": "#64748B", "c2": "#FACC15", "shape": "watch"},
-    {"slug": "eternal_rose", "title": "Eternal Rose", "rarity": "RARE", "stars": 520, "c1": "#E11D48", "c2": "#FB7185", "shape": "rose"},
-    {"slug": "signet_ring", "title": "Signet Ring", "rarity": "RARE", "stars": 460, "c1": "#D97706", "c2": "#FCD34D", "shape": "ring"},
-    {"slug": "vintage_cigar", "title": "Vintage Cigar", "rarity": "RARE", "stars": 410, "c1": "#92400E", "c2": "#F59E0B", "shape": "shard"},
-    {"slug": "crystal_ball", "title": "Crystal Ball", "rarity": "RARE", "stars": 360, "c1": "#6366F1", "c2": "#22D3EE", "shape": "orb"},
-    {"slug": "magic_potion", "title": "Magic Potion", "rarity": "RARE", "stars": 330, "c1": "#A855F7", "c2": "#F472B6", "shape": "potion"},
-    {"slug": "spy_agaric", "title": "Spy Agaric", "rarity": "UNCOMMON", "stars": 260, "c1": "#EF4444", "c2": "#FCA5A5", "shape": "orb"},
-    {"slug": "perfumed_bottle", "title": "Perfumed Bottle", "rarity": "UNCOMMON", "stars": 230, "c1": "#0EA5E9", "c2": "#67E8F9", "shape": "potion"},
-    {"slug": "toy_bear", "title": "Toy Bear", "rarity": "UNCOMMON", "stars": 195, "c1": "#B45309", "c2": "#FBBF24", "shape": "bear"},
-    {"slug": "diamond_ring", "title": "Diamond Ring", "rarity": "UNCOMMON", "stars": 175, "c1": "#38BDF8", "c2": "#E0F2FE", "shape": "ring"},
-    {"slug": "electric_skull", "title": "Electric Skull", "rarity": "UNCOMMON", "stars": 160, "c1": "#22D3EE", "c2": "#818CF8", "shape": "shard"},
-    {"slug": "kissed_frog", "title": "Kissed Frog", "rarity": "UNCOMMON", "stars": 145, "c1": "#22C55E", "c2": "#A3E635", "shape": "crown_orb"},
+    {"slug": "plush_pepe", "title": "Plush Pepe", "rarity": "MYTHIC", "stars": 551192, "c1": "#10B981", "c2": "#34D399", "shape": "crown_orb"},
+    {"slug": "durovs_cap", "title": "Durov's Cap", "rarity": "MYTHIC", "stars": 37085, "c1": "#2563EB", "c2": "#38BDF8", "shape": "cap"},
+    {"slug": "precious_peach", "title": "Precious Peach", "rarity": "LEGENDARY", "stars": 27535, "c1": "#FB923C", "c2": "#F472B6", "shape": "orb"},
+    {"slug": "loot_bag", "title": "Loot Bag", "rarity": "LEGENDARY", "stars": 12217, "c1": "#F59E0B", "c2": "#FACC15", "shape": "bag"},
+    {"slug": "astral_shard", "title": "Astral Shard", "rarity": "LEGENDARY", "stars": 12093, "c1": "#7C3AED", "c2": "#22D3EE", "shape": "shard"},
+    {"slug": "scared_cat", "title": "Scared Cat", "rarity": "EPIC", "stars": 20031, "c1": "#EC4899", "c2": "#A855F7", "shape": "cat"},
+    {"slug": "mini_oscar", "title": "Mini Oscar", "rarity": "EPIC", "stars": 7504, "c1": "#EAB308", "c2": "#FDE047", "shape": "trophy"},
+    {"slug": "ion_gem", "title": "Ion Gem", "rarity": "EPIC", "stars": 6760, "c1": "#06B6D4", "c2": "#3B82F6", "shape": "gem"},
+    {"slug": "swiss_watch", "title": "Swiss Watch", "rarity": "EPIC", "stars": 5271, "c1": "#64748B", "c2": "#FACC15", "shape": "watch"},
+    {"slug": "eternal_rose", "title": "Eternal Rose", "rarity": "RARE", "stars": 3411, "c1": "#E11D48", "c2": "#FB7185", "shape": "rose"},
+    {"slug": "signet_ring", "title": "Signet Ring", "rarity": "RARE", "stars": 3597, "c1": "#D97706", "c2": "#FCD34D", "shape": "ring"},
+    {"slug": "vintage_cigar", "title": "Vintage Cigar", "rarity": "RARE", "stars": 4465, "c1": "#92400E", "c2": "#F59E0B", "shape": "shard"},
+    {"slug": "crystal_ball", "title": "Crystal Ball", "rarity": "RARE", "stars": 1488, "c1": "#6366F1", "c2": "#22D3EE", "shape": "orb"},
+    {"slug": "magic_potion", "title": "Magic Potion", "rarity": "RARE", "stars": 5147, "c1": "#A855F7", "c2": "#F472B6", "shape": "potion"},
+    {"slug": "spy_agaric", "title": "Spy Agaric", "rarity": "UNCOMMON", "stars": 682, "c1": "#EF4444", "c2": "#FCA5A5", "shape": "orb"},
+    {"slug": "perfumed_bottle", "title": "Perfumed Bottle", "rarity": "UNCOMMON", "stars": 8682, "c1": "#0EA5E9", "c2": "#67E8F9", "shape": "potion"},
+    {"slug": "toy_bear", "title": "Toy Bear", "rarity": "UNCOMMON", "stars": 3100, "c1": "#B45309", "c2": "#FBBF24", "shape": "bear"},
+    {"slug": "diamond_ring", "title": "Diamond Ring", "rarity": "UNCOMMON", "stars": 3721, "c1": "#38BDF8", "c2": "#E0F2FE", "shape": "ring"},
+    {"slug": "electric_skull", "title": "Electric Skull", "rarity": "UNCOMMON", "stars": 3039, "c1": "#22D3EE", "c2": "#818CF8", "shape": "shard"},
+    {"slug": "kissed_frog", "title": "Kissed Frog", "rarity": "UNCOMMON", "stars": 5892, "c1": "#22C55E", "c2": "#A3E635", "shape": "crown_orb"},
 ]
 
 # 10 Regular Telegram Shop Gifts (exact official TG Star shop prices, emojis & gift IDs)
@@ -1464,7 +1466,8 @@ def init_db() -> None:
             );
 
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS gram_auto_rate_flag BOOLEAN NOT NULL DEFAULT TRUE;
-            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS ton_rub_rate DOUBLE PRECISION NOT NULL DEFAULT 250.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS ton_rub_rate DOUBLE PRECISION NOT NULL DEFAULT 63.5;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS ton_usd_rate DOUBLE PRECISION NOT NULL DEFAULT 0.77;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS rates_updated_at BIGINT NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS rates_source TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS min_withdraw_stars DOUBLE PRECISION NOT NULL DEFAULT 100.0;
@@ -1544,7 +1547,17 @@ def init_db() -> None:
                     "INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('xtr_rate_1to1_v1', 'done') ON CONFLICT (k) DO NOTHING"
                 )
 
-            cur.execute("SELECT gift_market_json FROM carbonup_system_config WHERE cfg_uid=1")
+            cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='stars_per_rub_tg_parity_v1'")
+            if not cur.fetchone():
+                cur.execute(
+                    "UPDATE carbonup_system_config SET stars_per_rub=%s WHERE cfg_uid=1 AND ABS(stars_per_rub - 1.3) < 0.001",
+                    (DEFAULT_STARS_PER_RUB,),
+                )
+                cur.execute(
+                    "INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('stars_per_rub_tg_parity_v1', 'done') ON CONFLICT (k) DO NOTHING"
+                )
+
+            cur.execute("SELECT gift_market_json, ton_rub_rate, ton_usd_rate FROM carbonup_system_config WHERE cfg_uid=1")
             gm_row = cur.fetchone() or {}
             gm_parsed = safe_json_loads(gm_row.get("gift_market_json"), {})
             if isinstance(gm_parsed, dict):
@@ -1556,6 +1569,25 @@ def init_db() -> None:
                 for k, v in ton_map.items():
                     if float(v or 0) > 0:
                         LIVE_GIFT_MARKET_TON[str(k)] = round(float(v), 4)
+                if gm_parsed.get("priceModel") != "tg_usd_v2" and LIVE_GIFT_MARKET_TON:
+                    tr_boot = max(10.0, float(gm_row.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                    tu_boot = float(gm_row.get("ton_usd_rate") or gm_parsed.get("tonUsd") or 0.0)
+                    if tu_boot <= 0.01:
+                        tu_boot = round(tr_boot / 82.5, 4)
+                    rate_per_ton = tu_boot / TG_GIFT_STAR_USD
+                    for _ng in TG_NFT_GIFTS:
+                        _sl = _ng["slug"]
+                        if _sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[_sl] > 0:
+                            LIVE_GIFT_MARKET_STARS[_sl] = max(15.0, floor_quarter(float(LIVE_GIFT_MARKET_TON[_sl]) * rate_per_ton))
+                            if isinstance(stars_map, dict):
+                                stars_map[_sl] = LIVE_GIFT_MARKET_STARS[_sl]
+                    gm_parsed["stars"] = LIVE_GIFT_MARKET_STARS
+                    gm_parsed["tonUsd"] = round(tu_boot, 4)
+                    gm_parsed["priceModel"] = "tg_usd_v2"
+                    cur.execute(
+                        "UPDATE carbonup_system_config SET gift_market_json=%s WHERE cfg_uid=1",
+                        (json.dumps(gm_parsed, ensure_ascii=False),),
+                    )
 
             if not RUNTIME_PUBLIC_URL:
                 cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='runtime_public_url'")
@@ -1708,25 +1740,39 @@ def _parse_ton_amount(raw_s: Any) -> float:
         return 0.0
 
 
+def ton_to_tg_stars(ton_amount: float, ton_rub: float = DEFAULT_TON_RUB_RATE, ton_usd: float = 0.0) -> float:
+    t = max(0.0, float(ton_amount or 0.0))
+    if t <= 0.0:
+        return 15.0
+    tu = float(ton_usd or 0.0)
+    if tu <= 0.01:
+        tr = max(10.0, float(ton_rub or DEFAULT_TON_RUB_RATE))
+        tu = tr / 82.5
+    stars = t * (tu / TG_GIFT_STAR_USD)
+    return max(15.0, floor_quarter(stars))
+
+
 async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
     if HTTP_SESSION is None or not DATABASE_URL:
         return {"ok": False}
 
-    def _load_cfg() -> tuple[float, float, int, str]:
+    def _load_cfg() -> tuple[float, float, int, str, str]:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 sc = get_sys_config(cur)
                 gm = safe_json_loads(sc.get("gift_market_json"), {})
                 upd = int(gm.get("updatedAt") or 0) if isinstance(gm, dict) else 0
                 src = str(gm.get("source") or "") if isinstance(gm, dict) else ""
+                pmodel = str(gm.get("priceModel") or "") if isinstance(gm, dict) else ""
                 return (
                     max(10.0, float(sc.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE)),
-                    max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB)),
+                    float(sc.get("ton_usd_rate") or (gm.get("tonUsd") if isinstance(gm, dict) else 0) or 0.0),
                     upd,
                     src,
+                    pmodel,
                 )
 
-    ton_rub, spr, last_upd, last_src = await run_db(_load_cfg)
+    ton_rub, ton_usd, last_upd, last_src, last_model = await run_db(_load_cfg)
     if (
         not force
         and last_upd
@@ -1734,8 +1780,28 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
         and len(LIVE_GIFT_MARKET_TON) >= 15
         and "Fallback" not in last_src
         and last_src != "Fragment/MRKT/TG"
+        and last_model == "tg_usd_v2"
     ):
         return {"ok": True, "cached": True}
+
+    if ton_usd <= 0.01:
+        try:
+            async with HTTP_SESSION.get(
+                "https://tonapi.io/v2/rates?tokens=ton&currencies=rub,usd",
+                timeout=aiohttp.ClientTimeout(total=6),
+            ) as resp:
+                if resp.status == 200:
+                    d_r = await resp.json(content_type=None)
+                    t_obj = ((d_r.get("rates") or {}).get("TON") or (d_r.get("rates") or {}).get("ton") or {})
+                    pr = t_obj.get("prices") or {}
+                    if pr.get("USD") and float(pr["USD"]) > 0.01:
+                        ton_usd = float(pr["USD"])
+                    if pr.get("RUB") and float(pr["RUB"]) > 1.0:
+                        ton_rub = float(pr["RUB"])
+        except Exception:
+            pass
+    if ton_usd <= 0.01:
+        ton_usd = round(ton_rub / 82.5, 4)
 
     nft_ton_samples: dict[str, list[float]] = {}
     new_ton: dict[str, float] = {}
@@ -1821,10 +1887,10 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
         if vals:
             tval = min(vals)
             new_ton[slug] = round(tval, 3)
-            new_stars[slug] = max(15.0, floor_quarter(tval * ton_rub * spr))
+            new_stars[slug] = ton_to_tg_stars(tval, ton_rub, ton_usd)
             live_nft_hits += 1
 
-    # 3. Fetch Telegram Bot API official regular gifts + changes.tg fallback
+    # 3. Fetch Telegram Bot API official regular gifts
     if BOT_TOKEN:
         try:
             avail = await tg_api("getAvailableGifts", {})
@@ -1851,32 +1917,41 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
         if not sl.startswith("reg_") and sl not in new_ton and sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[sl] > 0:
             t_prev = float(LIVE_GIFT_MARKET_TON[sl])
             new_ton[sl] = round(t_prev, 3)
-            new_stars[sl] = max(15.0, floor_quarter(t_prev * ton_rub * spr))
+            new_stars[sl] = ton_to_tg_stars(t_prev, ton_rub, ton_usd)
         if sl not in new_stars:
             if sl in LIVE_GIFT_MARKET_STARS and LIVE_GIFT_MARKET_STARS[sl] > 0:
                 new_stars[sl] = floor_quarter(float(LIVE_GIFT_MARKET_STARS[sl]))
             else:
                 new_stars[sl] = floor_quarter(float(g["stars"]))
         if not sl.startswith("reg_") and sl not in new_ton:
-            new_ton[sl] = round(new_stars[sl] / max(1.0, ton_rub * spr), 3)
+            per_ton_st = max(1.0, ton_to_tg_stars(1.0, ton_rub, ton_usd))
+            new_ton[sl] = round(new_stars[sl] / per_ton_st, 3)
 
     LIVE_GIFT_MARKET_STARS.update(new_stars)
     LIVE_GIFT_MARKET_TON.update(new_ton)
     ts = now_ms()
     src_str = " + ".join(dict.fromkeys(sources_used)) if live_nft_hits > 0 else "Fallback"
-    payload = {"stars": new_stars, "ton": new_ton, "updatedAt": ts if live_nft_hits > 0 else last_upd, "source": src_str, "liveNftCount": live_nft_hits}
+    payload = {
+        "stars": new_stars,
+        "ton": new_ton,
+        "updatedAt": ts if live_nft_hits > 0 else last_upd,
+        "source": src_str,
+        "liveNftCount": live_nft_hits,
+        "tonUsd": round(ton_usd, 4),
+        "priceModel": "tg_usd_v2",
+    }
 
     def _save_gm() -> None:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE carbonup_system_config SET gift_market_json=%s WHERE cfg_uid=1",
-                    (json.dumps(payload, ensure_ascii=False),),
+                    "UPDATE carbonup_system_config SET gift_market_json=%s, ton_usd_rate=%s WHERE cfg_uid=1",
+                    (json.dumps(payload, ensure_ascii=False), round(ton_usd, 4)),
                 )
                 cache_del("sys_config", "cases_bundle")
 
     await run_db(_save_gm)
-    log.info("Gift market prices updated: liveNft=%d/%d, tonRub=%.2f, source=%s", live_nft_hits, len(TG_NFT_GIFTS), ton_rub, src_str)
+    log.info("Gift market prices updated: liveNft=%d/%d, tonRub=%.2f, tonUsd=%.4f, source=%s", live_nft_hits, len(TG_NFT_GIFTS), ton_rub, ton_usd, src_str)
     return {"ok": live_nft_hits > 0 or bool(sources_used), "count": len(new_stars), "liveNftCount": live_nft_hits, "source": src_str}
 
 
@@ -1945,6 +2020,7 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
 
     gram_rub: Optional[float] = None
     ton_rub: Optional[float] = None
+    ton_usd: Optional[float] = None
     source = ""
     gram_addr = "EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O"
     try:
@@ -1960,27 +2036,34 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
                     t_obj = rates.get("TON") or rates.get("ton") or {}
                     gp = (g_obj.get("prices") or {}).get("RUB")
                     tp = (t_obj.get("prices") or {}).get("RUB")
+                    tu = (t_obj.get("prices") or {}).get("USD")
                     if gp and float(gp) > 0:
                         gram_rub = float(gp)
                     if tp and float(tp) > 0:
                         ton_rub = float(tp)
-                    if gram_rub or ton_rub:
+                    if tu and float(tu) > 0.01:
+                        ton_usd = float(tu)
+                    if gram_rub or ton_rub or ton_usd:
                         source = "TonAPI"
     except Exception:
         pass
 
-    if not ton_rub or not gram_rub:
+    if not ton_rub or not ton_usd or not gram_rub:
         try:
             async with HTTP_SESSION.get(
-                "https://api.coingecko.com/api/v3/simple/price?ids=tether,the-open-network&vs_currencies=rub",
+                "https://api.coingecko.com/api/v3/simple/price?ids=tether,the-open-network&vs_currencies=rub,usd",
                 timeout=aiohttp.ClientTimeout(total=6),
             ) as cr:
                 if cr.status == 200:
                     cd = await cr.json(content_type=None)
-                    if not ton_rub and ((cd.get("the-open-network") or {}).get("rub")):
-                        ton_rub = float(cd["the-open-network"]["rub"])
+                    ton_cg = cd.get("the-open-network") or {}
+                    if not ton_rub and ton_cg.get("rub"):
+                        ton_rub = float(ton_cg["rub"])
                         source = source or "CoinGecko"
-                    usd_rate = float(((cd.get("tether") or {}).get("rub")) or 85.0)
+                    if not ton_usd and ton_cg.get("usd"):
+                        ton_usd = float(ton_cg["usd"])
+                        source = source or "CoinGecko"
+                    usd_rate = float(((cd.get("tether") or {}).get("rub")) or 82.5)
                     if not gram_rub:
                         async with HTTP_SESSION.get(
                             f"https://api.geckoterminal.com/api/v2/simple/networks/ton/token_price/{gram_addr}",
@@ -1995,7 +2078,7 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
         except Exception:
             pass
 
-    if gram_rub or ton_rub:
+    if gram_rub or ton_rub or ton_usd:
         def _save_rates() -> dict[str, Any]:
             with db_conn() as conn:
                 with conn.cursor() as cur:
@@ -2007,15 +2090,18 @@ async def fetch_live_crypto_rates(force: bool = False) -> dict[str, Any]:
                     if ton_rub:
                         sets.append("ton_rub_rate=%s")
                         vals.append(round(ton_rub, 4))
+                    if ton_usd:
+                        sets.append("ton_usd_rate=%s")
+                        vals.append(round(ton_usd, 4))
                     cur.execute(f"UPDATE carbonup_system_config SET {', '.join(sets)} WHERE cfg_uid=1", tuple(vals))
                     cache_del("sys_config", "cases_bundle")
                     sc_new = get_sys_config(cur)
                     tr_new = max(10.0, float(sc_new.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
-                    spr_new = max(0.0001, float(sc_new.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                    tu_new = float(sc_new.get("ton_usd_rate") or DEFAULT_TON_USD_RATE)
                     for _gn in TG_NFT_GIFTS:
                         _sl = _gn["slug"]
                         if _sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[_sl] > 0:
-                            LIVE_GIFT_MARKET_STARS[_sl] = max(15.0, floor_quarter(float(LIVE_GIFT_MARKET_TON[_sl]) * tr_new * spr_new))
+                            LIVE_GIFT_MARKET_STARS[_sl] = ton_to_tg_stars(LIVE_GIFT_MARKET_TON[_sl], tr_new, tu_new)
                     return {"ok": True, "settings": serialize_settings(sc_new)}
 
         res = await run_db(_save_rates)
@@ -2137,6 +2223,7 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "starsPerXtr": float(row.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR),
         "gramRubRate": round(float(row.get("gram_rub_rate") or DEFAULT_GRAM_RUB_RATE), 6),
         "tonRubRate": round(float(row.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE), 2),
+        "tonUsdRate": round(float(row.get("ton_usd_rate") or DEFAULT_TON_USD_RATE), 4),
         "gramAutoRate": bool(row.get("gram_auto_rate_flag", True)),
         "ratesUpdatedAt": int(row.get("rates_updated_at") or 0),
         "ratesSource": str(row.get("rates_source") or ""),
@@ -7332,17 +7419,31 @@ async def api_ma_economy_update(request: web.Request) -> web.Response:
                 if ("tonRubRate" in b or "gramRubRate" in b) and not bool(b.get("gramAutoRate", False)):
                     updates.append("rates_source=%s"); vals.append("Вручную")
                     updates.append("rates_updated_at=%s"); vals.append(now_ms())
+                sc_before = get_sys_config(cur) if ("tonRubRate" in b and updates) else None
                 if updates:
                     cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
                     cache_del("sys_config", "cases_bundle")
-                    if "tonRubRate" in b or "starsPerRub" in b:
-                        sc_now = get_sys_config(cur)
-                        tr_now = max(10.0, float(sc_now.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
-                        spr_now = max(0.0001, float(sc_now.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                    if "tonRubRate" in b and sc_before is not None:
+                        tr_prev = max(10.0, float(sc_before.get("ton_rub_rate") or DEFAULT_TON_RUB_RATE))
+                        tu_prev = max(0.05, float(sc_before.get("ton_usd_rate") or DEFAULT_TON_USD_RATE))
+                        tr_now = max(10.0, float(b["tonRubRate"]))
+                        tu_now = max(0.05, float(b.get("tonUsdRate") or (tu_prev * (tr_now / tr_prev))))
+                        cur.execute("UPDATE carbonup_system_config SET ton_usd_rate=%s WHERE cfg_uid=1", (round(tu_now, 4),))
+                        cache_del("sys_config", "cases_bundle")
                         for g in TG_NFT_GIFTS:
                             sl = g["slug"]
                             if sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[sl] > 0:
-                                LIVE_GIFT_MARKET_STARS[sl] = max(15.0, floor_quarter(float(LIVE_GIFT_MARKET_TON[sl]) * tr_now * spr_now))
+                                LIVE_GIFT_MARKET_STARS[sl] = ton_to_tg_stars(LIVE_GIFT_MARKET_TON[sl], tr_now, tu_now)
+                        gm_now = safe_json_loads(sc_before.get("gift_market_json"), {})
+                        if isinstance(gm_now, dict) and LIVE_GIFT_MARKET_TON:
+                            gm_now["stars"] = dict(LIVE_GIFT_MARKET_STARS)
+                            gm_now["tonUsd"] = round(tu_now, 4)
+                            gm_now["priceModel"] = "tg_usd_v2"
+                            cur.execute(
+                                "UPDATE carbonup_system_config SET gift_market_json=%s WHERE cfg_uid=1",
+                                (json.dumps(gm_now, ensure_ascii=False),),
+                            )
+                            cache_del("sys_config", "cases_bundle")
                 if b.get("syncAllGamesEdge") and "houseEdgePct" in b:
                     edge_v = max(1.0, min(35.0, float(b["houseEdgePct"])))
                     cur.execute("UPDATE carbonup_games SET house_edge_pct=%s", (edge_v,))
@@ -10377,8 +10478,8 @@ function openInventoryModal(){
   const u = S.user || {};
   const held = (S.inventory||[]).filter(x=>x.status==='HELD');
   const st = S.settings || {};
-  const spr = Math.max(0.0001, Number(st.starsPerRub || 1.3));
-  const tonRate = Math.max(1, Number(st.tonRubRate || 250));
+  const spr = Math.max(0.0001, Number(st.starsPerRub || 0.98));
+  const tonRate = Math.max(1, Number(st.tonRubRate || 63.5));
   const minW = Math.max(0.25, floorQuarter(st.minWithdrawStars ?? 100) || 100);
   const minTon = Math.max(0.00001, Number(st.minWithdrawTon ?? 0.8));
   const minTonStars = floorQuarter(Math.ceil(minTon * tonRate * spr * 4) / 4) || 0.25;
@@ -12444,7 +12545,7 @@ function _computeBatchAutoPlan(){
   const list = (S.adminWithdrawals || []).filter(w=>w.status==='PENDING');
   const unit = (document.getElementById('batchUnitSel')||{}).value || 'STARS';
   const rawBudget = Math.max(0, Number((document.getElementById('batchBudgetInp')||{}).value || 0));
-  const spr = Math.max(0.0001, Number((S.settings||{}).starsPerRub || 1.3));
+  const spr = Math.max(0.0001, Number((S.settings||{}).starsPerRub || 0.98));
   const budgetStars = unit === 'RUB' ? (rawBudget * spr) : rawBudget;
   const allowPartial = !!((document.getElementById('batchPartialChk')||{}).checked);
   const incStars = !!((document.getElementById('batchKindStars')||{}).checked);
@@ -12517,7 +12618,7 @@ function setBatchBudgetPct(pct){
   const list = (S.adminWithdrawals || []).filter(w=>w.status==='PENDING');
   const totStars = list.reduce((s,w)=>s+Number(w.starsAmount||0), 0);
   const unit = (document.getElementById('batchUnitSel')||{}).value || 'STARS';
-  const spr = Math.max(0.0001, Number((S.settings||{}).starsPerRub || 1.3));
+  const spr = Math.max(0.0001, Number((S.settings||{}).starsPerRub || 0.98));
   const raw = unit==='RUB' ? ((totStars / spr) * (pct/100)) : (totStars * (pct/100));
   const val = Math.round(raw * 1000000) / 1000000;
   const inp = document.getElementById('batchBudgetInp');
@@ -12785,16 +12886,16 @@ function renderAdminEconomySub(stage){
         <b>Курс TON и цены TG / MRKT</b>
         <span class="badge b-gold">${esc(st.ratesSource||'Биржа')}</span>
       </div>
-      <div class="between" style="font-size:13px"><span>1 TON сейчас:</span><b style="color:var(--emerald)">${Number(st.tonRubRate||250).toFixed(2)} ₽</b></div>
-      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)} • Мин. вывод: ${fmtStars(st.minWithdrawStars??100)} зв. / ${fmtDec(st.minWithdrawTon??0.8, 4)} TON (~${fmtDec((st.minWithdrawTon??0.8)*(st.tonRubRate||250), 2)} ₽)</div>
+      <div class="between" style="font-size:13px"><span>1 TON сейчас:</span><b style="color:var(--emerald)">${Number(st.tonRubRate||63.5).toFixed(2)} ₽</b></div>
+      <div class="muted" style="font-size:11px">Курс: ${esc(updTime)} • Цены подарков: ${esc(giftUpdTime)} • Мин. вывод: ${fmtStars(st.minWithdrawStars??100)} зв. / ${fmtDec(st.minWithdrawTon??0.8, 4)} TON (~${fmtDec((st.minWithdrawTon??0.8)*(st.tonRubRate||63.5), 2)} ₽)</div>
       <label class="between">
         <span style="font-size:13px">Авто-обновление курса с интернета</span>
         ${renderToggleHtml(`id="ecGramAuto"`, st.gramAutoRate !== false)}
       </label>
       <button class="btn btn-ghost btn-sm" onclick="refreshLiveRatesAdmin()">${ic('refresh',15,'#22D3EE')}<span>Обновить курс TON и цены подарков</span></button>
       <div class="row" style="gap:8px">
-        <label class="field-col" style="flex:1">${renderFieldLabel('1 TON в рублях (₽)')}<input id="ecTonRub" type="number" step="0.5" class="inp" value="${st.tonRubRate||250}"/></label>
-        <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 ₽ (от 0.0001)')}<input id="ecSpr" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerRub??1.3}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('1 TON в рублях (₽)')}<input id="ecTonRub" type="number" step="0.5" class="inp" value="${st.tonRubRate||63.5}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 ₽ (от 0.0001)')}<input id="ecSpr" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerRub??0.98}"/></label>
       </div>
       <div class="row" style="gap:8px">
         <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 XTR (от 0.0001)')}<input id="ecSpx" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerXtr??1.0}"/></label>
