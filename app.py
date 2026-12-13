@@ -1800,6 +1800,23 @@ def get_inv_liability_stars(cur) -> float:
     return val
 
 
+def get_real_cashflow_stars(cur) -> dict[str, float]:
+    cached = cache_get("real_cashflow_stars")
+    if isinstance(cached, dict):
+        return cached
+    cur.execute("SELECT COALESCE(SUM(credited_stars), 0) AS s FROM carbonup_stars_orders WHERE status='PAID'")
+    st_in = float((cur.fetchone() or {}).get("s") or 0.0)
+    cur.execute("SELECT COALESCE(SUM(credited_stars), 0) AS s FROM carbonup_crypto_orders WHERE status='PAID'")
+    cr_in = float((cur.fetchone() or {}).get("s") or 0.0)
+    cur.execute("SELECT COALESCE(SUM(stars_amount), 0) AS s FROM carbonup_withdrawals WHERE status='APPROVED'")
+    wd_out = float((cur.fetchone() or {}).get("s") or 0.0)
+    topup = round(max(0.0, st_in + cr_in), 2)
+    wd = round(max(0.0, wd_out), 2)
+    res = {"topupStars": topup, "withdrawStars": wd, "diffStars": round(topup - wd, 2)}
+    cache_set("real_cashflow_stars", res, 15.0)
+    return res
+
+
 def get_effective_economy_reserve(sys_cfg: dict[str, Any]) -> float:
     raw_res = float(sys_cfg.get("economy_reserve_stars") or 0.0)
     inv_liab = max(0.0, float(sys_cfg.get("_inv_liability_stars") or 0.0))
@@ -1811,6 +1828,7 @@ def get_sys_config(cur) -> dict[str, Any]:
     if isinstance(cached, dict):
         out = dict(cached)
         out["_inv_liability_stars"] = get_inv_liability_stars(cur)
+        out["_real_cashflow"] = get_real_cashflow_stars(cur)
         return out
     cur.execute("SELECT * FROM carbonup_system_config WHERE cfg_uid=1")
     row = cur.fetchone()
@@ -1822,6 +1840,7 @@ def get_sys_config(cur) -> dict[str, Any]:
         cache_set("sys_config", dict(row), 15.0)
     out = dict(row)
     out["_inv_liability_stars"] = get_inv_liability_stars(cur)
+    out["_real_cashflow"] = get_real_cashflow_stars(cur)
     return out
 
 
@@ -1935,22 +1954,21 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
     ):
         return {"ok": True, "cached": True}
 
-    if ton_usd <= 0.01:
-        try:
-            async with HTTP_SESSION.get(
-                "https://tonapi.io/v2/rates?tokens=ton&currencies=rub,usd",
-                timeout=aiohttp.ClientTimeout(total=6),
-            ) as resp:
-                if resp.status == 200:
-                    d_r = await resp.json(content_type=None)
-                    t_obj = ((d_r.get("rates") or {}).get("TON") or (d_r.get("rates") or {}).get("ton") or {})
-                    pr = t_obj.get("prices") or {}
-                    if pr.get("USD") and float(pr["USD"]) > 0.01:
-                        ton_usd = float(pr["USD"])
-                    if pr.get("RUB") and float(pr["RUB"]) > 1.0:
-                        ton_rub = float(pr["RUB"])
-        except Exception:
-            pass
+    try:
+        async with HTTP_SESSION.get(
+            "https://tonapi.io/v2/rates?tokens=ton&currencies=rub,usd",
+            timeout=aiohttp.ClientTimeout(total=6),
+        ) as resp:
+            if resp.status == 200:
+                d_r = await resp.json(content_type=None)
+                t_obj = ((d_r.get("rates") or {}).get("TON") or (d_r.get("rates") or {}).get("ton") or {})
+                pr = t_obj.get("prices") or {}
+                if pr.get("USD") and float(pr["USD"]) > 0.01:
+                    ton_usd = float(pr["USD"])
+                if pr.get("RUB") and float(pr["RUB"]) > 1.0:
+                    ton_rub = float(pr["RUB"])
+    except Exception:
+        pass
     if ton_usd <= 0.01:
         ton_usd = round(ton_rub / 82.5, 4)
 
@@ -1960,7 +1978,7 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
     sources_used: list[str] = []
 
     # 1. Fragment live per-collection floor prices in TON (https://fragment.com/gifts/<slug>?sort=price_asc&filter=sale)
-    frag_sem = asyncio.Semaphore(14)
+    frag_sem = asyncio.Semaphore(6)
     frag_hdrs = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -1969,30 +1987,38 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
     async def _fetch_frag_floor(slug: str, frag_slug: str) -> None:
         url = f"https://fragment.com/gifts/{frag_slug}?sort=price_asc&filter=sale"
         async with frag_sem:
-            try:
-                async with HTTP_SESSION.get(
-                    url,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                    headers=frag_hdrs,
-                ) as resp:
-                    if resp.status != 200:
+            for attempt in range(2):
+                try:
+                    async with HTTP_SESSION.get(
+                        url,
+                        timeout=aiohttp.ClientTimeout(total=10),
+                        headers=frag_hdrs,
+                    ) as resp:
+                        if resp.status != 200:
+                            if attempt == 0:
+                                await asyncio.sleep(0.25)
+                                continue
+                            return
+                        html_txt = await resp.text()
+                        raw_vals = re.findall(
+                            r'class="[^"]*tm-grid-item-value[^"]*icon-ton[^"]*"[^>]*>\s*([0-9][0-9,]*(?:\.[0-9]+)?)',
+                            html_txt,
+                        )
+                        if not raw_vals:
+                            raw_vals = re.findall(r'icon-ton[^>]*>\s*([0-9][0-9,]*(?:\.[0-9]+)?)', html_txt)
+                        parsed = []
+                        for rv in raw_vals[:10]:
+                            tv = _parse_ton_amount(rv)
+                            if 0.05 <= tv <= 100_000.0:
+                                parsed.append(tv)
+                        if parsed:
+                            nft_ton_samples.setdefault(slug, []).append(min(parsed))
                         return
-                    html_txt = await resp.text()
-                    raw_vals = re.findall(
-                        r'class="[^"]*tm-grid-item-value[^"]*icon-ton[^"]*"[^>]*>\s*([0-9][0-9,]*(?:\.[0-9]+)?)',
-                        html_txt,
-                    )
-                    if not raw_vals:
-                        raw_vals = re.findall(r'icon-ton[^>]*>\s*([0-9][0-9,]*(?:\.[0-9]+)?)', html_txt)
-                    parsed = []
-                    for rv in raw_vals[:10]:
-                        tv = _parse_ton_amount(rv)
-                        if 0.05 <= tv <= 100_000.0:
-                            parsed.append(tv)
-                    if parsed:
-                        nft_ton_samples.setdefault(slug, []).append(min(parsed))
-            except Exception as e:
-                log.debug("Fragment floor fetch skipped for %s: %s", frag_slug, e)
+                except Exception as e:
+                    if attempt == 0:
+                        await asyncio.sleep(0.25)
+                        continue
+                    log.debug("Fragment floor fetch skipped for %s: %s", frag_slug, e)
 
     try:
         await asyncio.gather(
@@ -2062,13 +2088,14 @@ async def fetch_live_gift_prices(force: bool = False) -> dict[str, Any]:
         except Exception:
             pass
 
-    # Preserve previously fetched live prices if a collection temporarily timed out; fallback only if empty
+    # Preserve previously fetched live TON floor if a collection temporarily timed out, and convert ALL uniformly with current ton_usd
     for g in TG_NFT_GIFTS + TG_REGULAR_GIFTS:
         sl = g["slug"]
         if not sl.startswith("reg_") and sl not in new_ton and sl in LIVE_GIFT_MARKET_TON and LIVE_GIFT_MARKET_TON[sl] > 0:
             t_prev = float(LIVE_GIFT_MARKET_TON[sl])
             new_ton[sl] = round(t_prev, 3)
-            new_stars[sl] = ton_to_tg_stars(t_prev, ton_rub, ton_usd)
+        if not sl.startswith("reg_") and sl in new_ton and new_ton[sl] > 0:
+            new_stars[sl] = ton_to_tg_stars(new_ton[sl], ton_rub, ton_usd)
         if sl not in new_stars:
             if sl in LIVE_GIFT_MARKET_STARS and LIVE_GIFT_MARKET_STARS[sl] > 0:
                 new_stars[sl] = floor_quarter(float(LIVE_GIFT_MARKET_STARS[sl]))
@@ -2414,6 +2441,9 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "economyTotalIn": floor_quarter(row.get("economy_total_in_stars") or 0.0),
         "economyTotalOut": floor_quarter(row.get("economy_total_out_stars") or 0.0),
         "economyReserve": floor_quarter(row.get("economy_reserve_stars") or 0.0),
+        "realTopupStars": floor_quarter((row.get("_real_cashflow") or {}).get("topupStars") or 0.0),
+        "realWithdrawStars": floor_quarter((row.get("_real_cashflow") or {}).get("withdrawStars") or 0.0),
+        "realCashflowDiffStars": round(float((row.get("_real_cashflow") or {}).get("diffStars") or 0.0), 2),
         "invLiabilityStars": floor_quarter(row.get("_inv_liability_stars") or 0.0),
         "effectiveReserve": floor_quarter(get_effective_economy_reserve(row)),
         "smartEconomyEnabled": bool(row.get("smart_economy_flag", True)),
@@ -2890,6 +2920,18 @@ def apply_economy_outflow(cur, stars_amount: float, source_type: str = "WITHDRAW
     apply_economy_net(cur, 0.0, stars_amount, source_type, user_id, note)
 
 
+def _effective_smart_margin_pct(sys_cfg: dict[str, Any]) -> float:
+    house_edge = max(0.0, min(60.0, float(sys_cfg.get("house_edge_pct") or 12.0)))
+    smart_margin = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
+    lucky_boost = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
+    eff_m = max(smart_margin, house_edge)
+    if lucky_boost < 0.0:
+        eff_m = min(75.0, eff_m + (-lucky_boost) * 0.65)
+    elif lucky_boost > 0.0:
+        eff_m = max(3.0, eff_m - lucky_boost * 0.30)
+    return round(max(1.0, min(75.0, eff_m)), 2)
+
+
 def smart_record_round(
     cur,
     uid: int,
@@ -2902,14 +2944,14 @@ def smart_record_round(
     budget_override: Optional[float] = None,
     target_override: Optional[float] = None,
 ) -> None:
-    """Updates player net_profit, bait_debt, personal smart_user_budget_stars ((100 - margin)% of losses),
+    """Updates player net_profit, bait_debt, personal smart_user_budget_stars ((100 - eff_margin)% of losses),
     smart_target_stars, global smart_pool_stars, and overall reserve."""
     bet_f = max(0.0, float(bet or 0.0))
     pay_f = max(0.0, float(payout or 0.0))
     val_f = max(0.0, float(pay_f if value_won is None else (value_won or 0.0)))
     apply_economy_net(cur, bet_f, pay_f, source_type, uid)
     net = round(val_f - bet_f, 2)
-    margin_pct = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
+    margin_pct = _effective_smart_margin_pct(sys_cfg)
     return_frac = (100.0 - margin_pct) / 100.0
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
     pool_delta = 0.0
@@ -3077,36 +3119,43 @@ def _compute_case_weights(
     debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
     user_budget = max(0.0, float((u_row or {}).get("smart_user_budget_stars") or 0.0)) if u_row else 0.0
     bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
+    batch_hits = int(sys_cfg.get("_batch_big_hits") or 0)
+    batch_qty = max(1, int(sys_cfg.get("_batch_qty") or 1))
     profitable_cap = max(c_price * 1.02, c_price + 0.25)
-    loss_steps = max(0.0, (-net_p / c_price) - 1.0) if net_p < -c_price else 0.0
-    eff_bait_chance = min(88.0, bait_chance + loss_steps * 14.0) if (user_budget > 0.0 and net_p < -c_price) else bait_chance
+    boost_bait_mult = max(0.15, 1.0 + lucky_boost / 45.0) if lucky_boost < 0 else min(1.5, 1.0 + lucky_boost / 80.0)
+    budget_steps = min(3.0, max(0.0, (user_budget / max(1.0, c_price)) - 1.0)) if user_budget > 0.0 else 0.0
+    eff_bait_chance = (
+        min(38.0, (bait_chance + budget_steps * 4.0) * boost_bait_mult) / (batch_qty ** 0.45)
+        if (user_budget > 0.0 and debt <= 1.0 and batch_hits == 0)
+        else 0.0
+    )
     bait_trigger = bool(
         apply_bait
         and smart_on
         and u_row is not None
         and debt <= 1.0
+        and batch_hits == 0
         and user_budget > 0.0
         and (secrets.randbelow(1000) / 10.0) < eff_bait_chance
     )
 
-    eff_edge = max(house_edge, smart_margin if smart_on else house_edge)
-    base_rtp = max(0.35, min(0.95, 1.0 - eff_edge / 100.0))
-    if lucky_boost < 0:
-        target_rtp = base_rtp * max(0.35, 1.0 + lucky_boost / 110.0)
-    else:
-        target_rtp = min(0.94, base_rtp + (lucky_boost / 100.0) * (0.94 - base_rtp))
+    eff_edge = (
+        _effective_smart_margin_pct(sys_cfg)
+        if smart_on
+        else min(75.0, max(1.0, house_edge + max(0.0, -lucky_boost) * 0.65 - max(0.0, lucky_boost) * 0.25))
+    )
+    target_rtp = max(0.25, min(0.94, 1.0 - eff_edge / 100.0))
 
     if smart_on and u_row is not None:
         if debt > 1.0:
-            target_rtp *= 0.65
+            target_rtp *= 0.62
         elif net_p > c_price * 2.5:
             target_rtp *= max(0.55, 0.85 - min(0.30, (net_p / max(1.0, c_price * 10.0)) * 0.30))
-        elif net_p < -c_price * 2.0 and user_budget > 0.0:
-            target_rtp = min(0.94, target_rtp * 1.06)
+        elif net_p < -c_price * 2.0 and user_budget > 0.0 and lucky_boost >= 0.0:
+            target_rtp = min(0.94, target_rtp * 1.05)
 
-    batch_hits = int(sys_cfg.get("_batch_big_hits") or 0)
     if batch_hits > 0:
-        target_rtp *= (0.58 if batch_hits == 1 else 0.32)
+        target_rtp *= (0.55 if batch_hits == 1 else 0.30)
 
     if reserve < min_res:
         target_rtp = min(target_rtp, 0.65)
@@ -3133,8 +3182,8 @@ def _compute_case_weights(
         elif lucky_boost > 0:
             w *= 1.0 + (lucky_boost / 100.0) * (0.20 + 0.80 * rank_ratio)
 
-        if batch_hits > 0 and val > c_price * 2.0:
-            w = max(0.0001, w * (0.18 ** batch_hits))
+        if batch_hits > 0 and val > profitable_cap:
+            w = max(0.00001, w * (0.015 ** batch_hits))
 
         if val > strict_cap and reserve < (min_res + val * 1.25):
             over_r = max(0.0005, strict_cap / max(1.0, val))
@@ -3151,9 +3200,9 @@ def _compute_case_weights(
                     w = max(0.001, w * min(0.40, pool_r * 0.65))
             if u_row is not None:
                 if debt > 1.0 and val > profitable_cap:
-                    w = max(0.0005, w * 0.15)
+                    w = max(0.00005, w * 0.05)
                 elif bait_trigger and val > profitable_cap and profit_need <= user_budget + 0.01:
-                    w *= 2.6
+                    w *= 2.4
                 elif net_p > c_price * 2.5 and val > c_price * 1.4:
                     cut = max(0.15, 0.55 - min(0.35, net_p / max(1.0, c_price * 15.0)))
                     w = max(0.001, w * cut)
@@ -3212,15 +3261,16 @@ def select_case_prize_with_economy(
         raise ValueError("Case has no prizes")
     c_price = max(0.25, float(case_price or 0.25))
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
-    smart_margin = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
+    smart_margin = _effective_smart_margin_pct(sys_cfg)
+    lucky_boost = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
     return_frac = (100.0 - smart_margin) / 100.0
     profitable_cap = max(c_price * 1.02, c_price + 0.25)
     user_budget = max(0.0, float((u_row or {}).get("smart_user_budget_stars") or 0.0)) if u_row else 0.0
     saved_target = max(0.0, float((u_row or {}).get("smart_target_stars") or 0.0)) if u_row else 0.0
-    net_p = float((u_row or {}).get("net_profit_stars") or 0.0) if u_row else 0.0
     debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
     bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
     batch_hits = int(sys_cfg.get("_batch_big_hits") or 0)
+    batch_qty = max(1, int(sys_cfg.get("_batch_qty") or 1))
 
     if smart_on and u_row is not None:
         big_prizes = [
@@ -3231,23 +3281,26 @@ def select_case_prize_with_economy(
         affordable = [x for x in big_prizes if (x[1] - c_price) <= user_budget + 0.01]
         unaffordable = sorted([x for x in big_prizes if (x[1] - c_price) > user_budget + 0.01], key=lambda t: t[1])
 
-        # 1) Release remembered target gift once user's realized loss budget covers its net profit cost
-        if saved_target > 0.0 and (saved_target - c_price) <= user_budget + 0.01 and batch_hits == 0:
+        # 1) Release remembered target gift once cooldown cleared and realized loss budget covers its net profit
+        if debt <= 1.0 and saved_target > 0.0 and (saved_target - c_price) <= user_budget + 0.01 and batch_hits == 0:
             matching = [x for x in affordable if x[1] >= saved_target * 0.80]
             if matching:
                 matching.sort(key=lambda t: abs(t[1] - saved_target))
                 chosen_p, chosen_val = matching[0]
-                return chosen_p, 0.0, 0.0, round(max(0.0, chosen_val - c_price * return_frac), 4)
+                hook_cd = round(max(c_price * 4.0, (chosen_val - c_price) * 2.0), 2)
+                return chosen_p, hook_cd, 0.0, round(max(0.0, chosen_val - c_price * return_frac), 4)
 
-        # 2) Fresh hook roll (scales smoothly up as player loses) within user_budget, OR remember nearest target gift
-        loss_steps = max(0.0, (-net_p / c_price) - 1.0) if net_p < -c_price else 0.0
-        eff_bait_chance = min(88.0, bait_chance + loss_steps * 14.0) if (user_budget > 0.0 and net_p < -c_price) else bait_chance
+        # 2) Controlled hook roll within user_budget (respecting lucky_boost, batch_qty, and cooldown debt)
+        boost_bait_mult = max(0.15, 1.0 + lucky_boost / 45.0) if lucky_boost < 0 else min(1.5, 1.0 + lucky_boost / 80.0)
+        budget_steps = min(3.0, max(0.0, (user_budget / max(1.0, c_price)) - 1.0)) if user_budget > 0.0 else 0.0
+        eff_bait_chance = min(38.0, (bait_chance + budget_steps * 4.0) * boost_bait_mult) / (batch_qty ** 0.45)
         if debt <= 1.0 and batch_hits == 0 and user_budget > 0.0 and (secrets.randbelow(1000) / 10.0) < eff_bait_chance:
             if affordable:
                 high_band = [x for x in affordable if (x[1] - c_price) >= min(user_budget * 0.35, c_price * 0.30)]
                 cand = high_band if high_band else affordable
+                pref_exp = 0.65 if lucky_boost < 0 else 1.10
                 cand_w = [
-                    max(1.0, float(p.get("weight") or 10.0)) * ((max(0.25, v - c_price) / max(1.0, user_budget)) ** 1.15)
+                    max(1.0, float(p.get("weight") or 10.0)) * ((max(0.25, v - c_price) / max(1.0, user_budget)) ** pref_exp)
                     for p, v in cand
                 ]
                 pick_b = (secrets.randbelow(1_000_000_000) / 1_000_000_000.0) * sum(cand_w)
@@ -3260,7 +3313,8 @@ def select_case_prize_with_economy(
                         break
                 max_case_val = max((v for _, v in big_prizes), default=0.0)
                 new_t = 0.0 if (saved_target <= 0.0 or chosen_val >= saved_target * 0.80 or saved_target > max_case_val * 1.35) else saved_target
-                return chosen_p, 0.0, new_t, round(max(0.0, chosen_val - c_price * return_frac), 4)
+                hook_cd = round(max(c_price * 4.0, (chosen_val - c_price) * 2.0), 2)
+                return chosen_p, hook_cd, new_t, round(max(0.0, chosen_val - c_price * return_frac), 4)
             elif unaffordable and saved_target <= 0.0 and user_budget >= min(c_price * 0.4, 5.0):
                 saved_target = round(unaffordable[0][1], 4)
 
@@ -3348,6 +3402,7 @@ def fulfill_order_item(
         )
         track_user_daily_activity_stat(cur, uid, topup_rub=est_rub)
         apply_economy_inflow(cur, amt, "TOPUP", uid, source_label)
+        cache_del("real_cashflow_stars")
         credit_referrer_commission(cur, uid, amt, source_label)
         return f"+{fmt_stars(amt)} ⭐ зачислено на баланс!"
     days = -1 if plan_days < 0 else (30 if plan_days >= 30 else 10)
@@ -3356,6 +3411,7 @@ def fulfill_order_item(
     est_stars = stars_from_rub(est_rub, spr)
     track_user_daily_activity_stat(cur, uid, topup_rub=est_rub)
     apply_economy_inflow(cur, float(est_stars), "TOPUP_PREM", uid, source_label)
+    cache_del("real_cashflow_stars")
     credit_referrer_commission(cur, uid, float(est_stars), source_label)
     return "Premium Навсегда активирован!" if days < 0 else f"Premium на {days} дн. активирован!"
 
@@ -4987,9 +5043,10 @@ async def api_cases_open(request: web.Request) -> web.Response:
                     return _json_err(f"Недостаточно ⭐ (нужно {fmt_stars(total_cost)} ⭐)")
 
                 sc_sim = dict(get_sys_config(cur))
+                sc_sim["_batch_qty"] = qty
                 u_sim = dict(u)
                 u_sim["stars_balance"] = bal_before
-                margin_pct_sim = max(1.0, min(50.0, float(sc_sim.get("smart_house_margin_pct") or 25.0)))
+                margin_pct_sim = _effective_smart_margin_pct(sc_sim)
                 smart_on_sim = bool(sc_sim.get("smart_economy_flag", True))
 
                 win_slot = 20
@@ -5044,7 +5101,7 @@ async def api_cases_open(request: web.Request) -> web.Response:
                         cur_u_budget = max(0.0, cur_u_budget + delta_share_sim)
                         u_sim["smart_user_budget_stars"] = round(cur_u_budget, 4)
                         sc_sim["smart_pool_stars"] = max(0.0, float(sc_sim.get("smart_pool_stars") or 0.0) + delta_share_sim)
-                    if drop_econ_val > unit_price * 2.0:
+                    if drop_econ_val > max(unit_price * 1.02, unit_price + 0.25):
                         sc_sim["_batch_big_hits"] = int(sc_sim.get("_batch_big_hits") or 0) + 1
                     u_sim["net_profit_stars"] = float(u_sim.get("net_profit_stars") or 0.0) + step_net
                     u_sim["bait_debt_stars"] = max(
@@ -7550,6 +7607,7 @@ async def api_ma_withdrawal_resolve(request: web.Request) -> web.Response:
                         cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
                         cache_del("inv_liability_stars")
                     apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                    cache_del("real_cashflow_stars")
                     n_body = f"Заявка #{wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) одобрена! {admin_note}".strip()
                     create_notice(cur, uid, "Вывод одобрен", n_body, "SUCCESS")
                     tg_msg = f"<b>Заявка на вывод #{wid} одобрена!</b>\n{html_lib.escape(n_body)}"
@@ -7615,6 +7673,7 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                                 cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
                                 cache_del("inv_liability_stars")
                             apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                            cache_del("real_cashflow_stars")
                             n_body = f"Заявка #{wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) одобрена! {admin_note}".strip()
                             create_notice(cur, uid, "Вывод одобрен", n_body, "SUCCESS")
                             tg_msg = f"<b>Заявка на вывод #{wid} одобрена!</b>\n{html_lib.escape(n_body)}"
@@ -7782,6 +7841,7 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                             ),
                         )
                         apply_economy_outflow(cur, _pay_stars)
+                        cache_del("real_cashflow_stars")
                         n_body = f"По заявке #{_wid} автоматически отправлено {fmt_stars(_pay_stars)} ⭐ (остаток {fmt_stars(rem_s)} ⭐ ждёт очереди)."
                         create_notice(cur, uid_w, f"Частичный авто-вывод #{_wid}", n_body, "SUCCESS")
                         tg_m = f"<b>Частичный авто-вывод по заявке #{_wid}</b>\nОтправлено: {fmt_stars(_pay_stars)} ⭐. Остаток в очереди: {fmt_stars(rem_s)} ⭐."
@@ -7794,6 +7854,7 @@ async def api_ma_withdrawals_bulk_resolve(request: web.Request) -> web.Response:
                             cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
                             cache_del("inv_liability_stars")
                         apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                        cache_del("real_cashflow_stars")
                         n_body = f"Заявка #{_wid} ({w['gift_title'] or fmt_stars(w['stars_amount']) + ' ⭐'}) отправлена автоматически! {note_txt}".strip()
                         create_notice(cur, uid_w, f"Авто-вывод #{_wid}", n_body, "SUCCESS")
                         tg_m = f"<b>Авто-вывод #{_wid} выполнен!</b>\n{html_lib.escape(n_body)}"
@@ -8341,7 +8402,7 @@ async def api_ma_economy_clear(request: web.Request) -> web.Response:
                     set_parts.extend(["economy_reserve_stars = 0", "smart_pool_stars = 0"])
                 if set_parts:
                     cur.execute(f"UPDATE carbonup_system_config SET {', '.join(set_parts)} WHERE cfg_uid = 1", tuple(params))
-                cache_del("sys_config")
+                cache_del("sys_config", "real_cashflow_stars")
                 return _json_ok({
                     "cleared": True,
                     "settings": serialize_settings(get_sys_config(cur)),
@@ -8388,7 +8449,7 @@ async def api_ma_economy_restore(request: web.Request) -> web.Response:
                     ),
                 )
                 cur.execute("DELETE FROM carbonup_economy_ledger_backup")
-                cache_del("sys_config")
+                cache_del("sys_config", "real_cashflow_stars")
                 return _json_ok({
                     "restored": True,
                     "settings": serialize_settings(get_sys_config(cur)),
@@ -8710,6 +8771,7 @@ async def api_web_adm_wd_resolve(request: web.Request) -> web.Response:
                         cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
                         cache_del("inv_liability_stars")
                     apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                    cache_del("real_cashflow_stars")
                     create_notice(cur, uid, "Вывод одобрен", f"Заявка #{wid} одобрена! {note}".strip(), "SUCCESS")
                     tg_msg = f"<b>Вывод #{wid} одобрен!</b> {html_lib.escape(note)}"
                 else:
@@ -8760,6 +8822,7 @@ async def api_web_adm_wd_bulk_resolve(request: web.Request) -> web.Response:
                             cur.execute("UPDATE carbonup_user_inventory SET status='WITHDRAWN', updated_at=%s WHERE id=%s", (ts, w["inventory_id"]))
                             cache_del("inv_liability_stars")
                         apply_economy_outflow(cur, float(w["stars_amount"] or 0.0))
+                        cache_del("real_cashflow_stars")
                         create_notice(cur, uid, "Вывод одобрен", f"Заявка #{wid} одобрена! {note}".strip(), "SUCCESS")
                         tg_msg = f"<b>Вывод #{wid} одобрен!</b> {html_lib.escape(note)}"
                     else:
@@ -8874,6 +8937,7 @@ async function loadPortal(){
       <div class="grid">
         <div class="card"><div style="color:var(--muted)">Игроков</div><div style="font-size:24px;font-weight:900">${k.usersCount}</div><div style="color:var(--gold)">Балансы: ${k.usersStarsSum} ⭐</div></div>
         <div class="card"><div style="color:var(--muted)">Резерв экономики</div><div style="font-size:24px;font-weight:900;color:var(--green)">${s.economyReserve} ⭐</div><div style="color:var(--muted)">Вход ${s.economyTotalIn} / Выход ${s.economyTotalOut}</div></div>
+        <div class="card"><div style="color:var(--muted)">Касса (Пополнено − Выведено)</div><div style="font-size:24px;font-weight:900;color:${Number(s.realCashflowDiffStars||0)>=0?'var(--green)':'#EF4444'}">${Number(s.realCashflowDiffStars||0)>=0?'+':''}${Number(s.realCashflowDiffStars||0)} ⭐</div><div style="color:var(--muted)">Пополнено ${s.realTopupStars||0} / Выведено ${s.realWithdrawStars||0}</div></div>
         <div class="card"><div style="color:var(--muted)">Кейсы / Игры</div><div style="font-size:24px;font-weight:900">${k.casesOpened} / ${k.gamesPlayed}</div><div style="color:var(--cyan)">Оборот игр: ${k.gamesVolume} ⭐</div></div>
         <div class="card"><div style="color:var(--muted)">Ожидают вывода</div><div style="font-size:24px;font-weight:900;color:var(--gold)">${k.pendingWithdrawals}</div><div style="color:var(--muted)">Оплат Stars: ${k.starsPaidCount} (${k.xtrTotal} XTR)</div></div>
       </div>
@@ -13809,9 +13873,16 @@ function renderAdminEconomySub(stage){
     S._admChartFetching = true;
     api('/api/mini-admin/economy/chart?days='+(S.adminEconDays||14)).then(r=>{ S.adminEconChart=r; S._admChartFetching=false; if(S.tab==='admin'&&S.adminSection==='economy') render(); }).catch(()=>{ S._admChartFetching=false; });
   }
+  const diffC = Number(st.realCashflowDiffStars || 0);
+  const diffSign = diffC >= 0 ? '+' : '-';
   stage.innerHTML = adminSubShell('Экономика и курсы', `
     ${_renderEconomyChartCard()}
     <div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.35)">
+      <div class="col" style="gap:6px;padding-bottom:8px;border-bottom:1px dashed var(--border)">
+        <div class="between"><span>Всего пополнено звёзд (только пополнения)</span><b style="color:var(--emerald)">+${fmtStars(st.realTopupStars||0)} зв.</b></div>
+        <div class="between"><span>Всего выведено звёзд (одобренные выводы)</span><b style="color:var(--red)">-${fmtStars(st.realWithdrawStars||0)} зв.</b></div>
+        <div class="between"><span>Разница (${diffC>=0?'в плюсе':'в минусе'})</span><b style="color:${diffC>=0?'#00E676':'#EF4444'}">${diffSign}${fmtStars(Math.abs(diffC))} зв.</b></div>
+      </div>
       <div class="between"><span>Приход (ставки / пополнения)</span><b style="color:var(--emerald)">+${fmtStars(st.economyTotalIn)} зв.</b></div>
       <div class="between"><span>Расход (выигрыши / выводы)</span><b style="color:var(--red)">-${fmtStars(st.economyTotalOut)} зв.</b></div>
       <div class="between"><span>Текущий резерв банка</span><b style="color:var(--gold2)">${fmtStars(st.economyReserve)} зв.</b></div>
