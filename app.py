@@ -952,7 +952,7 @@ PROFILE_COLS = (
     "device_model, device_os, device_shell, last_wifi_ssid, wifi_history_json, privacy_online, "
     "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, joined_stamp, "
     "net_profit_stars, bait_debt_stars, calendar_progress_json, today_topup_rub, today_games_count, today_game_bet_stars, today_stats_date, "
-    "wager_locked_stars, win_hold_buckets_json"
+    "wager_locked_stars, win_hold_buckets_json, smart_user_budget_stars, smart_target_stars"
 )
 PROFILE_COLS_AUTH = f"{PROFILE_COLS}, cipher_key"
 PROFILE_COLS_P = ", ".join(f"p.{c.strip()}" for c in PROFILE_COLS.split(","))
@@ -1507,6 +1507,8 @@ def init_db() -> None:
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS today_stats_date TEXT NOT NULL DEFAULT '';
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS wager_locked_stars DOUBLE PRECISION NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS win_hold_buckets_json TEXT NOT NULL DEFAULT '[]';
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS smart_user_budget_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS smart_target_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
 
             UPDATE carbonup_system_config
             SET gram_rub_rate = 0.45
@@ -2525,6 +2527,8 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "createdAt": int(row.get("joined_stamp") or 0),
         "netProfitStars": floor_quarter(row.get("net_profit_stars") or 0.0),
         "baitDebtStars": floor_quarter(row.get("bait_debt_stars") or 0.0),
+        "smartUserBudgetStars": round(float(row.get("smart_user_budget_stars") or 0.0), 2),
+        "smartTargetStars": round(float(row.get("smart_target_stars") or 0.0), 2),
     }
 
 
@@ -2753,23 +2757,32 @@ def smart_record_round(
     bait_added: float = 0.0,
     source_type: str = "GAME",
     value_won: Optional[float] = None,
+    budget_override: Optional[float] = None,
+    target_override: Optional[float] = None,
 ) -> None:
-    """Updates player net_profit, bait_debt, smart_pool_stars and overall reserve.
-    For cases dropping inventory gifts, `payout` tracks instant cash/Stars outflow
-    (while gift cashflow settles upon sell/withdraw) and `value_won` tracks full drop value
-    so smart_pool_stars and net_profit_stars update immediately without double-counting ledger outflow."""
+    """Updates player net_profit, bait_debt, personal smart_user_budget_stars ((100 - margin)% of losses),
+    smart_target_stars, global smart_pool_stars, and overall reserve."""
     bet_f = max(0.0, float(bet or 0.0))
     pay_f = max(0.0, float(payout or 0.0))
     val_f = max(0.0, float(pay_f if value_won is None else (value_won or 0.0)))
     apply_economy_net(cur, bet_f, pay_f, source_type, uid)
     net = round(val_f - bet_f, 2)
     margin_pct = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
+    return_frac = (100.0 - margin_pct) / 100.0
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
     pool_delta = 0.0
+    budget_delta = 0.0
+    is_big_or_bait = bool(smart_on and (float(bait_added or 0.0) > 0.0 or (bet_f > 0.0 and val_f > max(bet_f * 1.25, bet_f + 1.0))))
     if smart_on:
-        if net < 0:
+        if is_big_or_bait:
+            budget_delta = -round(val_f, 4)
+        elif net < 0:
             loss = abs(net)
-            pool_delta = round(loss * ((100.0 - margin_pct) / 100.0), 2)
+            budget_delta = round(loss * return_frac, 4)
+        elif net > 0:
+            budget_delta = -round(net, 4)
+        if net < 0:
+            pool_delta = round(abs(net) * return_frac, 2)
         elif net > 0:
             pool_delta = -round(net, 2)
     if pool_delta != 0.0:
@@ -2778,13 +2791,38 @@ def smart_record_round(
             (pool_delta,),
         )
         _bump_cached_economy(0.0, 0.0, pool_delta)
-    cur.execute(
-        """UPDATE carbonup_profiles
-        SET net_profit_stars = net_profit_stars + %s,
-            bait_debt_stars = GREATEST(0, bait_debt_stars + %s - %s)
-        WHERE rec_uid = %s""",
-        (net, max(0.0, float(bait_added or 0.0)), max(0.0, -net) if net < 0 else 0.0, uid),
-    )
+
+    debt_add = max(0.0, float(bait_added or 0.0))
+    debt_pay = max(0.0, -net) if net < 0 else 0.0
+    if budget_override is not None and target_override is not None:
+        cur.execute(
+            """UPDATE carbonup_profiles
+            SET net_profit_stars = net_profit_stars + %s,
+                bait_debt_stars = GREATEST(0, bait_debt_stars + %s - %s),
+                smart_user_budget_stars = %s,
+                smart_target_stars = %s
+            WHERE rec_uid = %s""",
+            (net, debt_add, debt_pay, max(0.0, round(float(budget_override), 4)), max(0.0, round(float(target_override), 4)), uid),
+        )
+    elif target_override is not None:
+        cur.execute(
+            """UPDATE carbonup_profiles
+            SET net_profit_stars = net_profit_stars + %s,
+                bait_debt_stars = GREATEST(0, bait_debt_stars + %s - %s),
+                smart_user_budget_stars = GREATEST(0, smart_user_budget_stars + %s),
+                smart_target_stars = %s
+            WHERE rec_uid = %s""",
+            (net, debt_add, debt_pay, budget_delta, max(0.0, round(float(target_override), 4)), uid),
+        )
+    else:
+        cur.execute(
+            """UPDATE carbonup_profiles
+            SET net_profit_stars = net_profit_stars + %s,
+                bait_debt_stars = GREATEST(0, bait_debt_stars + %s - %s),
+                smart_user_budget_stars = GREATEST(0, smart_user_budget_stars + %s)
+            WHERE rec_uid = %s""",
+            (net, debt_add, debt_pay, budget_delta, uid),
+        )
 
 
 def smart_compute_game_adjust(
@@ -2793,8 +2831,10 @@ def smart_compute_game_adjust(
     base_prob: float,
     raw_mult: float,
     sys_cfg: dict[str, Any],
+    allow_bait: bool = True,
 ) -> tuple[float, float]:
-    """Adjusts win probability using lucky_win_boost_pct (-50..+50), reserve guard, and Smart Economy."""
+    """Adjusts win probability using lucky_win_boost_pct (-50..+50), reserve guard,
+    strict per-user (100 - margin)% loss budget, and zero bait above x2.0."""
     bet_f = max(0.25, float(bet or 0.25))
     mult_f = max(1.01, float(raw_mult or 1.01))
     boost_pct = max(-50.0, min(50.0, float(sys_cfg.get("lucky_win_boost_pct") or 0.0)))
@@ -2822,47 +2862,55 @@ def smart_compute_game_adjust(
     if bool(sys_cfg.get("smart_economy_flag", True)):
         smart_margin = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
         smart_pool = max(0.0, float(sys_cfg.get("smart_pool_stars") or 0.0))
-        p *= max(0.50, 1.0 - (smart_margin / 100.0) * 0.40)
+        p *= max(0.45, 1.0 - (smart_margin / 100.0) * 0.45)
         if profit_need > smart_pool + max(bet_f * 0.5, 5.0):
             if mult_f >= 4.0:
-                pool_ratio = max(0.08, smart_pool / max(1.0, profit_need))
-                p *= min(0.28, pool_ratio * 0.45)
+                pool_ratio = max(0.05, smart_pool / max(1.0, profit_need))
+                p *= min(0.24, pool_ratio * 0.40)
+            elif mult_f > 2.001:
+                p *= 0.45
             else:
-                p *= 0.62
+                p *= 0.78
 
         if u_row is not None:
-            spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
-            bal = float(u_row.get("stars_balance") or 0.0)
             net_p = float(u_row.get("net_profit_stars") or 0.0)
             debt = float(u_row.get("bait_debt_stars") or 0.0)
+            user_budget = max(0.0, float(u_row.get("smart_user_budget_stars") or 0.0))
             bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
-            cap_100 = float(stars_from_rub(100.0, spr))
-            cap_70 = float(stars_from_rub(70.0, spr))
+
+            # Strictly lock big multipliers (>2x) unless funded by this user's own (100 - margin)% loss budget
+            if mult_f > 2.001:
+                if pot_win > user_budget + 0.01:
+                    if user_budget <= 0.01:
+                        p *= (0.025 if mult_f >= 5.0 else 0.06)
+                    else:
+                        b_ratio = max(0.03, user_budget / max(1.0, pot_win))
+                        p *= min(0.30, b_ratio * 0.40)
             if debt > 1.0:
-                if mult_f >= 3.0 or pot_win > max(bet_f * 1.4, stars_from_rub(25.0, spr)):
-                    p *= 0.20
+                if mult_f > 2.001 or pot_win > bet_f * 1.4:
+                    p *= 0.18
                 else:
-                    p *= 0.52
+                    p *= 0.55
             elif net_p > 0:
                 profit_ratio = min(5.0, net_p / max(1.0, bet_f))
-                if mult_f >= 4.0:
-                    p *= max(0.14, 0.48 - 0.07 * profit_ratio)
+                if mult_f > 2.001:
+                    p *= max(0.10, 0.42 - 0.07 * profit_ratio)
                 else:
-                    p *= max(0.32, 0.76 - 0.08 * profit_ratio)
-            else:
-                if net_p < -bet_f * 2.0 and smart_pool > profit_need * 1.5 and mult_f <= 3.5:
+                    p *= max(0.38, 0.80 - 0.08 * profit_ratio)
+            elif mult_f <= 2.001:
+                # Zero bait above x2.0; for <=x2.0 bait only fires within this user's realized loss budget
+                if net_p < -bet_f * 2.0 and user_budget >= pot_win:
                     p *= 1.15
                 if (
-                    mult_f <= 2.5
+                    allow_bait
+                    and mult_f <= 2.001
                     and float(base_prob) >= 0.25
-                    and smart_pool >= profit_need * 0.5
-                    and bal + pot_win <= cap_100
-                    and pot_win <= cap_70
+                    and user_budget >= pot_win - 0.01
                     and (secrets.randbelow(1000) / 10.0) < bait_chance
                 ):
-                    p = min(0.85, max(p, float(base_prob) * 1.25))
+                    p = min(0.84, max(p, float(base_prob) * 1.22))
                     bait_excess = round(max(0.0, pot_win - bet_f), 2)
-    return max(0.0005, min(0.92, p)), bait_excess
+    return max(0.0001, min(0.92, p)), bait_excess
 
 
 def _compute_case_weights(
@@ -2872,8 +2920,9 @@ def _compute_case_weights(
     u_row: Optional[dict[str, Any]] = None,
     apply_bait: bool = True,
 ) -> tuple[list[float], bool]:
-    """Computes economy-governed drop weights so a case respects house edge, smart pool,
-    effective reserve (net of held inventory), and can never exceed target EV/RTP."""
+    """Computes economy-governed drop weights so a case respects house edge,
+    per-user (100 - margin)% loss budget, effective reserve (net of held inventory),
+    and mathematical EV/RTP cap."""
     c_price = max(0.25, float(case_price or 0.25))
     reserve = get_effective_economy_reserve(sys_cfg)
     min_res = max(0.0, float(sys_cfg.get("min_reserve_stars") or 250.0))
@@ -2883,7 +2932,6 @@ def _compute_case_weights(
     smart_on = bool(sys_cfg.get("smart_economy_flag", True))
     smart_margin = max(1.0, min(50.0, float(sys_cfg.get("smart_house_margin_pct") or 25.0)))
     smart_pool = max(0.0, float(sys_cfg.get("smart_pool_stars") or 0.0))
-    spr = max(0.0001, float(sys_cfg.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
 
     avail_headroom = max(0.0, (reserve + c_price) - min_res)
     strict_cap = max(c_price * 1.5, avail_headroom * max_ratio)
@@ -2892,22 +2940,20 @@ def _compute_case_weights(
     n_p = len(sorted_by_val)
     rank_by_id = {id(p): idx for idx, p in enumerate(sorted_by_val)}
 
-    bal = float((u_row or {}).get("stars_balance") or 0.0) if u_row else 0.0
     net_p = float((u_row or {}).get("net_profit_stars") or 0.0) if u_row else 0.0
     debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
+    user_budget = max(0.0, float((u_row or {}).get("smart_user_budget_stars") or 0.0)) if u_row else 0.0
     bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
+    small_win_cap = max(c_price * 1.25, c_price + 1.0)
     bait_trigger = bool(
         apply_bait
         and smart_on
         and u_row is not None
         and debt <= 1.0
-        and bal <= float(stars_from_rub(30.0, spr))
+        and user_budget > 0.0
         and (secrets.randbelow(1000) / 10.0) < bait_chance
     )
-    cap_100 = float(stars_from_rub(100.0, spr))
-    cap_70 = float(stars_from_rub(70.0, spr))
 
-    # Target RTP governor (strictly < 100% house-profitable)
     eff_edge = max(house_edge, smart_margin * 0.65 if smart_on else house_edge)
     base_rtp = max(0.35, min(0.95, 1.0 - eff_edge / 100.0))
     if lucky_boost < 0:
@@ -2920,7 +2966,7 @@ def _compute_case_weights(
             target_rtp *= 0.65
         elif net_p > c_price * 2.5:
             target_rtp *= max(0.55, 0.85 - min(0.30, (net_p / max(1.0, c_price * 10.0)) * 0.30))
-        elif net_p < -c_price * 2.0 and smart_pool > c_price:
+        elif net_p < -c_price * 2.0 and user_budget > c_price:
             target_rtp = min(0.94, target_rtp * 1.05)
 
     batch_hits = int(sys_cfg.get("_batch_big_hits") or 0)
@@ -2933,8 +2979,16 @@ def _compute_case_weights(
     target_ev = c_price * target_rtp
 
     vals = [max(0.0, float(p.get("stars_value") or 0.0)) for p in prizes]
+    min_val = min(vals) if vals else 0.0
+    has_small_or_affordable = any(v <= small_win_cap or v <= user_budget + 0.01 for v in vals)
+
     weights: list[float] = []
     for p, val in zip(prizes, vals):
+        if smart_on and u_row is not None and val > small_win_cap and val > user_budget + 0.01:
+            if has_small_or_affordable or val > min_val * 1.05:
+                weights.append(0.0)
+                continue
+
         w = max(1.0, float(p.get("weight") or 100))
         rank = rank_by_id.get(id(p), 0)
         rank_ratio = (rank / max(1, n_p - 1)) if n_p > 1 else 1.0
@@ -2954,35 +3008,28 @@ def _compute_case_weights(
             w = max(0.001, w * max(0.10, 1.0 - (house_edge / 100.0) * 1.5))
 
         if smart_on:
-            if profit_need > smart_pool + max(c_price * 0.5, 5.0) and val > c_price * 1.6:
+            if profit_need > smart_pool + max(c_price * 0.5, 5.0) and val > c_price * 1.6 and (u_row is None or val > user_budget + 0.01):
                 pool_r = max(0.001, smart_pool / max(1.0, profit_need))
                 if val >= c_price * 5.0:
                     w = max(0.0001, w * min(0.08, pool_r * 0.20))
                 else:
                     w = max(0.001, w * min(0.40, pool_r * 0.65))
             if u_row is not None:
-                if debt > 1.0 and val > c_price * 1.1:
-                    w = max(0.0005, w * 0.20)
-                elif (
-                    bait_trigger
-                    and val > c_price
-                    and val <= cap_70
-                    and (bal + val) <= cap_100
-                    and profit_need <= smart_pool + c_price
-                ):
-                    w *= 2.2
+                if debt > 1.0 and val > small_win_cap:
+                    w = max(0.0005, w * 0.15)
+                elif bait_trigger and val > small_win_cap and val <= user_budget + 0.01:
+                    w *= 2.4
                 elif net_p > c_price * 2.5 and val > c_price * 1.4:
                     cut = max(0.15, 0.55 - min(0.35, net_p / max(1.0, c_price * 15.0)))
                     w = max(0.001, w * cut)
         weights.append(max(0.00001, w))
 
-    # Hard Mathematical EV / RTP Cap
-    min_val = min(vals) if vals else 0.0
-    if min_val >= target_ev:
-        # Case misconfigured so every item costs >= target EV (e.g. min drop 620 in 600 case):
-        # Concentrate 99.999%+ onto cheapest item(s) to stop bleeding expensive jackpots.
-        thr = min_val * 1.05
-        weights = [w if v <= thr else w * 1e-6 for w, v in zip(weights, vals)]
+    # Hard Mathematical EV / RTP Cap over active non-zero weights
+    active_vals = [v for v, w in zip(vals, weights) if w > 0.0]
+    active_min = min(active_vals) if active_vals else min_val
+    if active_min >= target_ev:
+        thr = active_min * 1.05
+        weights = [0.0 if w <= 0.0 else (w if v <= thr else w * 1e-6) for w, v in zip(weights, vals)]
     else:
         total_w0 = sum(weights)
         ev0 = (sum(w * v for w, v in zip(weights, vals)) / total_w0) if total_w0 > 0 else 0.0
@@ -2993,9 +3040,12 @@ def _compute_case_weights(
             ]
 
             def _ev_at(k_scale: float) -> tuple[float, list[float]]:
-                ks = [w if v <= target_ev else max(1e-9, w * (k_scale ** ex)) for w, v, ex in zip(weights, vals, expos)]
+                ks = [
+                    0.0 if w <= 0.0 else (w if v <= target_ev else max(1e-9, w * (k_scale ** ex)))
+                    for w, v, ex in zip(weights, vals, expos)
+                ]
                 sw = sum(ks)
-                return ((sum(x * v for x, v in zip(ks, vals)) / sw) if sw > 0 else min_val), ks
+                return ((sum(x * v for x, v in zip(ks, vals)) / sw) if sw > 0 else active_min), ks
 
             lo, hi = 0.0, 1.0
             best_w = weights
@@ -3019,24 +3069,81 @@ def select_case_prize_with_economy(
     case_price: float,
     sys_cfg: dict[str, Any],
     u_row: Optional[dict[str, Any]] = None,
-) -> tuple[dict[str, Any], float]:
-    """Selects drop with rank-stepped -50..+50 boost, house-edge, reserve protection,
-    Smart Economy, and exact mathematical EV/RTP cap."""
+) -> tuple[dict[str, Any], float, float, float]:
+    """Selects drop enforcing per-user (100 - margin)% loss budget, pending target-gift memory
+    when budget is not yet enough, and exact EV/RTP cap on normal rolls.
+    Returns (chosen_prize, bait_excess, new_target_stars, budget_spent)."""
     if not prizes:
         raise ValueError("Case has no prizes")
-    weights, bait_trigger = _compute_case_weights(prizes, case_price, sys_cfg, u_row, apply_bait=True)
+    c_price = max(0.25, float(case_price or 0.25))
+    smart_on = bool(sys_cfg.get("smart_economy_flag", True))
+    small_win_cap = max(c_price * 1.25, c_price + 1.0)
+    user_budget = max(0.0, float((u_row or {}).get("smart_user_budget_stars") or 0.0)) if u_row else 0.0
+    saved_target = max(0.0, float((u_row or {}).get("smart_target_stars") or 0.0)) if u_row else 0.0
+    debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
+    bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
+    batch_hits = int(sys_cfg.get("_batch_big_hits") or 0)
+
+    if smart_on and u_row is not None:
+        big_prizes = [
+            (p, max(0.0, float(p.get("stars_value") or 0.0)))
+            for p in prizes
+            if max(0.0, float(p.get("stars_value") or 0.0)) > small_win_cap
+        ]
+        affordable = [x for x in big_prizes if x[1] <= user_budget + 0.01]
+        unaffordable = sorted([x for x in big_prizes if x[1] > user_budget + 0.01], key=lambda t: t[1])
+
+        # 1) Release remembered target gift once user's realized loss budget covers it
+        if saved_target > 0.0 and user_budget >= saved_target - 0.01 and batch_hits == 0:
+            matching = [x for x in affordable if x[1] >= saved_target * 0.80]
+            if matching:
+                matching.sort(key=lambda t: abs(t[1] - saved_target))
+                chosen_p, chosen_val = matching[0]
+                bait_ex = round(max(0.0, chosen_val - c_price), 2)
+                return chosen_p, bait_ex, 0.0, round(chosen_val, 4)
+
+        # 2) Fresh bait roll: drop within user_budget OR remember nearest target gift and wait
+        if debt <= 1.0 and batch_hits == 0 and (secrets.randbelow(1000) / 10.0) < bait_chance:
+            if affordable:
+                high_band = [x for x in affordable if x[1] >= user_budget * 0.45]
+                cand = high_band if high_band else affordable
+                cand_w = [max(1.0, float(p.get("weight") or 10.0)) * ((v / max(1.0, user_budget)) ** 1.15) for p, v in cand]
+                pick_b = (secrets.randbelow(1_000_000_000) / 1_000_000_000.0) * sum(cand_w)
+                acc_b = 0.0
+                chosen_p, chosen_val = cand[-1]
+                for (cp, cv), cw in zip(cand, cand_w):
+                    acc_b += cw
+                    if pick_b <= acc_b:
+                        chosen_p, chosen_val = cp, cv
+                        break
+                new_t = 0.0 if (saved_target <= 0.0 or chosen_val >= saved_target * 0.80) else saved_target
+                bait_ex = round(max(0.0, chosen_val - c_price), 2)
+                return chosen_p, bait_ex, new_t, round(chosen_val, 4)
+            elif unaffordable and saved_target <= 0.0 and user_budget >= min(c_price * 0.5, 5.0):
+                saved_target = round(unaffordable[0][1], 4)
+
+    weights, bait_trigger = _compute_case_weights(prizes, c_price, sys_cfg, u_row, apply_bait=False)
     total_w = sum(weights)
+    if total_w <= 0.0:
+        cheapest = min(prizes, key=lambda p: float(p.get("stars_value") or 0.0))
+        c_val = float(cheapest.get("stars_value") or 0.0)
+        b_spent = round(c_val, 4) if (smart_on and c_val > small_win_cap) else 0.0
+        return cheapest, 0.0, saved_target, b_spent
     pick = secrets.randbelow(1_000_000_000) / 1_000_000_000.0 * total_w
     acc = 0.0
     chosen = prizes[-1]
     for p, w in zip(prizes, weights):
+        if w <= 0.0:
+            continue
         acc += w
         if pick <= acc:
             chosen = p
             break
     chosen_val = float(chosen.get("stars_value") or 0.0)
-    bait_excess = round(max(0.0, chosen_val - case_price), 2) if (bait_trigger and chosen_val > case_price) else 0.0
-    return chosen, bait_excess
+    b_spent = round(chosen_val, 4) if (smart_on and chosen_val > small_win_cap) else 0.0
+    next_t = 0.0 if (saved_target > 0.0 and chosen_val > small_win_cap and chosen_val >= saved_target * 0.80) else saved_target
+    bait_excess = round(max(0.0, chosen_val - c_price), 2) if (bait_trigger and chosen_val > c_price) else 0.0
+    return chosen, bait_excess, next_t, b_spent
 
 
 def grant_premium_days(cur, uid: int, days: int) -> None:
@@ -4738,6 +4845,7 @@ async def api_cases_open(request: web.Request) -> web.Response:
 
                 sc_sim = dict(get_sys_config(cur))
                 u_sim = dict(u)
+                u_sim["stars_balance"] = bal_before
                 margin_pct_sim = max(1.0, min(50.0, float(sc_sim.get("smart_house_margin_pct") or 25.0)))
                 smart_on_sim = bool(sc_sim.get("smart_economy_flag", True))
 
@@ -4755,8 +4863,9 @@ async def api_cases_open(request: web.Request) -> web.Response:
 
                 for _ in range(qty):
                     sc_sim["economy_reserve_stars"] = float(sc_sim.get("economy_reserve_stars") or 0.0) + unit_price
-                    won, bait_ex = select_case_prize_with_economy(prizes, unit_price, sc_sim, u_sim)
+                    won, bait_ex, step_new_target, step_budget_spent = select_case_prize_with_economy(prizes, unit_price, sc_sim, u_sim)
                     bait_total += bait_ex
+                    u_sim["smart_target_stars"] = step_new_target
                     ptype = won["prize_type"]
                     sval = floor_quarter(won.get("stars_value") or 0.0)
                     won_list.append(won)
@@ -4786,6 +4895,14 @@ async def api_cases_open(request: web.Request) -> web.Response:
                         })
                     step_net = round(drop_econ_val - unit_price, 2)
                     if smart_on_sim:
+                        cur_u_budget = max(0.0, float(u_sim.get("smart_user_budget_stars") or 0.0))
+                        if step_budget_spent > 0.0:
+                            cur_u_budget = max(0.0, cur_u_budget - step_budget_spent)
+                        elif step_net < 0:
+                            cur_u_budget += abs(step_net) * ((100.0 - margin_pct_sim) / 100.0)
+                        elif step_net > 0:
+                            cur_u_budget = max(0.0, cur_u_budget - step_net)
+                        u_sim["smart_user_budget_stars"] = round(cur_u_budget, 4)
                         if step_net < 0:
                             sc_sim["smart_pool_stars"] = float(sc_sim.get("smart_pool_stars") or 0.0) + abs(step_net) * ((100.0 - margin_pct_sim) / 100.0)
                         elif step_net > 0:
@@ -4881,6 +4998,8 @@ async def api_cases_open(request: web.Request) -> web.Response:
                     bait_total,
                     source_type="CASE",
                     value_won=total_value_won,
+                    budget_override=float(u_sim.get("smart_user_budget_stars") or 0.0),
+                    target_override=float(u_sim.get("smart_target_stars") or 0.0),
                 )
                 if inv_raw_items:
                     cache_del("inv_liability_stars")
@@ -6126,16 +6245,15 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                 min_res = float(sc.get("min_reserve_stars") or 250.0)
                 lucky_boost = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
                 smart_on = bool(sc.get("smart_economy_flag", True))
-                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
                 net_p = float(u.get("net_profit_stars") or 0.0)
                 debt = float(u.get("bait_debt_stars") or 0.0)
                 bal = float(u.get("stars_balance") or 0.0)
+                user_budget = max(0.0, float(u.get("smart_user_budget_stars") or 0.0))
                 bait_chance = max(0.0, min(80.0, float(sc.get("smart_bait_chance_pct") or 20.0)))
                 bait_trigger = bool(
-                    smart_on and debt <= 1.0 and bal <= float(stars_from_rub(35.0, spr))
+                    smart_on and debt <= 1.0 and user_budget >= bet * 1.2
                     and (secrets.randbelow(1000) / 10.0) < bait_chance
                 )
-                cap_70 = float(stars_from_rub(70.0, spr))
                 max_m = max(sectors) or 1.0
                 weights = []
                 for m in sectors:
@@ -6155,10 +6273,13 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                         elif m >= 3.0:
                             w *= 0.58
                         if smart_on:
-                            if debt > 1.0 and m > 1.3:
+                            pot_win_m = bet * m
+                            if m > 2.001 and pot_win_m > user_budget + 0.01:
+                                w *= 0.05 if user_budget <= 0.01 else max(0.05, min(0.28, (user_budget / max(1.0, pot_win_m)) * 0.35))
+                            elif debt > 1.0 and m > 1.3:
                                 w *= 0.35
-                            elif bait_trigger and m > 1.0 and (bet * m) <= cap_70:
-                                w *= 2.2
+                            elif bait_trigger and 1.0 < m <= 2.001 and pot_win_m <= user_budget + 0.01:
+                                w *= 2.1
                             elif net_p > bet * 3.0 and m > 1.5:
                                 w *= 0.60
                     weights.append(max(0.5, w))
@@ -6172,7 +6293,7 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                         break
                 mult = float(sectors[s_idx])
                 payout = floor_quarter(bet * mult)
-                bait_ex = floor_quarter(max(0.0, payout - bet)) if (bait_trigger and payout > bet) else 0.0
+                bait_ex = floor_quarter(max(0.0, payout - bet)) if (bait_trigger and 1.0 < mult <= 2.001 and payout > bet) else 0.0
                 smart_record_round(cur, uid, bet, payout, sc, bait_ex)
                 track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 ts = now_ms()
@@ -6215,7 +6336,8 @@ async def api_game_upgrader_play(request: web.Request) -> web.Response:
                     base_prob *= 0.80
                 elif mult >= 5.0:
                     base_prob *= 0.88
-                win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc)
+                # Strictly zero bait chance in Upgrader above x2.0
+                win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc, allow_bait=(mult <= 2.0))
                 roll = secrets.randbelow(100_000) / 100_000.0
                 won = roll < win_prob
 
@@ -6447,12 +6569,12 @@ async def api_game_crash_start(request: web.Request) -> web.Response:
                 edge = max(2.0, min(30.0, float(g["house_edge_pct"] or 8.0)))
                 boost_pct = max(-50.0, min(50.0, float(sc.get("lucky_win_boost_pct") or 0.0)))
                 smart_on = bool(sc.get("smart_economy_flag", True))
-                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
                 debt = float(u.get("bait_debt_stars") or 0.0)
                 net_p = float(u.get("net_profit_stars") or 0.0)
                 bal = float(u.get("stars_balance") or 0.0)
+                user_budget = max(0.0, float(u.get("smart_user_budget_stars") or 0.0))
                 bait_chance = max(0.0, min(80.0, float(sc.get("smart_bait_chance_pct") or 20.0)))
-                bait_trigger = bool(smart_on and debt <= 1.0 and bal <= float(stars_from_rub(30.0, spr)) and (secrets.randbelow(1000) / 10.0) < bait_chance)
+                bait_trigger = bool(smart_on and debt <= 1.0 and user_budget >= bet * 1.25 and (secrets.randbelow(1000) / 10.0) < bait_chance)
 
                 u_rand = (secrets.randbelow(999_999) + 1) / 1_000_000.0
                 scale = max(0.45, 1.0 + (boost_pct / 100.0) * 0.7)
@@ -6465,10 +6587,13 @@ async def api_game_crash_start(request: web.Request) -> web.Response:
                     if debt > 1.0:
                         crash_pt = round(min(crash_pt, 1.05 + secrets.randbelow(45) / 100.0), 2)
                     elif bait_trigger:
-                        cap_mult = max(1.4, float(stars_from_rub(70.0, spr)) / max(1.0, bet))
-                        crash_pt = round(max(1.35, min(crash_pt, cap_mult)), 2)
+                        cap_mult = min(2.0, max(1.25, user_budget / max(0.25, bet)))
+                        crash_pt = round(max(1.25, min(crash_pt, cap_mult)), 2)
                     elif net_p > bet * 3.0:
-                        crash_pt = round(min(crash_pt, 1.65), 2)
+                        crash_pt = round(min(crash_pt, 1.55), 2)
+                    elif bet * crash_pt > max(bet * 2.0, user_budget):
+                        max_allowed = max(1.45, user_budget / max(0.25, bet))
+                        crash_pt = round(min(crash_pt, max_allowed), 2)
                 ts = now_ms()
                 state = {"crashAt": crash_pt, "startedAt": ts, "baitEligible": bait_trigger}
                 cur.execute(
@@ -7970,6 +8095,44 @@ async def api_ma_economy_chart(request: web.Request) -> web.Response:
     return await run_db(_work)
 
 
+async def api_ma_economy_clear(request: web.Request) -> web.Response:
+    b = safe_json_loads(await request.text(), {})
+    reset_totals = bool(b.get("resetTotals", True))
+    days = max(3, min(30, int(b.get("days") or 14)))
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                u = _require_auth(request, cur)
+                _require_admin_perm(u, "manageEconomy")
+                cur.execute("DELETE FROM carbonup_economy_ledger")
+                if reset_totals:
+                    cur.execute(
+                        "UPDATE carbonup_system_config SET economy_total_in_stars = 0, economy_total_out_stars = 0 WHERE cfg_uid = 1"
+                    )
+                cache_del("sys_config")
+                now_dt = datetime.fromtimestamp(time.time() + 3 * 3600, tz=timezone.utc)
+                from datetime import timedelta
+                points = []
+                for i in range(days - 1, -1, -1):
+                    d_str = (now_dt - timedelta(days=i)).strftime("%Y-%m-%d")
+                    points.append({
+                        "date": d_str,
+                        "label": d_str[8:10] + "." + d_str[5:7],
+                        "inflow": 0.0,
+                        "outflow": 0.0,
+                        "net": 0.0,
+                        "events": 0,
+                    })
+                return _json_ok({
+                    "cleared": True,
+                    "settings": serialize_settings(get_sys_config(cur)),
+                    "chart": {"days": days, "points": points, "recent": []},
+                })
+
+    return await run_db(_work)
+
+
 async def api_ma_reset_superadmin(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     uname = str(b.get("username") or "").strip()[:40]
@@ -8547,7 +8710,8 @@ body.light-theme{
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;min-width:0}
 html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--void);color:var(--txt);
-  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Inter,sans-serif;font-size:14px}
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Inter,sans-serif;font-size:14px;
+  transition:background-color .28s ease,color .22s ease}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer;border:none;background:none}
 a{color:var(--cyan);text-decoration:none}
@@ -8656,7 +8820,8 @@ body.light-theme.glass-on .gcard{background:rgba(255,255,255,.84);border:1px sol
 .inp-lbl{font-size:11.5px;font-weight:700;color:var(--txt2);margin:2px 0 3px 2px;display:block}
 .field-col{display:flex;flex-direction:column;gap:2px;min-width:0}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;font-size:12px;font-weight:600;
-  background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--txt2);white-space:nowrap;transition:all .18s;flex-shrink:0}
+  background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--txt2);white-space:nowrap;transition:transform .18s cubic-bezier(.34,1.5,.64,1),background-color .22s ease,border-color .22s ease,color .22s ease,box-shadow .22s ease;flex-shrink:0}
+.chip:active{transform:scale(.94)}
 .chip.active{background:rgba(34,211,238,.18);border-color:var(--cyan);color:var(--cyan)}
 .badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:8px;font-size:10.5px;font-weight:800;white-space:nowrap}
 .b-admin{background:rgba(239,68,68,.24);color:#FCA5A5;border:1px solid rgba(239,68,68,.55)}
@@ -8668,11 +8833,12 @@ body.light-theme.glass-on .gcard{background:rgba(255,255,255,.84);border:1px sol
 .b-cyan{background:rgba(34,211,238,.18);color:#22D3EE;border:1px solid rgba(34,211,238,.45)}
 .b-purple{background:rgba(167,139,250,.2);color:#C4B5FD;border:1px solid rgba(167,139,250,.45)}
 
-.seg-box{position:relative;display:flex;background:var(--obsidian);padding:4px;border-radius:16px;border:1px solid var(--border);overflow:hidden}
+.seg-box{position:relative;display:flex;background:var(--obsidian);padding:4px;border-radius:16px;border:1px solid var(--border);overflow:hidden;touch-action:manipulation}
 .seg-thumb{position:absolute;top:4px;bottom:4px;left:4px;border-radius:12px;background:rgba(34,211,238,.18);
-  border:1px solid rgba(34,211,238,.5);transition:transform .32s cubic-bezier(.34,1.35,.64,1);pointer-events:none}
+  border:1px solid rgba(34,211,238,.5);box-shadow:0 2px 12px rgba(34,211,238,.14);transition:transform .28s cubic-bezier(.34,1.35,.64,1);will-change:transform;pointer-events:none}
 .seg-btn{position:relative;z-index:1;flex:1;min-height:34px;border-radius:12px;font-size:12.5px;font-weight:700;color:var(--txt2);
-  display:flex;align-items:center;justify-content:center;gap:5px;transition:color .2s}
+  display:flex;align-items:center;justify-content:center;gap:5px;transition:color .22s ease,transform .16s ease}
+.seg-btn:active{transform:scale(.96)}
 .seg-btn.active{color:var(--cyan)}
 
 .bottom-bar-wrap{position:fixed;left:12px;right:12px;bottom:calc(10px + var(--safe-b));z-index:40;pointer-events:none}
@@ -8735,13 +8901,17 @@ body.glass-on .support-aurora{display:block}
 .support-aurora .sup-orb.o2{width:82vw;height:82vw;max-width:460px;max-height:460px;right:-16vw;bottom:-10vh;background:radial-gradient(circle,var(--st-c2),transparent 70%)}
 .support-fs > :not(.support-aurora){position:relative;z-index:1}
 
-/* Click-only Toggle Switch & Range Sliders */
-.tg-sw{position:relative;display:inline-flex;align-items:center;width:52px;height:30px;flex-shrink:0;cursor:pointer;user-select:none}
+/* Click-only Toggle Switch with fluid knob transition (no drag/slider) */
+.tg-sw{position:relative;display:inline-flex;align-items:center;width:52px;height:30px;flex-shrink:0;cursor:pointer;user-select:none;touch-action:manipulation}
 .tg-sw input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:2}
-.tg-sw-track{position:relative;width:52px;height:30px;border-radius:999px;background:rgba(148,163,184,.24);border:1px solid var(--border);transition:background .22s,border-color .22s}
-.tg-sw-knob{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .24s cubic-bezier(.34,1.5,.64,1)}
-.tg-sw input:checked + .tg-sw-track{background:linear-gradient(135deg,#22D3EE,#38BDF8);border-color:rgba(34,211,238,.82)}
-.tg-sw input:checked + .tg-sw-track .tg-sw-knob{transform:translateX(22px);background:#04101B}
+.tg-sw-track{position:relative;width:52px;height:30px;border-radius:999px;background-color:rgba(148,163,184,.26);border:1px solid var(--border);overflow:hidden;transition:border-color .26s ease,background-color .26s ease,box-shadow .26s ease}
+.tg-sw-track::after{content:"";position:absolute;inset:0;border-radius:999px;background:linear-gradient(135deg,#22D3EE,#38BDF8);opacity:0;transition:opacity .26s ease;pointer-events:none}
+.tg-sw-knob{position:absolute;z-index:1;top:3px;left:3px;width:22px;height:22px;border-radius:999px;background-color:#FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .28s cubic-bezier(.34,1.52,.64,1),width .18s ease,background-color .22s ease,box-shadow .22s ease}
+.tg-sw:active .tg-sw-knob{width:26px}
+.tg-sw input:checked + .tg-sw-track{border-color:rgba(34,211,238,.85);box-shadow:0 0 12px rgba(34,211,238,.25)}
+.tg-sw input:checked + .tg-sw-track::after{opacity:1}
+.tg-sw input:checked + .tg-sw-track .tg-sw-knob{transform:translateX(22px);background-color:#04101B}
+.tg-sw:active input:checked + .tg-sw-track .tg-sw-knob{transform:translateX(18px)}
 
 .ios-file-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .ios-file-inp{position:absolute;inset:0;width:100%;height:100%;opacity:0.001;font-size:16px;margin:0;padding:0;cursor:pointer;z-index:2}
@@ -9391,6 +9561,21 @@ function applyFloatingMode(){
   document.body.classList.remove('floating-on');
 }
 function bindFloatingInteractiveControls(){ }
+function animateSegSwitch(btnEl, idx, onAfter, delayMs=240){
+  try{
+    const box = btnEl && btnEl.closest ? btnEl.closest('.seg-box') : null;
+    if (box){
+      const th = box.querySelector('.seg-thumb');
+      if (th) th.style.transform = `translateX(${idx*100}%)`;
+      const btns = Array.from(box.querySelectorAll('.seg-btn'));
+      btns.forEach((b, i)=>b.classList.toggle('active', b === btnEl || i === idx));
+    }
+  }catch(_){}
+  if (typeof onAfter === 'function'){
+    if (delayMs > 0) setTimeout(onAfter, delayMs);
+    else onAfter();
+  }
+}
 function applyThemeAndGlass(){
   const forcedOff = !!(S.settings && S.settings.forceDisableGlassMiniApp);
   document.body.classList.toggle('glass-on', !forcedOff && S.localGlassOn);
@@ -10138,14 +10323,50 @@ function renderCaseOpeningsHistoryHtml(limit=12, filterCaseId=0){
   }).join('');
 }
 
-const _FF_RU_NAMES = ['Артем К.','Дмитрий','Макс_77','Никита','Алина','Саша_Pro','Кирилл','Егор','Илья_V','Влад','Даня','Соня','Рома','Тимур','Лера','Дима_X'];
-const _FF_EN_NAMES = ['Alex_K','Liam99','Noah_X','MayaWin','EthanR','Chloe_T','Daniel_V','Oliver_M','Emma_G','Lucas_Z','Mason7','Aria_B','Logan_D','Zoe_S'];
+const _FF_RU_NAMES = [
+  'korsar','неон','vortex.ru','тихий','белый_шум','kometka','skif_off','лунатик','мираж','карат',
+  'moscow_drift','север','вспышка','zenit_x','гроза','метеор','самурай','призрак','xolod','ветер',
+  'кайзер','тайфун','сокол','ворон','атом','квантум','немо','кристалл','импульс','вектор',
+  'орион','сигма','лютый','арктик','феникс','шторм','каспий','бастион','тайга','норд',
+  'байкал','гранит','квант','рикошет','блиц','матрикс','астрал','тритон','сатурн','буран',
+  'фотон','омега','эхо','тень','пламя','искра','маяк','сириус','амур','сибиряк',
+  'закат','рассвет','полночь','мистика','кракен','магнат','титан','фартовый','легион','алтай',
+  'сокол_x','ночной_волк','неон.тг','кибер.лис','темный_кот','ледяной','волна','бриз','огниво','зенит',
+  'вегас','каньон','стелс','драйв','турбо','уран','кобальт','рубин','сапфир','оникс',
+  'Артём','Данил','Никита','Алина','Егор','София','Кирилл','Тимур','Лера','Марк'
+];
+const _FF_EN_NAMES = [
+  'kairo','nyx.tg','vortex','zenx','velvet','zephyr','kyoto.dev','voidwalker','lumix','drifter',
+  'solaris','noxis','phantom.x','astra','kael','soren','cypher','koda','nexon','oryx',
+  'talon','aether','pulse','spectra','maverick','cobalt','onyx','kronos','prism','flare',
+  'mirage.gg','glitch','vertex','horizon','apex','rogue','shift','nimbus','cipher','vibe.tg',
+  'echo','orbit','lumen','frost','ember','ashx','ryzen','axel','jinx','raven',
+  'kestrel','halcyon','stray','valkyrie','monarch','velox','obsidian','quartz','nyxie','kuro',
+  'shoto','renji','akai','haru','sora','yuto','kenji','zane','cruz','finn',
+  'levi','kian','strix','kaizen','sable','valen','draco','verge','polar','arctic',
+  'drift.io','zero.day','hyperion','astral.tg','nightowl','silverfox','blizz','skye','flux','nova',
+  'milo','theo','chloe','nora','freya','sienna','luka','nico'
+];
 function _pickFakeWinItem(){
   const cfg = (S.settings && S.settings.fakeFeed) || {};
   const ruPct = Math.max(0, Math.min(100, Number(cfg.ruPct ?? 60)));
   const useRu = (Math.random() * 100) < ruPct;
   const pool = useRu ? _FF_RU_NAMES : _FF_EN_NAMES;
-  const nick = pool[Math.floor(Math.random() * pool.length)];
+  if (!Array.isArray(S._ffRecentNicks)) S._ffRecentNicks = [];
+  const histCap = Math.min(75, Math.floor((_FF_RU_NAMES.length + _FF_EN_NAMES.length) * 0.48));
+  let avail = pool.filter(n => !S._ffRecentNicks.includes(n));
+  if (!avail.length){
+    const altPool = useRu ? _FF_EN_NAMES : _FF_RU_NAMES;
+    avail = altPool.filter(n => !S._ffRecentNicks.includes(n));
+    if (!avail.length){
+      S._ffRecentNicks = S._ffRecentNicks.slice(-15);
+      avail = pool.filter(n => !S._ffRecentNicks.includes(n));
+    }
+  }
+  const srcList = avail.length ? avail : pool;
+  const nick = srcList[Math.floor(Math.random() * srcList.length)];
+  S._ffRecentNicks.push(nick);
+  if (S._ffRecentNicks.length > histCap) S._ffRecentNicks.splice(0, S._ffRecentNicks.length - histCap);
   const gMin = Math.max(1, Number(cfg.minStars ?? 100));
   const gMax = Math.max(gMin, Number(cfg.maxStars ?? 200));
   const tiers = Array.isArray(cfg.tiers) && cfg.tiers.length ? cfg.tiers : [{min:100,max:150,pct:98},{min:150,max:190,pct:1},{min:190,max:200,pct:1}];
@@ -11590,8 +11811,8 @@ function renderSettingsScreen(stage){
 
     <div class="seg-box" id="setSeg">
       <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(${stabIdx*100}%)"></div>
-      <button class="seg-btn ${stab==='appearance'?'active':''}" onclick="S.settingsTab='appearance';render()">${ic('sparkles',14)}<span>Оформление</span></button>
-      <button class="seg-btn ${stab==='shop'?'active':''}" onclick="S.settingsTab='shop';render()">${ic('star',14)}<span>Магазин</span></button>
+      <button class="seg-btn ${stab==='appearance'?'active':''}" onclick="animateSegSwitch(this,0,()=>{S.settingsTab='appearance';render()})">${ic('sparkles',14)}<span>Оформление</span></button>
+      <button class="seg-btn ${stab==='shop'?'active':''}" onclick="animateSegSwitch(this,1,()=>{S.settingsTab='shop';render()})">${ic('star',14)}<span>Магазин</span></button>
     </div>
 
     ${stab==='appearance' ? `
@@ -11600,8 +11821,8 @@ function renderSettingsScreen(stage){
           <b class="row" style="gap:6px">${ic('palette',15,'#22D3EE')}<span>Тема приложения</span></b>
           <div class="seg-box">
             <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(${S.localTheme==='light'?'100%':'0%'})"></div>
-            <button class="seg-btn ${S.localTheme==='dark'?'active':''}" onclick="S.localTheme='dark';localStorage.setItem('carbonup_theme','dark');render()">Тёмная</button>
-            <button class="seg-btn ${S.localTheme==='light'?'active':''}" onclick="S.localTheme='light';localStorage.setItem('carbonup_theme','light');render()">Светлая</button>
+            <button class="seg-btn ${S.localTheme==='dark'?'active':''}" onclick="animateSegSwitch(this,0,()=>{S.localTheme='dark';localStorage.setItem('carbonup_theme','dark');applyThemeAndGlass()},0)">Тёмная</button>
+            <button class="seg-btn ${S.localTheme==='light'?'active':''}" onclick="animateSegSwitch(this,1,()=>{S.localTheme='light';localStorage.setItem('carbonup_theme','light');applyThemeAndGlass()},0)">Светлая</button>
           </div>
         </div>
         <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b class="row" style="gap:6px">${ic('sparkles',15,'#38BDF8')}<span>Жидкое стекло</span></b><div class="muted">${st.forceDisableGlassMiniApp?'Принудительно отключено админом':'Полупрозрачное размытие панелей'}</div></div>${renderToggleHtml(`onchange="S.localGlassOn=this.checked;localStorage.setItem('carbonup_glass',this.checked?'1':'0');applyThemeAndGlass()"`, S.localGlassOn&&!st.forceDisableGlassMiniApp, st.forceDisableGlassMiniApp)}</label>
@@ -11767,8 +11988,8 @@ function renderSettingsHubContent(stageEl, originEl=null){
         <b>Тема приложения</b>
         <div class="seg-box">
           <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(${S.localTheme==='light'?'100%':'0%'})"></div>
-          <button class="seg-btn ${S.localTheme==='dark'?'active':''}" onclick="S.localTheme='dark';localStorage.setItem('carbonup_theme','dark');applyThemeAndGlass();renderSettingsHubContent(document.getElementById('settingsHubStage'),this)">Тёмная</button>
-          <button class="seg-btn ${S.localTheme==='light'?'active':''}" onclick="S.localTheme='light';localStorage.setItem('carbonup_theme','light');applyThemeAndGlass();renderSettingsHubContent(document.getElementById('settingsHubStage'),this)">Светлая</button>
+          <button class="seg-btn ${S.localTheme==='dark'?'active':''}" onclick="animateSegSwitch(this,0,()=>{S.localTheme='dark';localStorage.setItem('carbonup_theme','dark');applyThemeAndGlass()},0)">Тёмная</button>
+          <button class="seg-btn ${S.localTheme==='light'?'active':''}" onclick="animateSegSwitch(this,1,()=>{S.localTheme='light';localStorage.setItem('carbonup_theme','light');applyThemeAndGlass()},0)">Светлая</button>
         </div>
       </div>
       <label class="gcard between" style="cursor:pointer"><div class="col" style="gap:2px;flex:1"><b>Жидкое стекло</b><div class="muted">${st.forceDisableGlassMiniApp?'Принудительно отключено админом':'Полупрозрачное размытие панелей'}</div></div>${renderToggleHtml(`onchange="S.localGlassOn=this.checked;localStorage.setItem('carbonup_glass',this.checked?'1':'0');applyThemeAndGlass()"`, S.localGlassOn&&!st.forceDisableGlassMiniApp, st.forceDisableGlassMiniApp)}</label>
@@ -13050,8 +13271,50 @@ function _renderEconomyChartCard(){
         <div class="col" style="gap:1px;min-width:0"><span><b>${esc(ruStatus(ev.sourceType))}</b> ${ev.userLogin?'@'+esc(ev.userLogin):''}</span><span class="muted" style="font-size:10.5px">${fmtDateTime(ev.createdAt)}${ev.note?' • '+esc(ev.note):''}</span></div>
         <b style="color:${ev.direction==='INFLOW'?'#00E676':'#EF4444'};flex-shrink:0">${ev.direction==='INFLOW'?'+':'-'}${fmtStars(ev.starsAmount)} зв.</b>
       </div>`).join('')}
-    </div>` : ''}
+    </div>` : '<div class="muted" style="font-size:11.5px;text-align:center;padding:4px 0">История операций пуста</div>'}
+    <div class="between" style="padding-top:4px;border-top:1px dashed var(--border)">
+      <span class="muted" style="font-size:11px">Сброс графика и лога кассы</span>
+      <button type="button" class="btn btn-danger btn-sm" onclick="openClearEconomyConfirmModal()">${ic('trash',13,'#FCA5A5')}<span>Очистить историю</span></button>
+    </div>
   </div>`;
+}
+function openClearEconomyConfirmModal(){
+  openModal(`<div class="modal-dialog">
+    <div class="modal-hdr">
+      <b class="row" style="gap:7px;color:#FCA5A5">${ic('trash',16,'#FCA5A5')}<span>Очистить историю экономики?</span></b>
+      <button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button>
+    </div>
+    <div class="modal-body col" style="gap:11px">
+      <div class="muted" style="line-height:1.45">Все записи графика прибыли и последние операции кассы будут полностью удалены. Текущий резерв банка, Smart Pool и инвентарь игроков сохранятся.</div>
+      <label class="gcard between" style="cursor:pointer">
+        <span style="font-size:13px">Обнулить счётчики Прихода и Расхода</span>
+        ${renderToggleHtml('id="ecClearResetTotals"', true)}
+      </label>
+      <div class="row" style="gap:8px;margin-top:2px">
+        <button type="button" class="btn btn-ghost" style="flex:1" onclick="closeModal()">Отмена</button>
+        <button type="button" id="ecClearConfirmBtn" class="btn btn-danger" style="flex:1" onclick="confirmClearEconomyHistory()">Очистить</button>
+      </div>
+    </div>
+  </div>`);
+}
+async function confirmClearEconomyHistory(){
+  const btn = document.getElementById('ecClearConfirmBtn');
+  const resetTotals = !!document.getElementById('ecClearResetTotals')?.checked;
+  if (btn){ btn.disabled = true; btn.textContent = 'Очистка...'; }
+  try{
+    const r = await api('/api/mini-admin/economy/clear', {
+      method: 'POST',
+      body: JSON.stringify({ resetTotals, days: S.adminEconDays || 14 }),
+    });
+    if (r.settings) S.settings = r.settings;
+    if (r.chart) S.adminEconChart = r.chart;
+    closeModal();
+    toast('История экономики очищена');
+    render();
+  }catch(e){
+    toast((e&&e.message)||'Не удалось очистить историю', 'err');
+    if (btn){ btn.disabled = false; btn.textContent = 'Очистить'; }
+  }
 }
 async function changeAdmEconDays(days){
   S.adminEconDays = days;
@@ -13379,8 +13642,8 @@ function renderAdminSupportSub(stage){
   stage.innerHTML = adminSubShell('Техподдержка', `
     <div class="seg-box">
       <div class="seg-thumb" style="width:calc(50% - 4px);transform:translateX(${isTech?100:0}%)"></div>
-      <button class="seg-btn ${!isTech?'active':''}" onclick="S.adminSupportTab='TICKETS';render()">Жалобы (${mainList.length})</button>
-      <button class="seg-btn ${isTech?'active':''}" onclick="S.adminSupportTab='TECH';render()">Тех. раздел (${techList.length})</button>
+      <button class="seg-btn ${!isTech?'active':''}" onclick="animateSegSwitch(this,0,()=>{S.adminSupportTab='TICKETS';render()})">Жалобы (${mainList.length})</button>
+      <button class="seg-btn ${isTech?'active':''}" onclick="animateSegSwitch(this,1,()=>{S.adminSupportTab='TECH';render()})">Тех. раздел (${techList.length})</button>
     </div>
     ${S._admLoading && !all.length ? '<div class="gcard muted" style="text-align:center;padding:24px">Загрузка обращений...</div>' :
     !curList.length ? `<div class="gcard muted" style="text-align:center;padding:20px">${isTech?'В тех. разделе пусто':'Обращений пока нет'}</div>` :
@@ -13908,6 +14171,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/mini-admin/withdrawals/{wid}/resolve", api_ma_withdrawal_resolve)
     app.router.add_post("/api/mini-admin/economy", api_ma_economy_update)
     app.router.add_get("/api/mini-admin/economy/chart", api_ma_economy_chart)
+    app.router.add_post("/api/mini-admin/economy/clear", api_ma_economy_clear)
     app.router.add_post("/api/mini-admin/calendar/save", api_ma_calendar_save)
     app.router.add_post("/api/mini-admin/calendar/autofill", api_ma_calendar_autofill)
     app.router.add_post("/api/mini-admin/rates/refresh", api_ma_rates_refresh)
