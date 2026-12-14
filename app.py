@@ -457,7 +457,7 @@ STARTER_GAMES = [
         "min_bet": 5.0,
         "max_bet": 5000.0,
         "house_edge_pct": 8.0,
-        "accent_color": "#22D3EE",
+        "accent_color": "#4D7CFF",
         "image_url": "/api/gift-art/game_crash",
         "sort_order": 1,
     },
@@ -517,7 +517,7 @@ STARTER_GAMES = [
         "min_bet": 1.0,
         "max_bet": 5000.0,
         "house_edge_pct": 8.0,
-        "accent_color": "#22D3EE",
+        "accent_color": "#00E676",
         "image_url": "/api/gift-art/game_upgrader",
         "sort_order": 6,
     },
@@ -641,17 +641,58 @@ def build_gift_art_svg(slug: str) -> str:
 </svg>'''
     if s.startswith("game_"):
         gp = {
-            "game_crash": ("#22D3EE", "#38BDF8", '<path d="M24 108Q72 92 128 34" stroke="#22D3EE" stroke-width="5" stroke-linecap="round"/><path d="M24 108Q72 92 128 34L128 112Z" fill="#22D3EE" fill-opacity=".14"/><path d="M122 24l24 6-12 22-4-14z" fill="#FFD54F" stroke="#FFF" stroke-width="1.5"/><circle cx="116" cy="48" r="5" fill="#FF7A45"/>'),
-            "game_mines": ("#00E676", "#10B981", '<rect x="38" y="24" width="30" height="30" rx="8" fill="#00E676" fill-opacity=".28" stroke="#00E676" stroke-width="2.2"/><polygon points="53,30 61,39 53,48 45,39" fill="#6EE7B7"/><rect x="75" y="24" width="30" height="30" rx="8" fill="#1E293B" stroke="#334155" stroke-width="2"/><rect x="112" y="24" width="30" height="30" rx="8" fill="#00E676" fill-opacity=".28" stroke="#00E676" stroke-width="2.2"/><polygon points="127,30 135,39 127,48 119,39" fill="#6EE7B7"/><rect x="38" y="61" width="30" height="30" rx="8" fill="#1E293B" stroke="#334155" stroke-width="2"/><rect x="75" y="61" width="30" height="30" rx="8" fill="#EF4444" fill-opacity=".3" stroke="#EF4444" stroke-width="2.2"/><circle cx="90" cy="76" r="7" fill="#FCA5A5"/><rect x="112" y="61" width="30" height="30" rx="8" fill="#00E676" fill-opacity=".28" stroke="#00E676" stroke-width="2.2"/><polygon points="127,67 135,76 127,85 119,76" fill="#6EE7B7"/>'),
-            "game_coinflip": ("#FFC107", "#FF8F00", '<circle cx="90" cy="70" r="40" fill="#FFC107" fill-opacity=".22" stroke="#FFD54F" stroke-width="4"/><circle cx="90" cy="70" r="31" fill="#F59E0B" fill-opacity=".28" stroke="#FDE047" stroke-width="1.5" stroke-dasharray="4 3"/><polygon points="90,46 97,61 113,63 101,74 104,90 90,82 76,90 79,74 67,63 83,61" fill="#FFD54F"/>'),
-            "game_dice": ("#818CF8", "#22D3EE", '<rect x="50" y="28" width="80" height="80" rx="20" fill="#172036" stroke="#818CF8" stroke-width="3.2"/><rect x="56" y="34" width="68" height="30" rx="14" fill="#FFFFFF" fill-opacity=".07"/><circle cx="71" cy="49" r="6.5" fill="#22D3EE"/><circle cx="109" cy="49" r="6.5" fill="#22D3EE"/><circle cx="90" cy="68" r="6.5" fill="#FFD54F"/><circle cx="71" cy="87" r="6.5" fill="#22D3EE"/><circle cx="109" cy="87" r="6.5" fill="#22D3EE"/>'),
-            "game_wheel": ("#F472B6", "#A78BFA", '<circle cx="90" cy="72" r="40" fill="#1E293B" stroke="#F472B6" stroke-width="4"/><path d="M90 72L90 32A40 40 0 0 1 124 52Z" fill="#22D3EE" fill-opacity=".42"/><path d="M90 72L124 92A40 40 0 0 1 90 112Z" fill="#00E676" fill-opacity=".42"/><path d="M90 72L56 92A40 40 0 0 1 56 52Z" fill="#FFC107" fill-opacity=".42"/><circle cx="90" cy="72" r="10" fill="#FFD54F" stroke="#FFF" stroke-width="2"/><polygon points="90,19 82,34 98,34" fill="#22D3EE"/>'),
-            "game_upgrader": ("#22D3EE", "#00E676", '<circle cx="90" cy="72" r="40" fill="#0F172A" stroke="#334155" stroke-width="6"/><path d="M90 32 A40 40 0 1 1 55.4 92" fill="none" stroke="#00E676" stroke-width="7" stroke-linecap="round"/><circle cx="90" cy="72" r="21" fill="#1E293B" stroke="#22D3EE" stroke-width="2.5"/><path d="M90 82V62M83 69l7-7 7 7" stroke="#00E676" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><polygon points="90,20 84,33 96,33" fill="#22D3EE"/>'),
+            "game_crash": ("#4D7CFF", "#163896", '''<g opacity=".45" stroke="#4D7CFF" stroke-width=".7"><path d="M18 42h144M18 70h144M18 98h144M52 20v102M96 20v102M140 20v102"/></g>
+<circle cx="34" cy="30" r="1.4" fill="#DCE9FF"/><circle cx="68" cy="24" r="1.2" fill="#8CB3FF"/><circle cx="152" cy="34" r="1.6" fill="#FFD54F"/><circle cx="144" cy="96" r="1.2" fill="#DCE9FF"/><circle cx="44" cy="58" r="1.1" fill="#8CB3FF"/>
+<path d="M22 112Q78 96 130 34L130 114H22Z" fill="url(#gg_{s})" fill-opacity=".28"/>
+<path d="M22 112Q78 96 130 34" stroke="#4D7CFF" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M114 48l10 8-16 14z" fill="#FF7A45" fill-opacity=".9"/>
+<path d="M122 24l26 4-10 24-6-13-10-5z" fill="#EEF4FF" stroke="#4D7CFF" stroke-width="1.6" stroke-linejoin="round"/>
+<circle cx="133" cy="35" r="3.4" fill="#3B68E8"/>
+<rect x="26" y="20" width="42" height="19" rx="7" fill="#0B1638" stroke="#4D7CFF" stroke-opacity=".6"/><text x="47" y="33" text-anchor="middle" fill="#DCE9FF" font-family="sans-serif" font-size="10.5" font-weight="900">x25+</text>'''),
+            "game_mines": ("#00E676", "#0D276E", '''<g opacity=".3" stroke="#1E42A8" stroke-width=".8"><circle cx="90" cy="70" r="50"/><circle cx="90" cy="70" r="32"/></g>
+<rect x="33" y="22" width="32" height="32" rx="9" fill="#00E676" fill-opacity=".24" stroke="#00E676" stroke-width="2"/><polygon points="49,28 58,38 49,48 40,38" fill="#6EE7B7"/>
+<rect x="74" y="22" width="32" height="32" rx="9" fill="#0B1329" stroke="#23376B" stroke-width="1.8"/><circle cx="90" cy="38" r="3" fill="#3B68E8" fill-opacity=".6"/>
+<rect x="115" y="22" width="32" height="32" rx="9" fill="#00E676" fill-opacity=".24" stroke="#00E676" stroke-width="2"/><polygon points="131,28 140,38 131,48 122,38" fill="#6EE7B7"/>
+<rect x="33" y="63" width="32" height="32" rx="9" fill="#0B1329" stroke="#23376B" stroke-width="1.8"/><circle cx="49" cy="79" r="3" fill="#3B68E8" fill-opacity=".6"/>
+<rect x="74" y="63" width="32" height="32" rx="9" fill="#EF4444" fill-opacity=".24" stroke="#EF4444" stroke-width="2"/><circle cx="90" cy="79" r="8" fill="#EF4444"/><path d="M90 67v5M90 86v5M78 79h5M97 79h5" stroke="#FCA5A5" stroke-width="2" stroke-linecap="round"/>
+<rect x="115" y="63" width="32" height="32" rx="9" fill="#00E676" fill-opacity=".24" stroke="#00E676" stroke-width="2"/><polygon points="131,69 140,79 131,89 122,79" fill="#6EE7B7"/>
+<rect x="52" y="103" width="76" height="19" rx="7" fill="#091532" stroke="#00E676" stroke-opacity=".5"/><text x="90" y="116" text-anchor="middle" fill="#6EE7B7" font-family="sans-serif" font-size="10" font-weight="900">5x5 VAULT</text>'''),
+            "game_coinflip": ("#FFC107", "#163896", '''<ellipse cx="90" cy="112" rx="38" ry="8" fill="#000" fill-opacity=".55"/>
+<circle cx="90" cy="64" r="41" fill="url(#gg_{s})" fill-opacity=".28" stroke="#FFD54F" stroke-width="3.8"/>
+<circle cx="90" cy="64" r="32" fill="#1F1400" fill-opacity=".42" stroke="#FDE047" stroke-width="1.4" stroke-dasharray="4 3"/>
+<polygon points="90,41 96.5,55 112,57 100.5,67.5 103.5,83 90,75.5 76.5,83 79.5,67.5 68,57 83.5,55" fill="#FFD54F" stroke="#FFFBEB" stroke-width="1.2"/>
+<path d="M64 36c8-6 18-9 29-8" stroke="#FFF" stroke-opacity=".5" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="64" y="101" width="52" height="19" rx="7" fill="#1C1404" stroke="#FFD54F" stroke-opacity=".6"/><text x="90" y="114" text-anchor="middle" fill="#FFD54F" font-family="sans-serif" font-size="10.5" font-weight="900">x1.90</text>'''),
+            "game_dice": ("#818CF8", "#163896", '''<ellipse cx="90" cy="113" rx="36" ry="7" fill="#000" fill-opacity=".55"/>
+<rect x="50" y="25" width="80" height="80" rx="20" fill="#0E1730" stroke="#818CF8" stroke-width="3"/>
+<rect x="56" y="31" width="68" height="30" rx="13" fill="#4D7CFF" fill-opacity=".12"/>
+<circle cx="71" cy="46" r="6.5" fill="#DCE9FF"/><circle cx="109" cy="46" r="6.5" fill="#DCE9FF"/>
+<circle cx="90" cy="65" r="7" fill="#FFD54F"/>
+<circle cx="71" cy="84" r="6.5" fill="#DCE9FF"/><circle cx="109" cy="84" r="6.5" fill="#DCE9FF"/>
+<rect x="57" y="106" width="66" height="18" rx="6" fill="#0E1530" stroke="#818CF8" stroke-opacity=".55"/><text x="90" y="119" text-anchor="middle" fill="#C7D2FE" font-family="sans-serif" font-size="10" font-weight="900">до x5.64</text>'''),
+            "game_wheel": ("#F472B6", "#163896", '''<circle cx="90" cy="70" r="43" fill="#0B1328" stroke="#3B68E8" stroke-width="4"/>
+<path d="M90 70L90 29A41 41 0 0 1 125.5 49.5Z" fill="#4D7CFF" fill-opacity=".58"/>
+<path d="M90 70L125.5 49.5A41 41 0 0 1 125.5 90.5Z" fill="#F472B6" fill-opacity=".55"/>
+<path d="M90 70L125.5 90.5A41 41 0 0 1 90 111Z" fill="#00E676" fill-opacity=".55"/>
+<path d="M90 70L54.5 90.5A41 41 0 0 1 54.5 49.5Z" fill="#FFC107" fill-opacity=".62"/>
+<circle cx="90" cy="29" r="2.2" fill="#FFD54F"/><circle cx="125" cy="50" r="2.2" fill="#FFD54F"/><circle cx="125" cy="90" r="2.2" fill="#FFD54F"/><circle cx="90" cy="111" r="2.2" fill="#FFD54F"/><circle cx="55" cy="90" r="2.2" fill="#FFD54F"/><circle cx="55" cy="50" r="2.2" fill="#FFD54F"/>
+<circle cx="90" cy="70" r="12" fill="#091330" stroke="#FFD54F" stroke-width="2.5"/><circle cx="90" cy="70" r="4.5" fill="#FFD54F"/>
+<polygon points="90,14 82,31 98,31" fill="#FFD54F" stroke="#06080D" stroke-width="1.2"/>'''),
+            "game_upgrader": ("#00E676", "#163896", '''<circle cx="90" cy="71" r="42" fill="#080F22" stroke="#1E3A8A" stroke-width="6"/>
+<path d="M90 29 A42 42 0 1 1 53.6 92" fill="none" stroke="#00E676" stroke-width="7.5" stroke-linecap="round"/>
+<circle cx="90" cy="71" r="23" fill="#0B1328" stroke="#4D7CFF" stroke-width="2.2"/>
+<path d="M90 82V60M82 68l8-8 8 8" stroke="#00E676" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="90,15 83,30 97,30" fill="#FFD54F" stroke="#06080D" stroke-width="1.2"/>'''),
         }
-        c1, c2, shape = gp.get(s, ("#22D3EE", "#818CF8", '<circle cx="90" cy="70" r="34" stroke="#22D3EE" stroke-width="3"/>'))
+        c1, c2, shape = gp.get(s, ("#4D7CFF", "#163896", '<circle cx="90" cy="70" r="34" stroke="#4D7CFF" stroke-width="3"/>'))
         return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 140" fill="none">
-<rect width="180" height="140" rx="22" fill="#070B14"/>
-<circle cx="90" cy="70" r="58" fill="{c1}" fill-opacity=".14"/>
+<defs>
+  <radialGradient id="gbg_{s}" cx="50%" cy="46%" r="68%"><stop stop-color="{c1}" stop-opacity=".28"/><stop offset=".55" stop-color="{c2}" stop-opacity=".18"/><stop offset="1" stop-color="#06080D"/></radialGradient>
+  <linearGradient id="gg_{s}" x1="20" y1="20" x2="160" y2="120"><stop stop-color="{c1}"/><stop offset="1" stop-color="{c2}"/></linearGradient>
+</defs>
+<rect width="180" height="140" rx="22" fill="#06080D"/>
+<rect width="180" height="140" rx="22" fill="url(#gbg_{s})"/>
+<rect x="1.5" y="1.5" width="177" height="137" rx="20.5" stroke="{c1}" stroke-opacity=".24" stroke-width="1.5"/>
 {shape}
 </svg>'''
     if s == "stars_pack":
@@ -9566,33 +9607,101 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
 .case-art{width:100%;height:106px;object-fit:cover;border-radius:14px;background:#080A0F}
 .case-theater{position:fixed;inset:0;z-index:215;background:radial-gradient(circle at 50% 25%,rgba(16,42,118,.32),rgba(4,5,8,.98) 72%);
   display:flex;flex-direction:column;padding:calc(16px + var(--safe-t)) 14px calc(18px + var(--safe-b)) 14px;overflow-y:auto;animation:fadeIn .24s ease}
-.roulette-reel{position:relative;height:86px;overflow:hidden;border-radius:16px;background:var(--obsidian);border:1px solid var(--border);box-shadow:inset 0 0 18px rgba(0,0,0,.7)}
-.roulette-reel::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:2.5px;background:var(--cyan);box-shadow:0 0 14px rgba(77,124,255,.85);transform:translateX(-50%);z-index:4}
+.roulette-reel{position:relative;height:90px;overflow:hidden;border-radius:16px;background:var(--obsidian);border:1px solid rgba(77,124,255,.32);box-shadow:inset 0 0 22px rgba(0,0,0,.78),0 6px 18px rgba(0,0,0,.35)}
+.roulette-reel::before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);z-index:6;width:0;height:0;
+  border-left:9px solid transparent;border-right:9px solid transparent;border-top:12px solid #4D7CFF;
+  filter:drop-shadow(0 2px 6px rgba(77,124,255,.95))}
+.roulette-reel::after{content:"";position:absolute;bottom:0;left:50%;transform:translateX(-50%);z-index:6;width:0;height:0;
+  border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:12px solid #4D7CFF;
+  filter:drop-shadow(0 -2px 6px rgba(77,124,255,.95))}
 .roulette-track{display:flex;align-items:center;height:100%;gap:6px;will-change:transform;transform:translate3d(0,0,0)}
-.reel-item{width:76px;height:74px;flex-shrink:0;border-radius:12px;background:var(--card);border:1px solid var(--border);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;text-align:center}
-.reel-item img{width:42px;height:42px;border-radius:9px;object-fit:cover}
+.reel-item{width:76px;height:66px;flex-shrink:0;border-radius:12px;background:var(--card);border:1px solid var(--border);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;text-align:center}
+.reel-item img{width:38px;height:38px;border-radius:9px;object-fit:cover}
 @keyframes dropPopIn{from{opacity:0;transform:scale(.82) translateY(14px)}to{opacity:1;transform:none}}
 .drop-offer-card{animation:dropPopIn .36s cubic-bezier(.34,1.35,.64,1) both}
 
-/* Mini-Games Rich Graphics */
+/* Games Hub Splash & Mini-Games Rich Atmospheric Stages */
+.games-hero{position:relative;overflow:hidden;border-radius:22px;padding:15px 16px;
+  background:radial-gradient(circle at 86% 18%,rgba(77,124,255,.28),transparent 54%),radial-gradient(circle at 14% 92%,rgba(22,56,150,.38),transparent 56%),linear-gradient(145deg,#0C1224,#07090E 68%);
+  border:1px solid rgba(77,124,255,.42);box-shadow:0 12px 30px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08)}
+.games-hero::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.22;
+  background-image:linear-gradient(rgba(77,124,255,.26) 1px,transparent 1px),linear-gradient(90deg,rgba(77,124,255,.26) 1px,transparent 1px);
+  background-size:24px 24px;mask-image:radial-gradient(circle at 80% 40%,black 25%,transparent 78%);-webkit-mask-image:radial-gradient(circle at 80% 40%,black 25%,transparent 78%)}
+.games-hero::after{content:"";position:absolute;top:-40%;right:-15%;width:160px;height:160px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle,rgba(77,124,255,.32),transparent 70%);animation:heroOrb 4.8s ease-in-out infinite}
+@keyframes heroOrb{0%,100%{transform:translate(0,0) scale(1);opacity:.72}50%{transform:translate(-18px,14px) scale(1.16);opacity:1}}
+.game-hub-card{position:relative;overflow:hidden;border-radius:20px;
+  background:radial-gradient(circle at 85% 12%,var(--gc-soft,rgba(77,124,255,.16)),transparent 62%),linear-gradient(155deg,#121622,#090B10);
+  border:1px solid var(--gc-border,rgba(77,124,255,.34));box-shadow:0 8px 22px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);
+  transition:transform .2s cubic-bezier(.34,1.5,.64,1),border-color .2s,box-shadow .2s}
+.game-hub-card:active{transform:scale(.955);box-shadow:0 4px 14px rgba(10,30,86,.45)}
+.game-stage{position:relative;overflow:hidden;border-radius:22px;padding:14px;border:1px solid rgba(77,124,255,.28);
+  box-shadow:inset 0 0 40px rgba(0,0,0,.62),0 14px 34px rgba(0,0,0,.5)}
+.game-stage>*{position:relative;z-index:2}
+.game-bg-crash{background:radial-gradient(circle at 50% 18%,rgba(77,124,255,.26),transparent 58%),radial-gradient(circle at 85% 88%,rgba(22,56,150,.28),transparent 52%),linear-gradient(170deg,#091022,#06080D)}
+.game-bg-crash.crashed-flash{animation:crashShake .42s cubic-bezier(.36,.07,.19,.97) both;box-shadow:inset 0 0 46px rgba(239,68,68,.38),0 14px 34px rgba(239,68,68,.24)}
+@keyframes crashShake{0%,100%{transform:translate3d(0,0,0)}18%{transform:translate3d(-5px,3px,0)}36%{transform:translate3d(5px,-3px,0)}54%{transform:translate3d(-4px,-2px,0)}72%{transform:translate3d(3px,2px,0)}}
+.game-bg-mines{background:radial-gradient(circle at 50% 24%,rgba(0,230,118,.15),transparent 56%),repeating-linear-gradient(0deg,rgba(77,124,255,.045) 0 1px,transparent 1px 22px),repeating-linear-gradient(90deg,rgba(77,124,255,.045) 0 1px,transparent 1px 22px),linear-gradient(170deg,#080F1D,#06080D)}
+.game-bg-coinflip{background:radial-gradient(ellipse at 50% 16%,rgba(255,193,7,.24),transparent 54%),radial-gradient(circle at 50% 42%,rgba(22,56,150,.32),transparent 62%),linear-gradient(175deg,#0B1122,#06080D)}
+.game-bg-dice{background:radial-gradient(circle at 50% 22%,rgba(129,140,248,.24),transparent 58%),radial-gradient(circle at 50% 80%,rgba(22,56,150,.22),transparent 58%),linear-gradient(170deg,#0B0E1D,#06080D)}
+.game-bg-wheel{background:radial-gradient(circle at 50% 24%,rgba(244,114,182,.2),transparent 52%),radial-gradient(circle at 50% 42%,rgba(59,104,232,.26),transparent 62%),linear-gradient(170deg,#0C1022,#06080D)}
+.game-bg-upgrader{background:radial-gradient(circle at 50% 28%,rgba(0,230,118,.16),transparent 52%),radial-gradient(circle at 50% 35%,rgba(77,124,255,.22),transparent 64%),linear-gradient(170deg,#070F1E,#06080D)}
+.stage-top-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:800;letter-spacing:.2px;
+  background:rgba(10,16,34,.78);border:1px solid rgba(77,124,255,.38);color:#DCE9FF;backdrop-filter:blur(6px)}
+
+.mines-progress-bar{height:6px;width:100%;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden;border:1px solid rgba(255,255,255,.06)}
+.mines-progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#163896,#00E676);transition:width .28s cubic-bezier(.34,1.2,.64,1)}
 .mines-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;width:100%;max-width:340px;margin:0 auto}
-.mine-cell{aspect-ratio:1/1;border-radius:13px;background:linear-gradient(145deg,#181C26,#0B0D12);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-weight:900;transition:transform .22s cubic-bezier(.34,1.4,.64,1),background .2s,box-shadow .2s}
+.mine-cell{aspect-ratio:1/1;border-radius:14px;background:linear-gradient(155deg,#181F34,#0B0E17);border:1px solid rgba(77,124,255,.24);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 4px 10px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-weight:900;
+  transition:transform .22s cubic-bezier(.34,1.4,.64,1),background .2s,box-shadow .2s,border-color .2s}
 .mine-cell:active{transform:scale(.88)}
-.mine-cell.revealing{transform:scale(.86) rotateY(90deg);border-color:var(--cyan)}
-.mine-cell.safe{background:linear-gradient(145deg,rgba(0,230,118,.26),rgba(16,185,129,.12));border-color:#00E676;box-shadow:0 0 14px rgba(0,230,118,.25)}
-.mine-cell.bomb{background:linear-gradient(145deg,rgba(239,68,68,.3),rgba(185,28,28,.16));border-color:#EF4444;box-shadow:0 0 14px rgba(239,68,68,.28)}
-.coin-stage{perspective:720px;width:118px;height:118px;display:flex;align-items:center;justify-content:center}
-.coin-3d{width:112px;height:112px;border-radius:50%;position:relative;transform-style:preserve-3d;transition:transform 1.1s cubic-bezier(.18,.88,.22,1)}
+.mine-cell.revealing{transform:scale(.84) rotateY(90deg);border-color:#4D7CFF}
+.mine-cell.safe{background:radial-gradient(circle at 50% 38%,rgba(0,230,118,.34),rgba(6,78,59,.36));border-color:#00E676;box-shadow:0 0 16px rgba(0,230,118,.34),inset 0 1px 0 rgba(255,255,255,.22);animation:gemPop .32s cubic-bezier(.34,1.5,.64,1)}
+@keyframes gemPop{0%{transform:scale(.76)}60%{transform:scale(1.08)}100%{transform:scale(1)}}
+.mine-cell.bomb{background:radial-gradient(circle at 50% 42%,rgba(239,68,68,.4),rgba(127,29,29,.34));border-color:#EF4444;box-shadow:0 0 18px rgba(239,68,68,.38);animation:bombShake .36s ease}
+@keyframes bombShake{0%,100%{transform:scale(1)}25%{transform:scale(1.1) rotate(-6deg)}55%{transform:scale(.95) rotate(6deg)}}
+
+.coin-stage{perspective:840px;width:144px;height:142px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
+.coin-toss-wrap{transform-style:preserve-3d;will-change:transform}
+.coin-toss-wrap.tossing{animation:coinTossArc 1.15s cubic-bezier(.33,.02,.2,1) forwards}
+@keyframes coinTossArc{
+  0%{transform:translateY(0) scale(1)}
+  38%{transform:translateY(-48px) scale(1.24)}
+  76%{transform:translateY(-10px) scale(1.06)}
+  88%{transform:translateY(3px) scale(.97)}
+  100%{transform:translateY(0) scale(1)}
+}
+.coin-3d{width:110px;height:110px;border-radius:50%;position:relative;transform-style:preserve-3d;transition:transform 1.12s cubic-bezier(.16,.84,.24,1)}
 .coin-face{position:absolute;inset:0;border-radius:50%;backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  background:radial-gradient(circle at 30% 25%,#FFF3B0,#FFC107 52%,#B45309);border:4px solid #FDE68A;color:#1F1300;font-weight:900;box-shadow:0 10px 28px rgba(255,193,7,.38)}
-.coin-face.back{transform:rotateY(180deg);background:radial-gradient(circle at 30% 25%,#2B57D4,#0D2366 55%,#050E2E);border-color:#5B87FF;color:#EEF4FF}
-.dice-cube{width:92px;height:92px;border-radius:22px;background:linear-gradient(145deg,#181C26,#0B0D12);border:2px solid rgba(129,140,248,.65);
-  box-shadow:0 12px 30px rgba(99,102,241,.28),inset 0 2px 0 rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center;transition:transform .38s cubic-bezier(.34,1.4,.64,1)}
-.dice-cube.rolling{animation:diceSpin .38s linear infinite}
-@keyframes diceSpin{0%{transform:rotate(0deg) scale(1)}50%{transform:rotate(180deg) scale(.9)}100%{transform:rotate(360deg) scale(1)}}
+  background:radial-gradient(circle at 30% 24%,#FFF7C2,#FFC107 48%,#B45309 92%);border:4px solid #FDE68A;color:#1F1300;font-weight:900;
+  box-shadow:inset 0 0 0 4px rgba(180,83,9,.28),0 10px 28px rgba(255,193,7,.36)}
+.coin-face.back{transform:rotateY(180deg);background:radial-gradient(circle at 30% 24%,#4D7CFF,#163896 52%,#050E2E 94%);border-color:#7EA6FF;color:#EEF4FF;
+  box-shadow:inset 0 0 0 4px rgba(5,14,46,.38),0 10px 28px rgba(77,124,255,.34)}
+.coin-shadow{width:84px;height:14px;border-radius:50%;background:radial-gradient(circle,rgba(0,0,0,.72),transparent 72%);margin-top:6px;transition:transform .25s ease,opacity .25s ease}
+.coin-shadow.tossing{animation:coinShadowArc 1.15s cubic-bezier(.33,.02,.2,1) forwards}
+@keyframes coinShadowArc{0%,100%{transform:scale(1);opacity:.78}42%{transform:scale(.52);opacity:.26}}
+
+.dice-stage{perspective:720px;width:128px;height:124px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.dice-cube{width:92px;height:92px;border-radius:22px;background:linear-gradient(155deg,#1A223B,#090D18);border:2px solid rgba(129,140,248,.68);
+  box-shadow:0 12px 30px rgba(77,124,255,.3),inset 0 2px 0 rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center;
+  transition:transform .38s cubic-bezier(.34,1.4,.64,1),border-color .22s,box-shadow .22s}
+.dice-cube.rolling{animation:diceTossSpin .52s cubic-bezier(.45,.05,.55,.95) infinite}
+@keyframes diceTossSpin{
+  0%{transform:translateY(0) rotate(0deg) scale(1)}
+  25%{transform:translateY(-22px) rotate(-14deg) scale(1.1)}
+  55%{transform:translateY(-10px) rotate(196deg) scale(1.04)}
+  85%{transform:translateY(2px) rotate(342deg) scale(.96)}
+  100%{transform:translateY(0) rotate(360deg) scale(1)}
+}
+.dice-shadow{width:76px;height:12px;border-radius:50%;background:radial-gradient(circle,rgba(0,0,0,.75),transparent 72%);margin-top:8px}
+
 .wheel-wrap{position:relative;width:258px;height:258px;display:flex;align-items:center;justify-content:center}
-.wheel-pointer{position:absolute;top:-6px;left:50%;transform:translateX(-50%);z-index:5;width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-top:20px solid #FFD54F;filter:drop-shadow(0 3px 6px rgba(0,0,0,.7))}
-.wheel-rotor{width:244px;height:244px;border-radius:50%;transition:transform 2.6s cubic-bezier(.12,.88,.18,1);box-shadow:0 0 32px rgba(22,56,150,.38)}
+.wheel-pointer{position:absolute;top:-8px;left:50%;transform:translateX(-50%);transform-origin:50% 3px;z-index:5;width:0;height:0;
+  border-left:11px solid transparent;border-right:11px solid transparent;border-top:22px solid #FFD54F;
+  filter:drop-shadow(0 4px 8px rgba(0,0,0,.85));transition:transform .09s cubic-bezier(.22,1,.36,1)}
+.wheel-pointer.kick{transform:translateX(-50%) rotate(-26deg)}
+.wheel-rotor{width:244px;height:244px;border-radius:50%;box-shadow:0 0 34px rgba(22,56,150,.48),0 12px 28px rgba(0,0,0,.6);will-change:transform}
 
 /* Win Celebration Burst Layer */
 .win-burst-layer{position:fixed;inset:0;z-index:235;pointer-events:none}
@@ -9678,7 +9787,9 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
 @keyframes feedSlideIn{from{opacity:0;transform:translateX(-18px) scale(.94)}to{opacity:1;transform:none}}
 
 .upgrader-wheel-wrap{position:relative;width:244px;height:244px;display:flex;align-items:center;justify-content:center}
-.upgrader-needle{position:absolute;inset:0;pointer-events:none;transition:transform 2.5s cubic-bezier(.12,.88,.18,1)}
+.upgrader-scanner{position:absolute;inset:10px;border-radius:50%;background:conic-gradient(from 0deg,rgba(0,230,118,.18),transparent 26%,transparent 100%);pointer-events:none;animation:radarSpin 4.2s linear infinite}
+@keyframes radarSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.upgrader-needle{position:absolute;inset:0;pointer-events:none;will-change:transform}
 </style>
 </head>
 <body class="glass-on">
@@ -9735,6 +9846,7 @@ const S = {
   caseQty: 1,
   caseOpening: false,
   _preSpinRaf: 0,
+  _glideRaf: 0,
   caseSpinResult: null,
   inventory: [],
   withdrawals: [],
@@ -10127,7 +10239,7 @@ function blobUrl(path){
   if (path.startsWith('data:') || path.startsWith('http') || path.startsWith('blob:')) return path;
   if (path.startsWith('/api/gift-art/')){
     const sep = path.includes('?') ? '&' : '?';
-    return `${path}${sep}v=5`;
+    return `${path}${sep}v=6`;
   }
   if (path.startsWith('/api/media/') || path.startsWith('/api/support/')){
     const sep = path.includes('?') ? '&' : '?';
@@ -10185,18 +10297,83 @@ if (tgApp && tgApp.BackButton){
   });
 }
 
-function playSuccessChime(){
+let _sharedAudioCtx = null;
+let _lastTickSoundTs = 0;
+function _getAudioCtx(){
   try{
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    const ctx = new AC();
+    if (!AC) return null;
+    if (!_sharedAudioCtx) _sharedAudioCtx = new AC();
+    if (_sharedAudioCtx.state === 'suspended') _sharedAudioCtx.resume().catch(()=>{});
+    return _sharedAudioCtx;
+  }catch(_){ return null; }
+}
+function unlockAudio(){
+  _getAudioCtx();
+}
+function playReelTickSound(pitch=1.0, vol=0.055){
+  try{
+    const nowMs = performance.now();
+    if (nowMs - _lastTickSoundTs < 24) return;
+    _lastTickSoundTs = nowMs;
+    const ctx = _getAudioCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(Math.max(220, 880 * pitch), t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(120, 290 * pitch), t + 0.024);
+    g.gain.setValueAtTime(Math.max(0.01, Math.min(0.11, vol)), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.026);
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start(t); osc.stop(t + 0.028);
+  }catch(_){}
+}
+function playGameEffectSound(kind){
+  try{
+    const ctx = _getAudioCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    if (kind === 'gem'){
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, t);
+      osc.frequency.exponentialRampToValueAtTime(1180, t + 0.09);
+      g.gain.setValueAtTime(0.05, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.15);
+    } else if (kind === 'bomb' || kind === 'boom'){
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(175, t);
+      osc.frequency.exponentialRampToValueAtTime(42, t + 0.24);
+      g.gain.setValueAtTime(0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.27);
+    } else if (kind === 'coin' || kind === 'dice'){
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(kind==='coin'?920:460, t);
+      osc.frequency.exponentialRampToValueAtTime(kind==='coin'?520:260, t + 0.05);
+      g.gain.setValueAtTime(0.045, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.065);
+    }
+  }catch(_){}
+}
+function playSuccessChime(){
+  try{
+    const ctx = _getAudioCtx();
+    if (!ctx) return;
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, i)=>{
       const osc = ctx.createOscillator(), g = ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.value = freq;
       const t = ctx.currentTime + i * 0.08;
       g.gain.setValueAtTime(0.001, t);
-      g.gain.exponentialRampToValueAtTime(0.09, t + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.085, t + 0.025);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
       osc.connect(g); g.connect(ctx.destination);
       osc.start(t); osc.stop(t + 0.26);
@@ -11347,6 +11524,10 @@ function _stopPreSpin(){
     cancelAnimationFrame(S._preSpinRaf);
     S._preSpinRaf = 0;
   }
+  if (S._glideRaf){
+    cancelAnimationFrame(S._glideRaf);
+    S._glideRaf = 0;
+  }
 }
 function closeCaseTheater(){
   if (S.caseOpening) return;
@@ -11366,6 +11547,7 @@ async function spinSelectedCase(){
   if (S.caseOpening) return;
   const c = (S.cases||[]).find(x=>x.id===S.activeCaseId);
   if (!c) return;
+  unlockAudio();
   prefetchCaseImages(c);
   const qty = Math.max(1, Math.min(6, Number(S.caseQty)||1));
   S.caseOpening = true;
@@ -11395,11 +11577,12 @@ async function spinSelectedCase(){
   </div>`;
   syncTgBackButton();
 
-  // Seamless infinite GPU pre-spin loop while API is in flight (zero freezes)
+  // Seamless infinite GPU pre-spin loop while API is in flight (with synced item crossing ticks)
   const itemW = 82;
   const loopWidth = (dummyReels[0]?.length || 20) * itemW;
   const trackEls = loopReels.map((_, idx)=>document.getElementById(`thTrack_${idx}`));
   const preSpinOffsets = loopReels.map((_, idx)=>(idx * 96) % loopWidth);
+  let lastPreTickIdx = Math.floor(preSpinOffsets[0] / itemW);
   let lastTs = performance.now();
   const tickPreSpin = (now)=>{
     if (!S.caseOpening || !document.getElementById('caseOpenOverlay')){
@@ -11414,6 +11597,11 @@ async function spinSelectedCase(){
       preSpinOffsets[i] = (preSpinOffsets[i] + (880 + i * 45) * dt) % loopWidth;
       tr.style.transform = `translate3d(${-preSpinOffsets[i].toFixed(1)}px,0,0)`;
     }
+    const curPreIdx = Math.floor(preSpinOffsets[0] / itemW);
+    if (curPreIdx !== lastPreTickIdx){
+      lastPreTickIdx = curPreIdx;
+      playReelTickSound(1.12, 0.042);
+    }
     S._preSpinRaf = requestAnimationFrame(tickPreSpin);
   };
   S._preSpinRaf = requestAnimationFrame(tickPreSpin);
@@ -11427,8 +11615,9 @@ async function spinSelectedCase(){
     const pb = document.getElementById('theaterBalancePill');
     if (pb) pb.textContent = `${fmtStars(S.user.stars)} зв.`;
 
-    // Replace reels seamlessly with real server outcome reels & glide to winIndex
+    // Replace reels with server outcome reels & glide via smooth rAF easing with synced item ticks
     const host = document.getElementById('theaterReels');
+    const glideCfg = [];
     if (host){
       host.innerHTML = (r.reels||[]).map((rl, idx)=>`
         <div class="roulette-reel" id="thReel_${idx}">
@@ -11445,21 +11634,20 @@ async function spinSelectedCase(){
         const trackEl = document.getElementById(`thTrack_${idx}`);
         if (!reelEl || !trackEl) return;
         const centerOff = (reelEl.clientWidth || 300) / 2 - 38;
-        const startOffset = -Math.max(0, (rl.winIndex - 12) * itemW);
-        const jitter = (Math.random() - 0.5) * 20;
+        const startOffset = -Math.max(0, (rl.winIndex - 14) * itemW);
+        const jitter = (Math.random() - 0.5) * 18;
         const targetX = -(rl.winIndex * itemW - centerOff + jitter);
+        const dur = 1650 + idx * 140;
         trackEl.style.transition = 'none';
         trackEl.style.transform = `translate3d(${startOffset}px,0,0)`;
-        requestAnimationFrame(()=>{
-          requestAnimationFrame(()=>{
-            trackEl.style.transition = `transform ${1.18 + idx*0.1}s cubic-bezier(.12,.86,.18,1)`;
-            trackEl.style.transform = `translate3d(${targetX}px,0,0)`;
-          });
-        });
+        glideCfg.push({ idx, trackEl, startOffset, targetX, centerOff, dur, winIndex: Number(rl.winIndex || 0) });
       });
     }
-    const landMs = 1280 + ((r.reels||[]).length * 100);
-    setTimeout(()=>{
+    const maxDur = glideCfg.reduce((mx, g)=>Math.max(mx, g.dur), 1650);
+    const glideStart = performance.now();
+    let lastGlideTickCell = glideCfg[0] ? Math.floor((glideCfg[0].centerOff - glideCfg[0].startOffset + 38) / itemW) : -1;
+    const finishSpin = ()=>{
+      S._glideRaf = 0;
       S.caseOpening = false;
       if (S.caseSpinResult) S.caseSpinResult.done = true;
       (r.drops||[]).forEach(d=>{
@@ -11479,7 +11667,40 @@ async function spinSelectedCase(){
       syncTopGreetingBanner();
       api('/api/inventory').then(ir=>{ if(ir && Array.isArray(ir.items)){ S.inventory=ir.items; saveUserCache(); } }).catch(()=>{});
       api('/api/cases/openings/my').then(or=>{ if(or && Array.isArray(or.openings)){ S.caseOpenings=or.openings; saveUserCache(); } }).catch(()=>{});
-    }, landMs);
+    };
+    const tickGlide = (now)=>{
+      if (!document.getElementById('caseOpenOverlay')){
+        S._glideRaf = 0;
+        return;
+      }
+      const elapsed = now - glideStart;
+      let anyRunning = false;
+      for (let i=0; i<glideCfg.length; i++){
+        const g = glideCfg[i];
+        const rawT = Math.min(1, Math.max(0, elapsed / g.dur));
+        if (rawT < 1) anyRunning = true;
+        const ease = 1 - Math.pow(1 - rawT, 3.7);
+        const curX = g.startOffset + (g.targetX - g.startOffset) * ease;
+        g.trackEl.style.transform = `translate3d(${curX.toFixed(1)}px,0,0)`;
+        if (i === 0){
+          const cellAtCenter = Math.floor((g.centerOff - curX + 38) / itemW);
+          if (cellAtCenter !== lastGlideTickCell){
+            lastGlideTickCell = cellAtCenter;
+            const pitch = Math.max(0.82, 1.18 - rawT * 0.34);
+            playReelTickSound(pitch, 0.056);
+            if (rawT > 0.62){
+              try{ if (tgApp && tgApp.HapticFeedback) tgApp.HapticFeedback.selectionChanged(); }catch(_){}
+            }
+          }
+        }
+      }
+      if (anyRunning){
+        S._glideRaf = requestAnimationFrame(tickGlide);
+      } else {
+        setTimeout(finishSpin, 110);
+      }
+    };
+    S._glideRaf = requestAnimationFrame(tickGlide);
   }catch(e){
     _stopPreSpin();
     S.caseOpening = false;
@@ -11958,29 +12179,35 @@ function _dicePipsSvg(val, accent='#818CF8'){
     6:[[28,24],[72,24],[28,50],[72,50],[28,76],[72,76]],
   };
   const pts = map[v] || [[50,50]];
-  return `<svg viewBox="0 0 100 100" width="64" height="64">${pts.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="8.5" fill="${accent}"/>`).join('')}</svg>`;
+  return `<svg viewBox="0 0 100 100" width="66" height="66">
+    ${pts.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="11" fill="${accent}" fill-opacity=".22"/><circle cx="${x}" cy="${y}" r="8.2" fill="${accent}"/><circle cx="${x-2}" cy="${y-2}" r="2.2" fill="#FFFFFF" fill-opacity=".7"/>`).join('')}
+  </svg>`;
 }
 function _wheelSvgHtml(risk='MEDIUM'){
   const vals = WHEEL_TABLES_JS[risk] || WHEEL_TABLES_JS.MEDIUM;
-  const cols = ['#161A24','#123084','#23293A','#10B981','#161A24','#6366F1','#F59E0B','#161A24','#1E46B8','#EC4899','#161A24','#EAB308'];
-  let segs = '';
+  const cols = ['#101524','#123084','#19223B','#10B981','#101524','#6366F1','#D97706','#101524','#1E46B8','#EC4899','#101524','#CA8A04'];
+  let segs = '', pegs = '';
   for (let i=0;i<12;i++){
-    // Sector i centered at i*30 deg clockwise from 12 o'clock (=-90 deg in trig)
     const a0 = (-90 + i*30 - 15) * Math.PI/180;
     const a1 = (-90 + i*30 + 15) * Math.PI/180;
-    const x1 = 122 + 114*Math.cos(a0), y1 = 122 + 114*Math.sin(a0);
-    const x2 = 122 + 114*Math.cos(a1), y2 = 122 + 114*Math.sin(a1);
+    const x1 = 122 + 112*Math.cos(a0), y1 = 122 + 112*Math.sin(a0);
+    const x2 = 122 + 112*Math.cos(a1), y2 = 122 + 112*Math.sin(a1);
     const m = vals[i];
-    const fill = m===0 ? '#0B0D12' : (m>=5 ? '#D97706' : (m>=3 ? '#7C3AED' : cols[i]));
+    const fill = m===0 ? '#090C14' : (m>=5 ? '#D97706' : (m>=3 ? '#7C3AED' : cols[i]));
     const tc = m===0 ? '#64748B' : '#FFFFFF';
-    segs += `<path d="M122,122 L${x1.toFixed(1)},${y1.toFixed(1)} A114,114 0 0,1 ${x2.toFixed(1)},${y2.toFixed(1)} Z" fill="${fill}" stroke="#06080D" stroke-width="2"/>`;
+    segs += `<path d="M122,122 L${x1.toFixed(1)},${y1.toFixed(1)} A112,112 0 0,1 ${x2.toFixed(1)},${y2.toFixed(1)} Z" fill="${fill}" stroke="#05070C" stroke-width="2"/>`;
     segs += `<text x="122" y="34" fill="${tc}" font-size="11.5" font-weight="900" text-anchor="middle" transform="rotate(${i*30} 122 122)">${m>0?'x'+m:'x0'}</text>`;
+    const pegX = 122 + 113*Math.cos(a1), pegY = 122 + 113*Math.sin(a1);
+    pegs += `<circle cx="${pegX.toFixed(1)}" cy="${pegY.toFixed(1)}" r="2.8" fill="#FFD54F" stroke="#06080D" stroke-width="1"/>`;
   }
   return `<svg viewBox="0 0 244 244" width="244" height="244">
-    <circle cx="122" cy="122" r="119" fill="#0B0D12" stroke="#2952CC" stroke-width="3"/>
+    <circle cx="122" cy="122" r="120" fill="#070B14" stroke="#3B68E8" stroke-width="3"/>
     ${segs}
-    <circle cx="122" cy="122" r="24" fill="#0B0D12" stroke="#FFD54F" stroke-width="3"/>
-    <circle cx="122" cy="122" r="8" fill="#FFD54F"/>
+    <circle cx="122" cy="122" r="113" fill="none" stroke="rgba(255,213,79,.32)" stroke-width="1.2"/>
+    ${pegs}
+    <circle cx="122" cy="122" r="26" fill="#080D1B" stroke="#FFD54F" stroke-width="3.2"/>
+    <circle cx="122" cy="122" r="16" fill="#122768" stroke="#4D7CFF" stroke-width="1.4"/>
+    <circle cx="122" cy="122" r="7" fill="#FFD54F"/>
   </svg>`;
 }
 function _betPresetsHtml(g){
@@ -12018,13 +12245,37 @@ function _upgraderWheelSvg(chance){
   const r = 96;
   const C = 2 * Math.PI * r;
   const gLen = C * (greenDeg / 360);
+  let ticks = '';
+  for (let i=0;i<36;i++){
+    const a = (i * 10) * Math.PI/180;
+    const x1 = 122 + 110*Math.cos(a), y1 = 122 + 110*Math.sin(a);
+    const x2 = 122 + 114*Math.cos(a), y2 = 122 + 114*Math.sin(a);
+    ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${i%3===0?'#4D7CFF':'#1E293B'}" stroke-width="${i%3===0?'1.8':'1'}"/>`;
+  }
   return `<svg viewBox="0 0 244 244" width="244" height="244">
-    <circle cx="122" cy="122" r="115" fill="#080A0F" stroke="rgba(148,163,184,.22)" stroke-width="2"/>
-    <circle cx="122" cy="122" r="108" fill="none" stroke="rgba(148,163,184,.12)" stroke-width="1" stroke-dasharray="2 8"/>
-    <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.30)" stroke-width="22"/>
+    <circle cx="122" cy="122" r="117" fill="#070B14" stroke="rgba(77,124,255,.35)" stroke-width="2"/>
+    ${ticks}
+    <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.26)" stroke-width="22"/>
     <circle id="upGreenArc" cx="122" cy="122" r="${r}" fill="none" stroke="#00E676" stroke-width="22" stroke-dasharray="${gLen.toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 122 122)"/>
-    <circle cx="122" cy="122" r="72" fill="#0F131D" stroke="rgba(77,124,255,.38)" stroke-width="2"/>
+    <circle cx="122" cy="122" r="73" fill="#0B1120" stroke="rgba(77,124,255,.48)" stroke-width="2.2"/>
+    <circle cx="122" cy="122" r="65" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="1"/>
   </svg>`;
+}
+function _gameBadgeTag(key){
+  const M = {
+    crash: ['до x100+', '#4D7CFF'],
+    mines: ['5×5 Vault', '#00E676'],
+    coinflip: ['x1.90', '#FFD54F'],
+    dice: ['до x5.64', '#818CF8'],
+    wheel: ['до x10', '#F472B6'],
+    upgrader: ['до x85', '#00E676'],
+  };
+  return M[key] || ['Арена', '#4D7CFF'];
+}
+function _normGameAccent(key, rawAccent){
+  const col = String(rawAccent || '').trim();
+  if (!col || col.toUpperCase() === '#22D3EE') return _gameBadgeTag(key)[1];
+  return col;
 }
 
 async function loadGamesData(){
@@ -12041,40 +12292,52 @@ function renderGamesScreen(stage){
   const gamesListHtml = `<div style="${gCols===2?`display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${sm.gap}px`:`display:flex;flex-direction:column;gap:${sm.gap}px`}">
     ${(S.games||[]).map(g=>{
       const restricted = g.statusTag === 'RESTRICTED';
+      const acc = _normGameAccent(g.gameKey, g.accentColor);
+      const [tagTxt, tagCol] = _gameBadgeTag(g.gameKey);
       if (gCols === 2){
-        return `<div class="gcard pressable col" style="padding:${sm.compact?'9px':'12px'};gap:7px;opacity:${restricted?'.55':'1'};border-color:${esc(g.accentColor||'#2952CC')}44" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
-          <div class="between" style="align-items:flex-start">
-            <img loading="lazy" decoding="async" src="${blobUrl(g.imageUrl)}" style="width:48px;height:48px;border-radius:13px;object-fit:cover;flex-shrink:0" alt="${esc(g.title)}"/>
-            ${restricted?`<span class="badge b-admin">ОГРАН.</span>`:ic('arrowR',16,'#4D7CFF')}
+        return `<div class="game-hub-card pressable col" style="padding:${sm.compact?'10px':'12px'};gap:8px;opacity:${restricted?'.52':'1'};--gc-soft:${esc(acc)}26;--gc-border:${esc(acc)}55" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
+          <div style="position:relative;border-radius:14px;overflow:hidden;background:#06080D;border:1px solid rgba(255,255,255,.07)">
+            <img loading="lazy" decoding="async" src="${blobUrl(g.imageUrl)}" style="width:100%;height:${sm.compact?'86px':'96px'};object-fit:cover;display:block" alt="${esc(g.title)}"/>
+            <span class="badge" style="position:absolute;top:6px;left:6px;background:rgba(6,8,13,.84);color:${tagCol};border:1px solid ${tagCol}66;font-size:10px;padding:2px 6px">${esc(tagTxt)}</span>
+            ${restricted?`<span class="badge b-admin" style="position:absolute;top:6px;right:6px">ОГРАН.</span>`:''}
           </div>
-          <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.title)}</div>
+          <div class="between" style="gap:6px">
+            <div style="font-weight:900;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.title)}</div>
+            ${restricted?ic('lock',14,'#EF4444'):ic('arrowR',15,acc)}
+          </div>
           <div class="muted" style="font-size:11px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(g.subtitle)}</div>
-          <div class="muted" style="font-size:10.5px;margin-top:auto">${fmtStars(g.minBet)}–${fmtStars(g.maxBet)} зв.</div>
+          <div class="row" style="gap:4px;font-size:10.5px;color:#9FB7EC;margin-top:auto">${ic('star',11,'#FFD54F')}<span>${fmtStars(g.minBet)} – ${fmtStars(g.maxBet)} зв.</span></div>
         </div>`;
       }
-      return `<div class="gcard pressable between" style="padding:${sm.compact?'9px 11px':'14px'};opacity:${restricted?'.55':'1'};border-color:${esc(g.accentColor||'#2952CC')}44" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
-        <div class="row" style="gap:${sm.compact?8:12}px;flex:1;min-width:0">
-          <img loading="lazy" decoding="async" src="${blobUrl(g.imageUrl)}" style="width:${sm.compact?44:58}px;height:${sm.compact?44:58}px;border-radius:14px;object-fit:cover;flex-shrink:0" alt="${esc(g.title)}"/>
-          <div class="col" style="gap:2px;min-width:0">
-            <div class="row" style="gap:6px"><b>${esc(g.title)}</b>${restricted?`<span class="badge b-admin">ОГРАНИЧЕНА</span>`:''}</div>
+      return `<div class="game-hub-card pressable between" style="padding:${sm.compact?'10px 12px':'13px 14px'};opacity:${restricted?'.52':'1'};--gc-soft:${esc(acc)}24;--gc-border:${esc(acc)}55" onclick="${restricted?`toast('Игра временно ограничена','err')`:`openGameView('${esc(g.gameKey)}')`}">
+        <div class="row" style="gap:${sm.compact?10:12}px;flex:1;min-width:0">
+          <img loading="lazy" decoding="async" src="${blobUrl(g.imageUrl)}" style="width:${sm.compact?52:64}px;height:${sm.compact?52:64}px;border-radius:14px;object-fit:cover;flex-shrink:0;border:1px solid ${esc(acc)}44" alt="${esc(g.title)}"/>
+          <div class="col" style="gap:3px;min-width:0">
+            <div class="row" style="gap:6px"><b>${esc(g.title)}</b><span class="badge" style="background:rgba(6,8,13,.75);color:${tagCol};border:1px solid ${tagCol}55;font-size:10px">${esc(tagTxt)}</span>${restricted?`<span class="badge b-admin">ОГРАНИЧЕНА</span>`:''}</div>
             <div class="muted">${esc(g.subtitle)}</div>
             <div class="muted" style="font-size:11px">Ставка: ${fmtStars(g.minBet)} – ${fmtStars(g.maxBet)} зв.</div>
           </div>
         </div>
-        ${restricted?ic('lock',18,'#EF4444'):ic('arrowR',18,'#4D7CFF')}
+        ${restricted?ic('lock',18,'#EF4444'):ic('arrowR',18,acc)}
       </div>`;
     }).join('')}
   </div>`;
   stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('games')}
-    <div class="between"><div class="h2">Игры</div><span class="muted" style="font-size:11px">URBAN GIFTS</span></div>
+    <div class="games-hero col" style="gap:7px">
+      <div class="between">
+        <span class="badge b-cyan">${ic('gamepad',12,'#8CB3FF')}<span>ИГРОВАЯ АРЕНА</span></span>
+        <span class="badge b-gold">${ic('sparkles',11,'#FFD54F')}<span>${(S.games||[]).length} режимов</span></span>
+      </div>
+      <div style="font-size:19px;font-weight:900;letter-spacing:-.2px;color:#EEF4FF">Мгновенные иксы на звёздах</div>
+      <div class="muted" style="font-size:12px;color:#A5B4D4">Честный расчёт на сервере и моментальное зачисление на баланс</div>
+    </div>
     ${renderAdZone('games','TOP')}
-    <div class="row" style="gap:8px">${ic('gamepad',20,'#4D7CFF')}<div class="muted">Серверная генерация и мгновенный расчёт побед</div></div>
     ${renderAdZone('games','AFTER_HEADER')}
     ${renderAdAwareBody('games', gamesListHtml)}
     ${renderAdZone('games','BETWEEN')}
     <div class="gcard col" style="gap:6px">
-      <b>Последние раунды</b>
+      <div class="between"><b>Последние раунды</b><span class="muted" style="font-size:11px">Топ 10</span></div>
       ${!(S.gameHistory||[]).length?`<div class="muted">Вы ещё не играли</div>`:S.gameHistory.slice(0,10).map(h=>`
         <div class="between" style="padding:6px 0;border-bottom:1px solid rgba(148,163,184,.12)">
           <div><div style="font-weight:700;font-size:12.5px">${esc(h.summary)}</div><div class="muted">${fmtDateTime(h.createdAt)} • Ставка: ${fmtStars(h.bet)} зв.</div></div>
@@ -12102,17 +12365,35 @@ function renderActiveGameView(stage){
   if (!g){ S.activeGameKey=''; return renderGamesScreen(stage); }
   let bodyHtml = '';
   if (g.gameKey === 'crash'){
-    bodyHtml = `<div class="gcard col" style="gap:10px;align-items:center">
-      <div id="crashDisplay" style="font-size:40px;font-weight:900;color:var(--cyan);font-family:monospace">1.00x</div>
+    bodyHtml = `<div id="crashStageBox" class="game-stage game-bg-crash col" style="gap:10px;align-items:center">
+      <div class="between" style="width:100%">
+        <span class="stage-top-pill">${ic('rocket',12,'#4D7CFF')}<span>Космос • Ракетка</span></span>
+        <span class="stage-top-pill" style="color:#FFD54F">до x100+</span>
+      </div>
+      <div id="crashDisplay" style="font-size:42px;font-weight:900;color:#4D7CFF;font-family:monospace;text-shadow:0 0 22px rgba(77,124,255,.45)">1.00x</div>
       <div id="crashStatus" class="muted">Готово к запуску ракеты</div>
-      <svg id="crashSvg" viewBox="0 0 300 116" style="width:100%;max-width:360px;background:#07090D;border-radius:16px;border:1px solid var(--border)">
+      <svg id="crashSvg" viewBox="0 0 300 132" style="width:100%;max-width:360px;background:radial-gradient(circle at 80% 25%,rgba(22,56,150,.28),#05070C 74%);border-radius:16px;border:1px solid rgba(77,124,255,.32);box-shadow:inset 0 0 24px rgba(0,0,0,.75)">
         <defs>
-          <linearGradient id="crashFillG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1E46B8" stop-opacity=".48"/><stop offset="100%" stop-color="#091D54" stop-opacity="0"/></linearGradient>
+          <linearGradient id="crashFillG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3B68E8" stop-opacity=".55"/><stop offset="100%" stop-color="#091D54" stop-opacity="0"/></linearGradient>
         </defs>
-        <path d="M12 30 H290 M12 64 H290 M12 98 H290" stroke="rgba(148,163,184,.12)" stroke-width="1"/>
-        <path id="crashArea" d="M12 98 L12 98 Z" fill="url(#crashFillG)"/>
-        <path id="crashCurve" d="M12 98 Q12 98 12 98" stroke="#4D7CFF" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-        <circle id="crashTip" cx="12" cy="98" r="5" fill="#FFD54F"/>
+        <g opacity=".85">
+          <circle cx="42" cy="24" r="1.1" fill="#9EC0FF"/><circle cx="96" cy="18" r="1.4" fill="#DCE9FF"/><circle cx="156" cy="30" r="1" fill="#8CB3FF"/>
+          <circle cx="212" cy="19" r="1.5" fill="#FFD54F"/><circle cx="268" cy="40" r="1.2" fill="#DCE9FF"/><circle cx="66" cy="58" r="1" fill="#7EA6FF"/>
+          <circle cx="242" cy="76" r="1.1" fill="#8CB3FF"/><circle cx="182" cy="52" r="1.3" fill="#EEF4FF"/>
+        </g>
+        <path d="M12 30 H288 M12 68 H288 M12 106 H288" stroke="rgba(77,124,255,.16)" stroke-dasharray="3 4" stroke-width="1"/>
+        <text x="286" y="27" text-anchor="end" fill="rgba(148,163,184,.5)" font-size="8.5" font-weight="700">3.5x</text>
+        <text x="286" y="65" text-anchor="end" fill="rgba(148,163,184,.5)" font-size="8.5" font-weight="700">2.0x</text>
+        <text x="286" y="103" text-anchor="end" fill="rgba(148,163,184,.5)" font-size="8.5" font-weight="700">1.0x</text>
+        <path id="crashArea" d="M14 106 L14 106 Z" fill="url(#crashFillG)"/>
+        <path id="crashCurve" d="M14 106 Q14 106 14 106" stroke="#4D7CFF" stroke-width="3.6" fill="none" stroke-linecap="round"/>
+        <g id="crashRocket" transform="translate(14,106) rotate(-28)">
+          <polygon id="crashFlame" points="-12,0 -21,-3.5 -18,0 -21,3.5" fill="#FF7A45" opacity=".9"/>
+          <path d="M10,0 C4,-5 -5,-5 -11,-3.5 L-11,3.5 C-5,5 4,5 10,0 Z" fill="#EEF4FF" stroke="#4D7CFF" stroke-width="1.3"/>
+          <path d="M-8,-3.5 L-13,-8 L-4,-3.5 M-8,3.5 L-13,8 L-4,3.5" fill="#3B68E8"/>
+          <circle cx="1.5" cy="0" r="2.2" fill="#3B68E8"/>
+        </g>
+        <circle id="crashBoom" cx="14" cy="106" r="0" fill="#EF4444" fill-opacity="0" stroke="#FCA5A5" stroke-width="2" opacity="0"/>
       </svg>
       <div class="row" style="width:100%;gap:8px">
         <div class="col" style="flex:1;gap:3px"><span class="muted" style="font-size:11px">Ставка</span><input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}" min="${g.minBet}" max="${g.maxBet}"/></div>
@@ -12124,13 +12405,23 @@ function renderActiveGameView(stage){
   } else if (g.gameKey === 'mines'){
     const mr = S.minesRound;
     const mc = Math.max(1, Math.min(15, Number(S._minesCount)||5));
-    bodyHtml = `<div class="gcard col" style="gap:10px">
-      ${mr ? `<div class="between"><span>Текущий: <b style="color:var(--emerald)">x${mr.currentMult}</b></span><span>Следующий: <b>x${mr.nextMult}</b></span></div>` : ''}
+    const safeTotal = mr ? Math.max(1, 25 - (mr.minesCount || mc)) : Math.max(1, 25 - mc);
+    const revCnt = mr && mr.revealed ? mr.revealed.length : 0;
+    const pctDone = Math.min(100, Math.round((revCnt / safeTotal) * 100));
+    bodyHtml = `<div class="game-stage game-bg-mines col" style="gap:10px">
+      <div class="between" style="width:100%">
+        <span class="stage-top-pill">${ic('gem',12,'#00E676')}<span>Кибер-сейф 5×5</span></span>
+        <span class="stage-top-pill" style="color:#6EE7B7">${mr ? `Кристаллы: ${revCnt}/${safeTotal}` : `Мин: ${mc}`}</span>
+      </div>
+      ${mr ? `<div class="col" style="gap:5px">
+        <div class="between"><span>Текущий: <b style="color:var(--emerald)">x${mr.currentMult}</b></span><span>Следующий: <b style="color:#8CB3FF">x${mr.nextMult}</b></span></div>
+        <div class="mines-progress-bar"><div class="mines-progress-fill" style="width:${pctDone}%"></div></div>
+      </div>` : ''}
       <div class="mines-grid">
         ${Array.from({length:25},(_,i)=>{
           const isRev = mr && mr.revealed && mr.revealed.includes(i);
           const isBomb = mr && mr.bombs && mr.bombs.includes(i);
-          return `<button id="mineCell_${i}" class="mine-cell ${isRev?'safe':(isBomb?'bomb':'')}" onclick="minesTapCell(${i})">${isRev?ic('gem',20,'#00E676'):(isBomb?ic('bomb',20,'#EF4444'):ic('sparkles',14,'#475569'))}</button>`;
+          return `<button id="mineCell_${i}" class="mine-cell ${isRev?'safe':(isBomb?'bomb':'')}" onclick="minesTapCell(${i})">${isRev?ic('gem',21,'#00E676'):(isBomb?ic('bomb',21,'#EF4444'):ic('sparkles',14,'#3B4C73'))}</button>`;
         }).join('')}
       </div>
       ${mr && !mr.finished
@@ -12149,26 +12440,40 @@ function renderActiveGameView(stage){
           </div>`}
     </div>`;
   } else if (g.gameKey === 'coinflip'){
-    bodyHtml = `<div class="gcard col" style="gap:12px;align-items:center">
-      <div class="coin-stage">
-        <div id="coin3d" class="coin-3d" style="transform:rotateY(${S.coinAngle||0}deg)">
-          <div id="coinFaceFront" class="coin-face">${ic('star',32,'#1F1300')}<span id="coinFrontLbl" style="font-size:13px;margin-top:2px">x1.9</span></div>
-          <div id="coinFaceBack" class="coin-face back">${ic('gem',30,'#EEF4FF')}<span style="font-size:12px;margin-top:2px">РЕШКА</span></div>
-        </div>
+    bodyHtml = `<div class="game-stage game-bg-coinflip col" style="gap:12px;align-items:center">
+      <div class="between" style="width:100%">
+        <span class="stage-top-pill">${ic('star',12,'#FFD54F')}<span>Арена • Дуэль монеты</span></span>
+        <span class="stage-top-pill" style="color:#FFD54F">x1.90</span>
       </div>
-      <div id="coinRes" class="muted">Выберите сторону и сделайте бросок</div>
+      <div class="coin-stage">
+        <div id="coinTossWrap" class="coin-toss-wrap">
+          <div id="coin3d" class="coin-3d" style="transform:rotateY(${S.coinAngle||0}deg)">
+            <div id="coinFaceFront" class="coin-face">${ic('star',32,'#1F1300')}<span id="coinFrontLbl" style="font-size:12px;margin-top:2px;letter-spacing:.6px">ОРЁЛ</span></div>
+            <div id="coinFaceBack" class="coin-face back">${ic('gem',30,'#EEF4FF')}<span style="font-size:12px;margin-top:2px;letter-spacing:.6px">РЕШКА</span></div>
+          </div>
+        </div>
+        <div id="coinShadow" class="coin-shadow"></div>
+      </div>
+      <div id="coinRes" class="muted">Выберите сторону и подбросьте монету</div>
       <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
       ${_betPresetsHtml(g)}
       <div class="row" style="width:100%">
-        <button class="btn btn-gold" style="flex:1" onclick="playCoinflip('HEADS')">Орёл</button>
-        <button class="btn btn-cyan" style="flex:1" onclick="playCoinflip('TAILS')">Решка</button>
+        <button class="btn btn-gold" style="flex:1" onclick="playCoinflip('HEADS')">Орёл (x1.90)</button>
+        <button class="btn btn-cyan" style="flex:1" onclick="playCoinflip('TAILS')">Решка (x1.90)</button>
       </div>
     </div>`;
   } else if (g.gameKey === 'dice'){
     const dm = S._diceMode || 'HIGH';
     const ex = S._diceExact || 6;
-    bodyHtml = `<div class="gcard col" style="gap:10px;align-items:center">
-      <div id="diceCube" class="dice-cube">${_dicePipsSvg(S._lastDiceRoll||6, '#818CF8')}</div>
+    bodyHtml = `<div class="game-stage game-bg-dice col" style="gap:10px;align-items:center">
+      <div class="between" style="width:100%">
+        <span class="stage-top-pill">${ic('sparkles',12,'#818CF8')}<span>Стол • Кости 1–6</span></span>
+        <span class="stage-top-pill" style="color:#C7D2FE">до x5.64</span>
+      </div>
+      <div class="dice-stage">
+        <div id="diceCube" class="dice-cube">${_dicePipsSvg(S._lastDiceRoll||6, '#818CF8')}</div>
+        <div class="dice-shadow"></div>
+      </div>
       <div id="diceResInfo" class="muted">Выберите исход кубика (1–6)</div>
       <div class="wrap" style="justify-content:center;width:100%">
         ${[['LOW','1–3 (x1.88)'],['HIGH','4–6 (x1.88)'],['EVEN','Чёт (x1.88)'],['ODD','Нечет (x1.88)'],['EXACT','Точное (x5.64)']].map(([k,lbl])=>`<button type="button" class="chip ${dm===k?'active':''}" onclick="S._diceMode='${k}';render()">${lbl}</button>`).join('')}
@@ -12212,12 +12517,18 @@ function renderActiveGameView(stage){
       const pEl = document.getElementById('upWinPreview');
       if (pEl) pEl.textContent = fmtStars(floorQuarter(b * m.mult)) + ' зв.';
     };
-    bodyHtml = `<div class="gcard col" style="gap:11px;align-items:center">
+    bodyHtml = `<div class="game-stage game-bg-upgrader col" style="gap:11px;align-items:center">
+      <div class="between" style="width:100%">
+        <span class="stage-top-pill">${ic('sparkles',12,'#00E676')}<span>Реактор • Апгрейд</span></span>
+        <span class="stage-top-pill" style="color:#6EE7B7">до x85</span>
+      </div>
       <div class="upgrader-wheel-wrap">
+        <div class="upgrader-scanner"></div>
         ${_upgraderWheelSvg(um.chance)}
         <div id="upgraderNeedle" class="upgrader-needle" style="transform:rotate(${S.upgraderAngle||0}deg)">
           <svg viewBox="0 0 244 244" width="244" height="244">
-            <polygon points="122,4 114,22 130,22" fill="#FFD54F" stroke="#0B1120" stroke-width="1.5"/>
+            <polygon points="122,4 114,22 130,22" fill="#FFD54F" stroke="#06080D" stroke-width="1.6"/>
+            <circle cx="122" cy="14" r="2.2" fill="#FFFBEB"/>
           </svg>
         </div>
         <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;gap:2px">
@@ -12239,9 +12550,13 @@ function renderActiveGameView(stage){
     </div>`;
   } else {
     const wr = S._wheelRisk || 'MEDIUM';
-    bodyHtml = `<div class="gcard col" style="gap:12px;align-items:center">
+    bodyHtml = `<div class="game-stage game-bg-wheel col" style="gap:12px;align-items:center">
+      <div class="between" style="width:100%">
+        <span class="stage-top-pill">${ic('trophy',12,'#F472B6')}<span>Шоу-сцена • Колесо</span></span>
+        <span class="stage-top-pill" style="color:#F9A8D4">до x10</span>
+      </div>
       <div class="wheel-wrap">
-        <div class="wheel-pointer"></div>
+        <div id="wheelPointer" class="wheel-pointer"></div>
         <div id="wheelRotor" class="wheel-rotor" style="transform:rotate(${S.wheelAngle||0}deg)">${_wheelSvgHtml(wr)}</div>
       </div>
       <div id="wheelResInfo" class="muted">Выберите риск и вращайте колесо (до x10)</div>
@@ -12272,32 +12587,47 @@ function renderActiveGameView(stage){
 async function playCoinflip(choice){
   if (S._coinBusy) return;
   S._coinBusy = true;
+  unlockAudio();
   try{
     const bet = Number(document.getElementById('gBet').value);
     const fl = document.getElementById('coinFrontLbl');
     if (fl) fl.textContent = 'ОРЁЛ';
     const r = await api('/api/games/coinflip/play', { method:'POST', body:JSON.stringify({ bet, choice }) });
     const c3d = document.getElementById('coin3d');
+    const wrap = document.getElementById('coinTossWrap');
+    const shd = document.getElementById('coinShadow');
+    if (wrap){ wrap.classList.remove('tossing'); void wrap.offsetWidth; wrap.classList.add('tossing'); }
+    if (shd){ shd.classList.remove('tossing'); void shd.offsetWidth; shd.classList.add('tossing'); }
     const targetMod = r.outcome === 'HEADS' ? 0 : 180;
-    const baseSpin = (Math.floor((S.coinAngle||0) / 360) + 4) * 360;
+    const baseSpin = (Math.floor((S.coinAngle||0) / 360) + 5) * 360;
     S.coinAngle = baseSpin + targetMod;
-    if (c3d) c3d.style.transform = `rotateY(${S.coinAngle}deg)`;
+    if (c3d) c3d.style.transform = `rotateY(${S.coinAngle}deg) rotateX(12deg)`;
+    playGameEffectSound('coin');
     setTimeout(()=>{
       S._coinBusy = false;
+      if (c3d) c3d.style.transform = `rotateY(${S.coinAngle}deg)`;
       const resEl = document.getElementById('coinRes');
       if (resEl) resEl.innerHTML = r.won
         ? `<b style="color:#00E676">Выпал ${r.outcome==='HEADS'?'ОРЁЛ':'РЕШКА'} • Победа +${fmtStars(r.payout)} зв.!</b>`
         : `<span style="color:#EF4444">Выпал ${r.outcome==='HEADS'?'ОРЁЛ':'РЕШКА'} — мимо</span>`;
       if (r.won) triggerWinCelebration(`Орёл и Решка: +${fmtStars(r.payout)} зв.!`, 'Удачный бросок', 1);
+      else playGameEffectSound('coin');
       S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
-    }, 1120);
+    }, 1150);
   }catch(e){ S._coinBusy = false; toast(e.message,'err'); }
 }
 async function playDiceMode(){
   if (S._diceBusy) return;
   S._diceBusy = true;
+  unlockAudio();
   const cube = document.getElementById('diceCube');
   if (cube) cube.classList.add('rolling');
+  playGameEffectSound('dice');
+  let pipFlipTimer = setInterval(()=>{
+    const c = document.getElementById('diceCube');
+    if (c) c.innerHTML = _dicePipsSvg(1 + Math.floor(Math.random()*6), '#A5B4FC');
+    playReelTickSound(1.28, 0.025);
+  }, 85);
   try{
     const bet = Number(document.getElementById('gBet').value);
     const mode = S._diceMode || 'HIGH';
@@ -12305,20 +12635,24 @@ async function playDiceMode(){
     const r = await api('/api/games/dice/play', { method:'POST', body:JSON.stringify({ bet, mode, target }) });
     S._lastDiceRoll = r.roll;
     setTimeout(()=>{
+      clearInterval(pipFlipTimer);
       S._diceBusy = false;
       if (cube){
         cube.classList.remove('rolling');
         cube.innerHTML = _dicePipsSvg(r.roll, r.won ? '#00E676' : '#EF4444');
         cube.style.borderColor = r.won ? '#00E676' : '#EF4444';
+        cube.style.boxShadow = r.won ? '0 0 28px rgba(0,230,118,.38),inset 0 2px 0 rgba(255,255,255,.18)' : '0 0 24px rgba(239,68,68,.3),inset 0 2px 0 rgba(255,255,255,.12)';
       }
       const info = document.getElementById('diceResInfo');
       if (info) info.innerHTML = r.won
         ? `<b style="color:#00E676">Выпало ${r.roll} • +${fmtStars(r.payout)} зв. (x${r.multiplier})</b>`
         : `<span style="color:#EF4444">Выпало ${r.roll} — попробуйте ещё</span>`;
       if (r.won) triggerWinCelebration(`Кубик ${r.roll}: +${fmtStars(r.payout)} зв.!`, `Коэффициент x${r.multiplier}`, mode==='EXACT'?1.3:1);
+      else playGameEffectSound('dice');
       S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
-    }, 420);
+    }, 520);
   }catch(e){
+    clearInterval(pipFlipTimer);
     S._diceBusy = false;
     if (cube) cube.classList.remove('rolling');
     toast(e.message,'err');
@@ -12327,25 +12661,54 @@ async function playDiceMode(){
 async function playWheel(){
   if (S._wheelBusy) return;
   S._wheelBusy = true;
+  unlockAudio();
   const btn = document.getElementById('wheelSpinBtn'); if (btn) btn.disabled = true;
   try{
     const bet = Number(document.getElementById('gBet').value);
     const risk = S._wheelRisk || 'MEDIUM';
     const r = await api('/api/games/wheel/play', { method:'POST', body:JSON.stringify({ bet, risk }) });
     const wb = document.getElementById('wheelRotor');
+    const ptr = document.getElementById('wheelPointer');
     const secIdx = Number(r.sectorIndex || 0);
-    const baseSpin = (Math.floor((S.wheelAngle||0) / 360) + 5) * 360;
+    const startDeg = Number(S.wheelAngle || 0);
+    const baseSpin = (Math.floor(startDeg / 360) + 5) * 360;
     const targetDeg = baseSpin - (secIdx * 30);
     S.wheelAngle = targetDeg;
-    if (wb) wb.style.transform = `rotate(${targetDeg}deg)`;
-    setTimeout(()=>{
-      S._wheelBusy = false;
-      if (btn) btn.disabled = false;
-      const info = document.getElementById('wheelResInfo');
-      if (info) info.innerHTML = r.payout > 0 ? `<b style="color:#00E676">x${r.multiplier} • +${fmtStars(r.payout)} зв.!</b>` : `<span style="color:#EF4444">Сектор x0</span>`;
-      if (r.payout > 0) triggerWinCelebration(`Колесо x${r.multiplier}`, `+${fmtStars(r.payout)} зв.`, r.multiplier >= 3 ? 1.3 : 1);
-      S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
-    }, 2650);
+    const dur = 2750;
+    const t0 = performance.now();
+    let lastPegIdx = Math.floor((startDeg + 15) / 30);
+    let ptrKickTimer = 0;
+    const spinFrame = (now)=>{
+      if (S.activeGameKey !== 'wheel' || !document.getElementById('wheelRotor')){
+        S._wheelBusy = false;
+        return;
+      }
+      const rawT = Math.min(1, Math.max(0, (now - t0) / dur));
+      const ease = 1 - Math.pow(1 - rawT, 3.8);
+      const curDeg = startDeg + (targetDeg - startDeg) * ease;
+      if (wb) wb.style.transform = `rotate(${curDeg.toFixed(2)}deg)`;
+      const pegIdx = Math.floor((curDeg + 15) / 30);
+      if (pegIdx !== lastPegIdx){
+        lastPegIdx = pegIdx;
+        playReelTickSound(Math.max(0.84, 1.24 - rawT * 0.35), 0.048);
+        if (ptr){
+          ptr.classList.add('kick');
+          clearTimeout(ptrKickTimer);
+          ptrKickTimer = setTimeout(()=>{ if (ptr) ptr.classList.remove('kick'); }, 75);
+        }
+      }
+      if (rawT < 1){
+        requestAnimationFrame(spinFrame);
+      } else {
+        S._wheelBusy = false;
+        if (btn) btn.disabled = false;
+        const info = document.getElementById('wheelResInfo');
+        if (info) info.innerHTML = r.payout > 0 ? `<b style="color:#00E676">x${r.multiplier} • +${fmtStars(r.payout)} зв.!</b>` : `<span style="color:#EF4444">Сектор x0</span>`;
+        if (r.payout > 0) triggerWinCelebration(`Колесо x${r.multiplier}`, `+${fmtStars(r.payout)} зв.`, r.multiplier >= 3 ? 1.3 : 1);
+        S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
+      }
+    };
+    requestAnimationFrame(spinFrame);
   }catch(e){
     S._wheelBusy = false;
     if (btn) btn.disabled = false;
@@ -12355,26 +12718,48 @@ async function playWheel(){
 async function playUpgrader(){
   if (S._upBusy) return;
   S._upBusy = true;
+  unlockAudio();
   const btn = document.getElementById('upPlayBtn'); if (btn) btn.disabled = true;
   try{
     const bet = Number(document.getElementById('gBet').value);
     const chancePct = Number(S._upChance || 50);
     const r = await api('/api/games/upgrader/play', { method:'POST', body:JSON.stringify({ bet, chancePct }) });
     const nd = document.getElementById('upgraderNeedle');
-    const baseSpin = (Math.floor((S.upgraderAngle||0) / 360) + 5) * 360;
+    const startDeg = Number(S.upgraderAngle || 0);
+    const baseSpin = (Math.floor(startDeg / 360) + 5) * 360;
     const targetDeg = baseSpin + Number(r.landedDeg || 0);
     S.upgraderAngle = targetDeg;
-    if (nd) nd.style.transform = `rotate(${targetDeg}deg)`;
-    setTimeout(()=>{
-      S._upBusy = false;
-      if (btn) btn.disabled = false;
-      const info = document.getElementById('upResInfo');
-      if (info) info.innerHTML = r.won
-        ? `<b style="color:#00E676">Апгрейд прошёл! x${r.multiplier} • +${fmtStars(r.payout)} зв.!</b>`
-        : `<span style="color:#EF4444">Стрелка мимо (${Number(r.chancePct).toFixed(1)}%) — не повезло</span>`;
-      if (r.won) triggerWinCelebration(`Апгрейдер x${r.multiplier}`, `+${fmtStars(r.payout)} зв.`, r.multiplier >= 3 ? 1.3 : 1);
-      S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
-    }, 2550);
+    const dur = 2500;
+    const t0 = performance.now();
+    let lastTickStep = Math.floor(startDeg / 24);
+    const upFrame = (now)=>{
+      if (S.activeGameKey !== 'upgrader' || !document.getElementById('upgraderNeedle')){
+        S._upBusy = false;
+        return;
+      }
+      const rawT = Math.min(1, Math.max(0, (now - t0) / dur));
+      const ease = 1 - Math.pow(1 - rawT, 3.6);
+      const curDeg = startDeg + (targetDeg - startDeg) * ease;
+      if (nd) nd.style.transform = `rotate(${curDeg.toFixed(2)}deg)`;
+      const tickStep = Math.floor(curDeg / 24);
+      if (tickStep !== lastTickStep){
+        lastTickStep = tickStep;
+        playReelTickSound(Math.max(0.85, 1.2 - rawT * 0.3), 0.042);
+      }
+      if (rawT < 1){
+        requestAnimationFrame(upFrame);
+      } else {
+        S._upBusy = false;
+        if (btn) btn.disabled = false;
+        const info = document.getElementById('upResInfo');
+        if (info) info.innerHTML = r.won
+          ? `<b style="color:#00E676">Апгрейд прошёл! x${r.multiplier} • +${fmtStars(r.payout)} зв.!</b>`
+          : `<span style="color:#EF4444">Стрелка мимо (${Number(r.chancePct).toFixed(1)}%) — не повезло</span>`;
+        if (r.won) triggerWinCelebration(`Апгрейдер x${r.multiplier}`, `+${fmtStars(r.payout)} зв.`, r.multiplier >= 3 ? 1.3 : 1);
+        S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
+      }
+    };
+    requestAnimationFrame(upFrame);
   }catch(e){
     S._upBusy = false;
     if (btn) btn.disabled = false;
@@ -12383,24 +12768,28 @@ async function playUpgrader(){
 }
 async function minesStart(){
   try{
+    unlockAudio();
     const bet = Number(document.getElementById('gBet').value);
     const minesCount = Math.max(1, Math.min(15, Number(S._minesCount||document.getElementById('minesCnt')?.value||5)));
     const r = await api('/api/games/mines/start', { method:'POST', body:JSON.stringify({ bet, minesCount }) });
     S.user = r.user; syncTopGreetingBanner();
-    S.minesRound = { roundId:r.roundId, bet, revealed:[], bombs:[], currentMult:1.0, nextMult:r.nextMult, finished:false };
+    S.minesRound = { roundId:r.roundId, bet, minesCount, revealed:[], bombs:[], currentMult:1.0, nextMult:r.nextMult, finished:false };
     render();
   }catch(e){ toast(e.message,'err'); }
 }
 async function minesTapCell(cell){
   if (!S.minesRound || S.minesRound.finished) return;
+  unlockAudio();
   const btn = document.getElementById(`mineCell_${cell}`);
   if (btn) btn.classList.add('revealing');
   try{
     const r = await api('/api/games/mines/reveal', { method:'POST', body:JSON.stringify({ roundId:S.minesRound.roundId, cell }) });
     if (r.hitBomb){
       S.minesRound.bombs = r.bombs; S.minesRound.finished = true;
+      playGameEffectSound('bomb');
       toast('Бум! Вы попали на мину','err');
     } else {
+      playGameEffectSound('gem');
       S.minesRound.revealed = r.revealed; S.minesRound.currentMult = r.currentMult; S.minesRound.nextMult = r.nextMult;
       if (r.finished){
         S.minesRound.bombs = r.bombs; S.minesRound.finished = true; S.user = r.user;
@@ -12452,6 +12841,7 @@ async function playCrashToggle(){
     return;
   }
   try{
+    unlockAudio();
     const bet = Number(String(document.getElementById('gBet').value || '').replace(',', '.'));
     const rawAuto = Number(String(document.getElementById('crashAutoStop')?.value || '').replace(',', '.'));
     const reqAuto = (Number.isFinite(rawAuto) && rawAuto >= 1.01) ? Math.round(rawAuto * 100) / 100 : 0;
@@ -12462,6 +12852,9 @@ async function playCrashToggle(){
     const crashElMs = Math.max(80, Math.log(Math.max(1.01, crashAt)) / 0.000155);
     const t0 = performance.now();
     S.crashRound = { roundId:r.roundId, active:true, bet, currentX:1.0, crashAt, autoStop:autoStopVal, autoCashing:false };
+    const stageBox = document.getElementById('crashStageBox'); if (stageBox) stageBox.classList.remove('crashed-flash');
+    const boomEl = document.getElementById('crashBoom'); if (boomEl) boomEl.setAttribute('opacity','0');
+    const rktEl = document.getElementById('crashRocket'); if (rktEl) rktEl.setAttribute('opacity','1');
     const btn = document.getElementById('crashBtn'); if(btn) btn.textContent = 'Забрать';
     const st = document.getElementById('crashStatus'); if(st) st.textContent = autoStopVal>=1.01 ? `Ракета летит (авто-стоп x${autoStopVal.toFixed(2)})` : 'Ракета набирает высоту...';
     if (S.crashRaf) cancelAnimationFrame(S.crashRaf);
@@ -12472,15 +12865,23 @@ async function playCrashToggle(){
       const x = Math.min(crashAt, Math.exp(0.000155 * el));
       const dispX = (autoStopVal >= 1.01 && autoStopVal < crashAt && x >= autoStopVal) ? autoStopVal : x;
       S.crashRound.currentX = Number(dispX.toFixed(2));
-      const disp = document.getElementById('crashDisplay'), path = document.getElementById('crashCurve'), area = document.getElementById('crashArea'), tip = document.getElementById('crashTip');
+      const disp = document.getElementById('crashDisplay'), path = document.getElementById('crashCurve'), area = document.getElementById('crashArea'), rocket = document.getElementById('crashRocket'), flame = document.getElementById('crashFlame'), boom = document.getElementById('crashBoom');
       if (disp){ disp.textContent = dispX.toFixed(2)+'x'; disp.style.color = '#4D7CFF'; }
-      if (path && area && tip){
-        const px = Math.min(286, 12 + (el / 30));
-        const py = Math.max(14, 98 - (dispX - 1) * 28);
-        const curveD = `M12 98 Q${(px*0.56).toFixed(1)} 95 ${px.toFixed(1)} ${py.toFixed(1)}`;
+      const px = Math.min(284, 14 + (el / 30));
+      const py = Math.max(16, 106 - (dispX - 1) * 32);
+      if (path && area){
+        const cx = px * 0.56, cy = 103;
+        const curveD = `M14 106 Q${cx.toFixed(1)} ${cy} ${px.toFixed(1)} ${py.toFixed(1)}`;
         path.setAttribute('d', curveD);
-        area.setAttribute('d', `${curveD} L${px.toFixed(1)} 98 Z`);
-        tip.setAttribute('cx', px.toFixed(1)); tip.setAttribute('cy', py.toFixed(1));
+        area.setAttribute('d', `${curveD} L${px.toFixed(1)} 106 Z`);
+        if (rocket){
+          const ang = Math.atan2(py - cy, Math.max(4, px - cx)) * 180 / Math.PI;
+          rocket.setAttribute('transform', `translate(${px.toFixed(1)},${py.toFixed(1)}) rotate(${ang.toFixed(1)})`);
+          if (flame){
+            const flLen = 19 + Math.sin(now * 0.045) * 4.5;
+            flame.setAttribute('points', `-12,0 -${flLen.toFixed(1)},-3.5 -${(flLen-3).toFixed(1)},0 -${flLen.toFixed(1)},3.5`);
+          }
+        }
       }
       if (autoStopVal >= 1.01 && autoStopVal < crashAt && (x >= autoStopVal || rawEl >= crashElMs) && !S.crashRound.autoCashing){
         S.crashRound.autoCashing = true;
@@ -12489,6 +12890,13 @@ async function playCrashToggle(){
       }
       if (rawEl >= crashElMs){
         S.crashRound.active = false;
+        playGameEffectSound('boom');
+        if (stageBox) stageBox.classList.add('crashed-flash');
+        if (rocket) rocket.setAttribute('opacity', '0');
+        if (boom){
+          boom.setAttribute('cx', px.toFixed(1)); boom.setAttribute('cy', py.toFixed(1));
+          boom.setAttribute('r', '18'); boom.setAttribute('fill-opacity', '0.35'); boom.setAttribute('opacity', '1');
+        }
         if (disp){ disp.textContent = crashAt.toFixed(2)+'x'; disp.style.color = '#EF4444'; }
         if (st) st.textContent = `КРАШ на x${crashAt.toFixed(2)}!`;
         if (btn) btn.textContent = 'Старт полёта';
