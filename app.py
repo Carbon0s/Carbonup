@@ -9786,7 +9786,7 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
   background:var(--obsidian);border:1px solid var(--border);animation:feedSlideIn .38s cubic-bezier(.22,1,.36,1)}
 @keyframes feedSlideIn{from{opacity:0;transform:translateX(-18px) scale(.94)}to{opacity:1;transform:none}}
 
-.upgrader-wheel-wrap{position:relative;width:244px;height:244px;display:flex;align-items:center;justify-content:center}
+.upgrader-wheel-wrap{position:relative;width:min(244px,100%);max-width:100%;aspect-ratio:1/1;height:auto;display:flex;align-items:center;justify-content:center}
 .upgrader-scanner{position:absolute;inset:10px;border-radius:50%;background:conic-gradient(from 0deg,rgba(0,230,118,.18),transparent 26%,transparent 100%);pointer-events:none;animation:radarSpin 4.2s linear infinite}
 @keyframes radarSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 .upgrader-needle{position:absolute;inset:0;pointer-events:none;will-change:transform}
