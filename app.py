@@ -216,11 +216,34 @@ DEFAULT_PERMS: dict[str, Any] = {
     "viewWifiLogs": False,
     "viewLipAccounts": False,
     "manageRoles": False,
+    "managePermissions": False,
+    "manageSpecial": False,
     "fastConnect": False,
     "canBypassMaintenance": False,
+    "viewHiddenContent": False,
+    "vipSupportPriority": False,
+    "canHideRoleBadge": False,
     "maxGrantStars": 500,
     "maxGrantPremDays": 30,
     "maxBanHours": 168,
+}
+ADMIN_HUB_PERM_KEYS: tuple[str, ...] = (
+    "manageAds",
+    "manageUsers",
+    "manageCases",
+    "manageGames",
+    "manageWithdrawals",
+    "manageEconomy",
+    "manageShop",
+    "manageSupport",
+    "manageSecurity",
+    "viewLipAccounts",
+    "manageSpecial",
+)
+PERM_LIMIT_DEFAULTS: dict[str, tuple[int, int, int]] = {
+    "maxGrantStars": (500, 1, 1_000_000),
+    "maxGrantPremDays": (30, 0, 36_500),
+    "maxBanHours": (168, 1, 999_999),
 }
 
 # All 125 Official Telegram NFT Collectible Gifts sorted by live market value (Fragment / TG Store)
@@ -1097,9 +1120,10 @@ PROFILE_COLS = (
     "referral_code, referred_by_uid, referred_at, referral_4d_prem_paid, referral_earned_stars, "
     "streak_days, last_streak_date, today_active_sec, today_active_date, streak_milestones_json, "
     "last_streak_bonus_date, has_avatar_flag, warnings_count, avatar_accent, nick_color_1, "
-    "nick_color_2, tg_user_id, tg_username, ban_flag, ban_reason, ban_until_ms, "
-    "device_model, device_os, device_shell, last_wifi_ssid, wifi_history_json, privacy_online, "
-    "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, joined_stamp, "
+    "nick_color_2, tg_user_id, tg_username, tg_last_seen_at, tg_first_seen_at, "
+    "ban_flag, ban_reason, ban_until_ms, "
+    "device_model, device_os, device_shell, last_wifi_ssid, wifi_history_json, last_ip, privacy_online, "
+    "notify_withdrawals_tg, notify_support_tg, notify_support_app, online_flag, last_seen_at, last_login_at, joined_stamp, "
     "net_profit_stars, bait_debt_stars, calendar_progress_json, today_topup_rub, today_games_count, today_game_bet_stars, today_stats_date, "
     "wager_locked_stars, win_hold_buckets_json, smart_user_budget_stars, smart_target_stars"
 )
@@ -1675,6 +1699,17 @@ def init_db() -> None:
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS smart_user_budget_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS smart_target_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS ref_reg_bonus_paid BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS tg_last_seen_at BIGINT NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS tg_first_seen_at BIGINT NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS last_login_at BIGINT NOT NULL DEFAULT 0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS last_ip TEXT NOT NULL DEFAULT '';
+
+            UPDATE carbonup_profiles p
+            SET tg_last_seen_at = COALESCE(NULLIF(bu.last_seen_at, 0), p.tg_last_seen_at),
+                tg_first_seen_at = COALESCE(NULLIF(bu.first_seen_at, 0), p.tg_first_seen_at)
+            FROM carbonup_bot_users bu
+            WHERE (bu.linked_uid = p.rec_uid OR bu.tg_user_id = p.tg_user_id)
+              AND (p.tg_last_seen_at = 0 OR bu.last_seen_at > p.tg_last_seen_at);
 
             UPDATE carbonup_system_config
             SET gram_rub_rate = 0.45
@@ -2533,6 +2568,25 @@ def is_user_prem_lifetime(row: dict[str, Any]) -> bool:
     return u_int <= 0 or u_int >= 9_000_000_000_000
 
 
+def normalize_perms_dict(raw: Any) -> dict[str, Any]:
+    p = dict(DEFAULT_PERMS)
+    if isinstance(raw, dict):
+        for k, def_v in DEFAULT_PERMS.items():
+            if k in PERM_LIMIT_DEFAULTS:
+                d_val, lo, hi = PERM_LIMIT_DEFAULTS[k]
+                if k in raw and raw[k] is not None and str(raw[k]).strip() != "":
+                    try:
+                        p[k] = max(lo, min(hi, int(float(raw[k]))))
+                    except Exception:
+                        p[k] = d_val
+            elif k in raw:
+                p[k] = bool(raw[k])
+    fc = bool(p.get("fastConnect") or p.get("canBypassMaintenance"))
+    p["fastConnect"] = fc
+    p["canBypassMaintenance"] = fc
+    return p
+
+
 def parse_user_perms(row: dict[str, Any]) -> dict[str, Any]:
     role = str(row.get("rank_badge") or "USER").upper()
     if role == "ADMIN":
@@ -2542,12 +2596,30 @@ def parse_user_perms(row: dict[str, Any]) -> dict[str, Any]:
         p["maxBanHours"] = 999999
         return p
     raw = safe_json_loads(row.get("perms_json"), {})
-    p = dict(DEFAULT_PERMS)
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            if k in p:
-                p[k] = v
+    p = normalize_perms_dict(raw)
+    if role == "MODERATOR" and isinstance(raw, dict) and raw.get("manageUsers"):
+        if "viewUserLogs" not in raw:
+            p["viewUserLogs"] = True
+        if "viewWifiLogs" not in raw:
+            p["viewWifiLogs"] = True
     return p
+
+
+def has_admin_perm(row: dict[str, Any], perm_key: str) -> bool:
+    role = str(row.get("rank_badge") or "USER").upper()
+    if role == "ADMIN":
+        return True
+    return bool(parse_user_perms(row).get(perm_key))
+
+
+def has_maintenance_bypass(row: dict[str, Any], sc: dict[str, Any]) -> bool:
+    role = str(row.get("rank_badge") or "USER").upper()
+    if role == "ADMIN":
+        return True
+    if role == "MODERATOR" and bool(sc.get("maint_mod_flag")):
+        return True
+    perms = parse_user_perms(row)
+    return bool(perms.get("fastConnect") or perms.get("canBypassMaintenance"))
 
 
 def normalize_calendar_progress(row: dict[str, Any], cal_cfg: dict[str, Any]) -> dict[str, Any]:
@@ -2678,7 +2750,7 @@ def apply_wager_settlement(
     return cur.fetchone()
 
 
-def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
+def serialize_user(cur, row: dict[str, Any], include_admin_meta: bool = False) -> dict[str, Any]:
     uid = int(row["rec_uid"])
     role = str(row.get("rank_badge") or "USER").upper()
     perms = parse_user_perms(row)
@@ -2688,12 +2760,7 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     prem_life = is_user_prem_lifetime(row)
     ban_until = row.get("ban_until_ms")
     is_banned = bool(row.get("ban_flag")) and (not ban_until or int(ban_until) > now_ms())
-    has_hub = is_admin or (is_mod and any(
-        bool(perms.get(k)) for k in (
-            "manageUsers", "manageCases", "manageGames", "manageWithdrawals",
-            "manageEconomy", "manageShop", "manageAds", "manageSupport", "manageSecurity", "viewLipAccounts"
-        )
-    ))
+    has_hub = is_admin or any(bool(perms.get(k)) for k in ADMIN_HUB_PERM_KEYS)
     warns = int(row.get("warnings_count") or 0)
     has_av = bool(row.get("has_avatar_flag") or row.get("avatar_b64"))
     bd = compute_balance_breakdown(row)
@@ -2701,7 +2768,12 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
     cal_cfg = normalize_calendar_config(sc.get("calendar_config_json"))
     cal_prog = normalize_calendar_progress(row, cal_cfg)
     fn = str(row.get("title_first") or "").strip()
-    return {
+    custom_perms_cnt = (
+        len([k for k in DEFAULT_PERMS if isinstance(DEFAULT_PERMS.get(k), bool) and k not in ("canBypassMaintenance", "muteUsers")])
+        if is_admin
+        else sum(1 for k, v in perms.items() if isinstance(DEFAULT_PERMS.get(k), bool) and k not in ("canBypassMaintenance", "muteUsers") and bool(v))
+    )
+    out: dict[str, Any] = {
         "id": uid,
         "login": row["entry_tag"],
         "firstName": fn,
@@ -2714,6 +2786,7 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "hasAnyAdminHub": has_hub,
         "hideRolePrefix": bool(row.get("hide_role_prefix")),
         "permissions": perms,
+        "customPermsCount": custom_perms_cnt,
         "isPremium": prem,
         "isPremiumLifetime": prem_life,
         "premiumUntilMs": row.get("premium_until_ms"),
@@ -2736,6 +2809,8 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "nickColor2": row.get("nick_color_2") or "",
         "tgUserId": row.get("tg_user_id"),
         "tgUsername": str(row.get("tg_username") or "").strip(),
+        "tgLastSeenAt": int(row.get("tg_last_seen_at") or 0),
+        "tgFirstSeenAt": int(row.get("tg_first_seen_at") or 0),
         "isBanned": is_banned,
         "banReason": row.get("ban_reason") or "",
         "banUntilMs": ban_until,
@@ -2747,23 +2822,33 @@ def serialize_user(cur, row: dict[str, Any]) -> dict[str, Any]:
         "notifySupportApp": bool(row.get("notify_support_app", True)),
         "online": bool(row.get("online_flag")) and (now_ms() - int(row.get("last_seen_at") or 0) < 90_000),
         "lastSeenAt": int(row.get("last_seen_at") or 0),
+        "lastLoginAt": int(row.get("last_login_at") or 0),
         "createdAt": int(row.get("joined_stamp") or 0),
         "netProfitStars": floor_quarter(row.get("net_profit_stars") or 0.0),
         "baitDebtStars": floor_quarter(row.get("bait_debt_stars") or 0.0),
         "smartUserBudgetStars": round(float(row.get("smart_user_budget_stars") or 0.0), 2),
         "smartTargetStars": round(float(row.get("smart_target_stars") or 0.0), 2),
     }
+    if include_admin_meta:
+        out["lastIp"] = str(row.get("last_ip") or "")
+        out["deviceModel"] = str(row.get("device_model") or "")
+        out["deviceOs"] = str(row.get("device_os") or "")
+        out["lastWifi"] = str(row.get("last_wifi_ssid") or "")
+    return out
 
 
 def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
     uid = int(u_row["rec_uid"])
     is_adm = str(u_row.get("rank_badge") or "").upper() == "ADMIN"
+    perms = parse_user_perms(u_row)
+    see_hidden_cases = is_adm or bool(perms.get("viewHiddenContent")) or bool(perms.get("manageCases"))
+    see_hidden_games = is_adm or bool(perms.get("viewHiddenContent")) or bool(perms.get("manageGames"))
 
     # Cases + Prizes (cached)
     cases_rows, ser_by_case, _, _ = get_cases_cached(cur)
     cases_out = []
     for c in cases_rows:
-        if not c["is_active"] and not is_adm:
+        if not c["is_active"] and not see_hidden_cases:
             continue
         cid = int(c["id"])
         cases_out.append({
@@ -2785,7 +2870,7 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
             "sortOrder": int(g["sort_order"] or 0),
         }
         for g in get_games_cached(cur)
-        if g["status_tag"] != "HIDDEN" or is_adm
+        if g["status_tag"] != "HIDDEN" or see_hidden_games
     ]
     cur.execute(
         "SELECT id, game_key, bet_stars, multiplier, payout_stars, result_summary, created_at FROM carbonup_game_rounds WHERE user_id=%s AND status='FINISHED' ORDER BY created_at DESC LIMIT 20",
@@ -4017,8 +4102,15 @@ async def upsert_bot_user(tg_user: dict[str, Any]) -> Optional[int]:
                         last_seen_at=EXCLUDED.last_seen_at""",
                     (tg_id, uname, fn, ln, linked_uid, ts, ts),
                 )
-                if linked_uid and uname:
-                    cur.execute("UPDATE carbonup_profiles SET tg_username=%s WHERE rec_uid=%s AND COALESCE(tg_username,'')<>%s", (uname[:40], linked_uid, uname[:40]))
+                if linked_uid:
+                    cur.execute(
+                        """UPDATE carbonup_profiles
+                        SET tg_last_seen_at=%s,
+                            tg_first_seen_at=CASE WHEN COALESCE(tg_first_seen_at,0)<=0 THEN %s ELSE tg_first_seen_at END,
+                            tg_username=COALESCE(NULLIF(%s,''), tg_username)
+                        WHERE rec_uid=%s""",
+                        (ts, ts, uname[:40], linked_uid),
+                    )
                 return linked_uid
 
     linked_uid = await run_db(_work)
@@ -4100,7 +4192,17 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
                             return "EXPIRED", None
                         if ar["action_kind"] == "LINK":
                             uid = int(ar["user_id"])
-                            cur.execute("UPDATE carbonup_profiles SET tg_user_id=%s, tg_username=COALESCE(NULLIF(%s,''), tg_username) WHERE rec_uid=%s", (tg_id, uname_cb, uid))
+                            ts_tg = now_ms()
+                            cur.execute(
+                                """UPDATE carbonup_profiles
+                                SET tg_user_id=%s,
+                                    tg_username=COALESCE(NULLIF(%s,''), tg_username),
+                                    tg_last_seen_at=%s,
+                                    tg_first_seen_at=CASE WHEN COALESCE(tg_first_seen_at,0)<=0 THEN %s ELSE tg_first_seen_at END
+                                WHERE rec_uid=%s""",
+                                (tg_id, uname_cb, ts_tg, ts_tg, uid),
+                            )
+                            cur.execute("UPDATE carbonup_bot_users SET linked_uid=%s WHERE tg_user_id=%s", (uid, tg_id))
                             cur.execute("UPDATE carbonup_tg_auth_requests SET status='CONFIRMED', tg_user_id=%s WHERE req_code=%s", (tg_id, req_code))
                             return "LINKED", uid
                         uid = int(ar["user_id"] or 0)
@@ -4110,8 +4212,16 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
                             if not pr:
                                 return "NO_ACCOUNT", None
                             uid = int(pr["rec_uid"])
-                        if uname_cb:
-                            cur.execute("UPDATE carbonup_profiles SET tg_username=%s WHERE rec_uid=%s", (uname_cb, uid))
+                        ts_tg = now_ms()
+                        cur.execute(
+                            """UPDATE carbonup_profiles
+                            SET tg_username=COALESCE(NULLIF(%s,''), tg_username),
+                                tg_last_seen_at=%s,
+                                tg_first_seen_at=CASE WHEN COALESCE(tg_first_seen_at,0)<=0 THEN %s ELSE tg_first_seen_at END
+                            WHERE rec_uid=%s""",
+                            (uname_cb, ts_tg, ts_tg, uid),
+                        )
+                        cur.execute("UPDATE carbonup_bot_users SET linked_uid=%s WHERE tg_user_id=%s", (uid, tg_id))
                         tok = issue_session(cur, uid)
                         cur.execute("UPDATE carbonup_tg_auth_requests SET status='CONFIRMED', user_id=%s, tg_user_id=%s, session_token=%s WHERE req_code=%s", (uid, tg_id, tok, req_code))
                         return "LOGGED_IN", uid
@@ -4611,12 +4721,12 @@ def _require_admin_perm(u: dict[str, Any], perm_key: Optional[str] = None) -> No
     role = str(u.get("rank_badge") or "USER").upper()
     if role == "ADMIN":
         return
-    if role == "MODERATOR":
-        if perm_key is None:
+    perms = parse_user_perms(u)
+    if perm_key is None:
+        if role == "MODERATOR" or any(bool(perms.get(k)) for k in ADMIN_HUB_PERM_KEYS):
             return
-        perms = parse_user_perms(u)
-        if perms.get(perm_key):
-            return
+    elif perms.get(perm_key):
+        return
     raise web.HTTPForbidden(text=json.dumps({"error": "Недостаточно прав"}), content_type="application/json")
 
 
@@ -4626,6 +4736,15 @@ def _active_ban_check(u: dict[str, Any]) -> None:
     until = u.get("ban_until_ms")
     if bool(u.get("ban_flag")) and (not until or int(until) > now_ms()):
         raise web.HTTPForbidden(text=json.dumps({"error": "Аккаунт заблокирован"}), content_type="application/json")
+
+
+def _check_maintenance(cur, u: dict[str, Any]) -> None:
+    sc = get_sys_config(cur)
+    if sc.get("maint_flag") and not has_maintenance_bypass(u, sc):
+        raise web.HTTPServiceUnavailable(
+            text=json.dumps({"error": "Ведутся технические работы. Доступ временно ограничен."}),
+            content_type="application/json",
+        )
 
 
 def _json_ok(data: dict[str, Any]) -> web.Response:
@@ -4661,14 +4780,16 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                 tg_un_from_init = str((tg_info or {}).get("username") or "").strip().lstrip("@")[:40]
                 if sess_u:
                     uid = int(sess_u["rec_uid"])
+                    ts_now = now_ms()
                     cur.execute(
                         f"""UPDATE carbonup_profiles
-                        SET online_flag=TRUE, last_seen_at=%s,
+                        SET online_flag=TRUE, last_seen_at=%s, last_login_at=%s,
+                            last_ip=COALESCE(NULLIF(%s,''), last_ip),
                             device_model=COALESCE(NULLIF(%s,''), device_model),
                             device_os=COALESCE(NULLIF(%s,''), device_os),
                             tg_username=COALESCE(NULLIF(%s,''), tg_username)
                         WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
-                        (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), tg_un_from_init, uid),
+                        (ts_now, ts_now, ip_addr[:64], str(dev.get("model") or ""), str(dev.get("os") or ""), tg_un_from_init, uid),
                     )
                     u_fresh = cur.fetchone()
                     tok = request.headers.get("Authorization", "").replace("Bearer ", "").strip() or request.cookies.get("carbonup_ma_token", "")
@@ -4683,6 +4804,7 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                     tg_uid = int(tg_info["tg_user_id"])
                     cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE tg_user_id=%s", (tg_uid,))
                     u = cur.fetchone()
+                    ts_now = now_ms()
                     if not u:
                         base_tag = re.sub(r"[^a-zA-Z0-9_]", "", tg_info.get("username") or "") or f"tg_{tg_uid}"
                         tag = base_tag[:24]
@@ -4698,11 +4820,11 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                             if rr:
                                 ref_by = int(rr["rec_uid"])
                         claim_admin = (tag.lower() == "admin") and is_admin_claimable(cur)
-                        ts = now_ms()
+                        ts = ts_now
                         cur.execute(
                             f"""INSERT INTO carbonup_profiles
-                            (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, tg_user_id, tg_username, guard_code, referral_code, referred_by_uid, referred_at, device_model, device_os, online_flag, last_seen_at, joined_stamp)
-                            VALUES (%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
+                            (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, tg_user_id, tg_username, guard_code, referral_code, referred_by_uid, referred_at, device_model, device_os, last_ip, online_flag, last_seen_at, last_login_at, joined_stamp)
+                            VALUES (%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s,%s) RETURNING {PROFILE_COLS}""",
                             (
                                 tag, hash_password(secrets.token_urlsafe(18)),
                                 (tg_info.get("first_name") or "Игрок")[:32],
@@ -4713,14 +4835,23 @@ async def api_bootstrap(request: web.Request) -> web.Response:
                                 tg_uid, tg_un_from_init, gen_guard_code(), gen_code_digits(7),
                                 ref_by, ts if ref_by else None,
                                 str(dev.get("model") or "Telegram"), str(dev.get("os") or "Mini App"),
-                                ts, ts,
+                                ip_addr[:64], ts, ts, ts,
                             ),
                         )
                         u = cur.fetchone()
                         if claim_admin:
                             cache_del("admin_claimable")
-                    elif tg_un_from_init and str(u.get("tg_username") or "") != tg_un_from_init:
-                        cur.execute(f"UPDATE carbonup_profiles SET tg_username=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (tg_un_from_init, int(u["rec_uid"])))
+                    else:
+                        cur.execute(
+                            f"""UPDATE carbonup_profiles
+                            SET online_flag=TRUE, last_seen_at=%s, last_login_at=%s,
+                                last_ip=COALESCE(NULLIF(%s,''), last_ip),
+                                device_model=COALESCE(NULLIF(%s,''), device_model),
+                                device_os=COALESCE(NULLIF(%s,''), device_os),
+                                tg_username=COALESCE(NULLIF(%s,''), tg_username)
+                            WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
+                            (ts_now, ts_now, ip_addr[:64], str(dev.get("model") or ""), str(dev.get("os") or ""), tg_un_from_init, int(u["rec_uid"])),
+                        )
                         u = cur.fetchone()
                     uid = int(u["rec_uid"])
                     tok = issue_session(cur, uid)
@@ -4755,13 +4886,15 @@ async def api_login(request: web.Request) -> web.Response:
                 if not u or not verify_password(password, u["cipher_key"]):
                     return _json_err("Неверный логин или пароль", 401)
                 uid = int(u["rec_uid"])
+                ts_now = now_ms()
                 cur.execute(
                     f"""UPDATE carbonup_profiles
-                    SET online_flag=TRUE, last_seen_at=%s,
+                    SET online_flag=TRUE, last_seen_at=%s, last_login_at=%s,
+                        last_ip=COALESCE(NULLIF(%s,''), last_ip),
                         device_model=COALESCE(NULLIF(%s,''), device_model),
                         device_os=COALESCE(NULLIF(%s,''), device_os)
                     WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
-                    (now_ms(), str(dev.get("model") or ""), str(dev.get("os") or ""), uid),
+                    (ts_now, ts_now, ip_addr[:64], str(dev.get("model") or ""), str(dev.get("os") or ""), uid),
                 )
                 u_fresh = cur.fetchone()
                 tok = issue_session(cur, uid)
@@ -4779,6 +4912,7 @@ async def api_register(request: web.Request) -> web.Response:
     password = str(b.get("password") or "")
     first_name = str(b.get("firstName") or "").strip()[:32]
     ref_code = str(b.get("referralCode") or "").strip()
+    ip_addr = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
     if len(login) < 3 or len(password) < 4:
         return _json_err("Логин от 3 символов, пароль от 4 символов")
 
@@ -4798,8 +4932,8 @@ async def api_register(request: web.Request) -> web.Response:
                 ts = now_ms()
                 cur.execute(
                     f"""INSERT INTO carbonup_profiles
-                    (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, guard_code, referral_code, referred_by_uid, referred_at, online_flag, last_seen_at, joined_stamp)
-                    VALUES (%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s) RETURNING {PROFILE_COLS}""",
+                    (entry_tag, cipher_key, title_first, title_last, rank_badge, vip_flag, premium_until_ms, stars_balance, guard_code, referral_code, referred_by_uid, referred_at, last_ip, online_flag, last_seen_at, last_login_at, joined_stamp)
+                    VALUES (%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,%s,%s,%s) RETURNING {PROFILE_COLS}""",
                     (
                         login, hash_password(password), first_name or login,
                         "ADMIN" if claim_admin else "USER",
@@ -4807,7 +4941,7 @@ async def api_register(request: web.Request) -> web.Response:
                         PREM_LIFETIME_MS if claim_admin else None,
                         2500.0 if claim_admin else 0.0,
                         gen_guard_code(), gen_code_digits(7),
-                        ref_by, ts if ref_by else None, ts, ts,
+                        ref_by, ts if ref_by else None, ip_addr[:64], ts, ts, ts,
                     ),
                 )
                 u = cur.fetchone()
@@ -4902,6 +5036,7 @@ async def api_heartbeat(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
     delta = max(0, min(60, int(b.get("deltaSec") or 25)))
     dev = b.get("device") if isinstance(b.get("device"), dict) else {}
+    ip_addr = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
 
     def _work() -> web.Response:
         with db_conn() as conn:
@@ -4924,9 +5059,10 @@ async def api_heartbeat(request: web.Request) -> web.Response:
                 cur.execute(
                     f"""UPDATE carbonup_profiles
                     SET online_flag=TRUE, last_seen_at=%s, today_active_sec=%s, today_active_date=%s,
+                        last_ip=COALESCE(NULLIF(%s,''), last_ip),
                         last_wifi_ssid=COALESCE(NULLIF(%s,''), last_wifi_ssid), wifi_history_json=%s
                     WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
-                    (now_ms(), act_sec, today, wifi, json.dumps(whist), uid),
+                    (now_ms(), act_sec, today, ip_addr[:64], wifi, json.dumps(whist), uid),
                 )
                 u_fresh = cur.fetchone()
                 cur.execute("SELECT id, title, body, kind, created_at FROM carbonup_user_notices WHERE user_id=%s AND seen_flag=FALSE ORDER BY created_at DESC", (uid,))
@@ -4979,7 +5115,10 @@ async def api_profile_update(request: web.Request) -> web.Response:
                     updates.append("nick_color_1=%s"); vals.append(clean_hex(b.get("nickColor1")))
                 if "nickColor2" in b:
                     updates.append("nick_color_2=%s"); vals.append(clean_hex(b.get("nickColor2")))
-                if "hideRolePrefix" in b and str(u.get("rank_badge") or "").upper() in ("ADMIN", "MODERATOR"):
+                if "hideRolePrefix" in b and (
+                    str(u.get("rank_badge") or "").upper() in ("ADMIN", "MODERATOR")
+                    or bool(parse_user_perms(u).get("canHideRoleBadge"))
+                ):
                     updates.append("hide_role_prefix=%s"); vals.append(bool(b["hideRolePrefix"]))
                 if "privacyOnline" in b:
                     updates.append("privacy_online=%s"); vals.append(bool(b["privacyOnline"]))
@@ -5069,6 +5208,7 @@ async def api_shop_claim_daily(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 if not is_user_premium_active(u):
                     return _json_err("Ежедневный бонус +3 ⭐ доступен только с Premium", 403)
@@ -5097,6 +5237,7 @@ async def api_shop_buy_premium_stars(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 ts = now_ms()
                 sc = get_sys_config(cur)
@@ -5134,6 +5275,7 @@ async def api_stars_create_order(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 if sc.get("pay_stars_disabled_tg"):
@@ -5220,6 +5362,7 @@ async def api_crypto_create_order(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 if sc.get("pay_gram_disabled_tg"):
@@ -5328,11 +5471,11 @@ async def api_cases_list(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
-                is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                see_hidden_cases = has_admin_perm(u, "viewHiddenContent") or has_admin_perm(u, "manageCases")
                 cases_rows, ser_by_case, _, _ = get_cases_cached(cur)
                 out = []
                 for c in cases_rows:
-                    if not c["is_active"] and not is_adm:
+                    if not c["is_active"] and not see_hidden_cases:
                         continue
                     cid = int(c["id"])
                     out.append({
@@ -5365,10 +5508,12 @@ async def api_cases_open(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 _active_ban_check(u)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
+                see_hidden_cases = has_admin_perm(u, "viewHiddenContent") or has_admin_perm(u, "manageCases")
                 _, ser_by_case, cases_map, raw_by_case = get_cases_cached(cur)
                 c = cases_map.get(cid)
-                if not c or not c["is_active"]:
+                if not c or (not c["is_active"] and not see_hidden_cases):
                     return _json_err("Кейс недоступен", 404)
                 prizes = raw_by_case.get(cid) or []
                 if not prizes:
@@ -5656,6 +5801,7 @@ async def api_inventory_sell(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 ts = now_ms()
                 cur.execute(
@@ -5699,6 +5845,7 @@ async def api_inventory_sell_all(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 ts = now_ms()
                 if ids:
@@ -6385,6 +6532,7 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 _active_ban_check(u)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
@@ -6537,8 +6685,10 @@ def _serialize_game(g: dict[str, Any]) -> dict[str, Any]:
 
 def _check_game_bet(cur, u: dict[str, Any], gkey: str, bet: float) -> tuple[dict[str, Any], float]:
     _active_ban_check(u)
+    _check_maintenance(cur, u)
+    see_hidden_games = has_admin_perm(u, "viewHiddenContent") or has_admin_perm(u, "manageGames")
     g = next((x for x in get_games_cached(cur) if x["game_key"] == gkey), None)
-    if not g or g["status_tag"] != "ENABLED":
+    if not g or (g["status_tag"] != "ENABLED" and not (g["status_tag"] == "HIDDEN" and see_hidden_games)):
         raise ValueError("Игра сейчас отключена или ограничена")
     b_val = floor_quarter(bet or 0.0)
     min_b = max(0.25, floor_quarter(g["min_bet"]))
@@ -6590,11 +6740,11 @@ async def api_games_list(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
-                is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                see_hidden_games = has_admin_perm(u, "viewHiddenContent") or has_admin_perm(u, "manageGames")
                 rows = [
                     _serialize_game(g)
                     for g in get_games_cached(cur)
-                    if g["status_tag"] != "HIDDEN" or is_adm
+                    if g["status_tag"] != "HIDDEN" or see_hidden_games
                 ]
                 cur.execute(
                     "SELECT id, game_key, bet_stars, multiplier, payout_stars, result_summary, created_at FROM carbonup_game_rounds WHERE user_id=%s AND status='FINISHED' ORDER BY created_at DESC LIMIT 20",
@@ -6982,6 +7132,7 @@ async def api_game_mines_reveal(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 cur.execute("SELECT id, status, state_json, bet_stars FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
@@ -7051,6 +7202,7 @@ async def api_game_mines_cashout(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 cur.execute("SELECT id, status, state_json, multiplier, bet_stars FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='mines' FOR UPDATE", (rid, uid))
@@ -7181,6 +7333,7 @@ async def api_game_crash_check(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 cur.execute("SELECT id, status, state_json, bet_stars, multiplier, payout_stars, created_at FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
@@ -7222,6 +7375,7 @@ async def api_game_crash_cashout(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 cur.execute("SELECT id, status, state_json, bet_stars, multiplier, payout_stars, created_at FROM carbonup_game_rounds WHERE id=%s AND user_id=%s AND game_key='crash' FOR UPDATE", (rid, uid))
@@ -7275,7 +7429,7 @@ async def api_support_my(request: web.Request) -> web.Response:
                 cur.execute(
                     """SELECT t.id, t.ticket_kind, t.subject, t.message_text, t.status, t.reply_text,
                         t.hide_admin_nick, t.admin_name, t.has_media_flag, t.media_name, t.created_at, t.updated_at,
-                        p.vip_flag, p.premium_until_ms
+                        p.vip_flag, p.premium_until_ms, p.rank_badge, p.perms_json
                     FROM carbonup_support_tickets t
                     LEFT JOIN carbonup_profiles p ON p.rec_uid=t.user_id
                     WHERE t.user_id=%s ORDER BY t.updated_at DESC LIMIT 30""",
@@ -7287,7 +7441,7 @@ async def api_support_my(request: web.Request) -> web.Response:
                         "messageText": t["message_text"], "status": t["status"], "replyText": t["reply_text"],
                         "adminName": "" if t["hide_admin_nick"] else t["admin_name"],
                         "hasMedia": bool(t.get("has_media_flag")), "mediaName": t.get("media_name") or "",
-                        "priority": is_user_premium_active(t),
+                        "priority": is_user_premium_active(t) or bool(parse_user_perms(t).get("vipSupportPriority")),
                         "createdAt": t["created_at"], "updatedAt": t["updated_at"],
                     }
                     for t in cur.fetchall()
@@ -7336,7 +7490,7 @@ async def api_support_media(request: web.Request) -> web.Response:
                 t = cur.fetchone()
                 if not t or not t.get("media_b64"):
                     return None, 404
-                is_staff = str(u.get("rank_badge") or "").upper() == "ADMIN" or bool(parse_user_perms(u).get("manageSupport"))
+                is_staff = has_admin_perm(u, "manageSupport")
                 if int(t["user_id"]) != int(u["rec_uid"]) and not is_staff:
                     return None, 403
                 return str(t["media_b64"]), 200
@@ -7449,6 +7603,7 @@ async def api_calendar_claim(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 _active_ban_check(u)
+                _check_maintenance(cur, u)
                 uid = int(u["rec_uid"])
                 sc = get_sys_config(cur)
                 cal_cfg = normalize_calendar_config(sc.get("calendar_config_json"))
@@ -7529,13 +7684,72 @@ async def api_ma_users(request: web.Request) -> web.Response:
                 if q:
                     cur.execute(
                         f"""SELECT {PROFILE_COLS} FROM carbonup_profiles
-                        WHERE LOWER(entry_tag) LIKE %s OR LOWER(title_first) LIKE %s OR CAST(rec_uid AS TEXT)=%s OR UPPER(guard_code)=%s
-                        ORDER BY rec_uid DESC LIMIT 60""",
-                        (f"%{q}%", f"%{q}%", q, q.upper()),
+                        WHERE LOWER(entry_tag) LIKE %s OR LOWER(title_first) LIKE %s
+                           OR LOWER(COALESCE(tg_username,'')) LIKE %s OR CAST(rec_uid AS TEXT)=%s OR UPPER(guard_code)=%s
+                        ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 80""",
+                        (f"%{q}%", f"%{q}%", f"%{q.lstrip('@')}%", q, q.upper()),
                     )
                 else:
                     cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 80")
-                return _json_ok({"users": [serialize_user(cur, r) for r in cur.fetchall()]})
+                rows = [dict(r) for r in cur.fetchall()]
+                if not rows:
+                    return _json_ok({"users": []})
+
+                uids = [int(r["rec_uid"]) for r in rows]
+                tg_ids = [int(r["tg_user_id"]) for r in rows if r.get("tg_user_id")]
+                bu_by_tg: dict[int, dict[str, Any]] = {}
+                bu_by_uid: dict[int, dict[str, Any]] = {}
+                if tg_ids or uids:
+                    cur.execute(
+                        "SELECT tg_user_id, linked_uid, username, first_seen_at, last_seen_at, messages_count FROM carbonup_bot_users WHERE linked_uid = ANY(%s) OR tg_user_id = ANY(%s)",
+                        (uids, tg_ids or [-1]),
+                    )
+                    for br in cur.fetchall():
+                        if br.get("tg_user_id"):
+                            bu_by_tg[int(br["tg_user_id"])] = br
+                        if br.get("linked_uid"):
+                            bu_by_uid[int(br["linked_uid"])] = br
+
+                sc = get_sys_config(cur)
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                s_xtr = max(0.0001, float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR))
+                pmap = _compute_users_profit_map(cur, uids, spr, s_xtr)
+
+                cases_cnt_map: dict[int, int] = {}
+                cur.execute("SELECT user_id, COALESCE(SUM(qty),0) AS cnt FROM carbonup_case_openings WHERE user_id = ANY(%s) GROUP BY user_id", (uids,))
+                for cr in cur.fetchall():
+                    cases_cnt_map[int(cr["user_id"])] = int(cr["cnt"] or 0)
+
+                games_cnt_map: dict[int, int] = {}
+                cur.execute("SELECT user_id, COUNT(*) AS cnt FROM carbonup_game_rounds WHERE user_id = ANY(%s) AND status='FINISHED' GROUP BY user_id", (uids,))
+                for gr in cur.fetchall():
+                    games_cnt_map[int(gr["user_id"])] = int(gr["cnt"] or 0)
+
+                can_wifi = has_admin_perm(u, "viewWifiLogs")
+                out_users: list[dict[str, Any]] = []
+                for r in rows:
+                    uid_r = int(r["rec_uid"])
+                    br = bu_by_tg.get(int(r["tg_user_id"])) if r.get("tg_user_id") else bu_by_uid.get(uid_r)
+                    if br:
+                        if int(br.get("last_seen_at") or 0) > int(r.get("tg_last_seen_at") or 0):
+                            r["tg_last_seen_at"] = int(br["last_seen_at"])
+                        if not int(r.get("tg_first_seen_at") or 0) and int(br.get("first_seen_at") or 0):
+                            r["tg_first_seen_at"] = int(br["first_seen_at"])
+                        if not str(r.get("tg_username") or "").strip() and str(br.get("username") or "").strip():
+                            r["tg_username"] = str(br["username"]).strip()
+                    su = serialize_user(cur, r, include_admin_meta=can_wifi)
+                    pm = pmap.get(uid_r, {"topupRub": 0.0, "topupStars": 0.0, "approvedWdStars": 0.0, "profitScoreStars": 0.0, "profitScoreRub": 0.0})
+                    su["stats"] = {
+                        "topupRub": pm["topupRub"],
+                        "topupStars": pm["topupStars"],
+                        "approvedWdStars": pm["approvedWdStars"],
+                        "profitScoreStars": pm["profitScoreStars"],
+                        "casesOpened": cases_cnt_map.get(uid_r, 0),
+                        "gamesCount": games_cnt_map.get(uid_r, 0),
+                        "tgMessagesCount": int((br or {}).get("messages_count") or 0),
+                    }
+                    out_users.append(su)
+                return _json_ok({"users": out_users})
 
     return await run_db(_work)
 
@@ -7548,36 +7762,135 @@ async def api_ma_user_audit(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 _require_admin_perm(u, "manageUsers")
+                can_logs = has_admin_perm(u, "viewUserLogs")
+                can_wifi = has_admin_perm(u, "viewWifiLogs")
                 cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
-                tu = cur.fetchone()
-                if not tu:
+                tu_row = cur.fetchone()
+                if not tu_row:
                     return _json_err("Пользователь не найден", 404)
-                cur.execute("SELECT id, title, prize_type, stars_value, status, created_at FROM carbonup_user_inventory WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
-                inv = [{"id": r["id"], "title": r["title"], "prizeType": r["prize_type"], "starsValue": float(r["stars_value"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-                cur.execute("SELECT id, game_key, bet_stars, multiplier, payout_stars, result_summary, created_at FROM carbonup_game_rounds WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
-                games = [{"id": r["id"], "gameKey": r["game_key"], "bet": float(r["bet_stars"]), "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]), "summary": r["result_summary"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-                cur.execute("SELECT id, kind, gift_title, stars_amount, target_address, status, created_at FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
-                wds = [{"id": r["id"], "kind": r["kind"], "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]), "targetAddress": r["target_address"], "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-                cur.execute("SELECT id, reason, created_at FROM carbonup_user_warnings WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (target_uid,))
-                warns = [{"id": r["id"], "reason": r["reason"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-                cur.execute("SELECT field_name, old_val, new_val, changed_at FROM carbonup_profile_changes WHERE user_id=%s ORDER BY changed_at DESC LIMIT 25", (target_uid,))
-                changes = [{"field": r["field_name"], "oldVal": r["old_val"], "newVal": r["new_val"], "changedAt": r["changed_at"]} for r in cur.fetchall()]
-                cur.execute("SELECT pay_code, item_kind, stars_amount, credited_stars, status, created_at FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
-                stars_ords = [{"payCode": r["pay_code"], "itemKind": r["item_kind"], "starsAmount": r["stars_amount"], "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-                cur.execute("SELECT id, item_kind, gram_amount, rub_amount, credited_stars, status, created_at FROM carbonup_crypto_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
-                gram_ords = [{"id": r["id"], "itemKind": r["item_kind"], "gramAmount": float(r["gram_amount"]), "rubAmount": float(r["rub_amount"]), "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
-                cur.execute("SELECT id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at FROM carbonup_case_openings WHERE user_id=%s ORDER BY created_at DESC LIMIT 35", (target_uid,))
-                case_openings = [
-                    {
-                        "id": int(r["id"]), "caseId": int(r["case_id"]), "caseTitle": r["case_title"],
-                        "qty": int(r["qty"]), "totalCost": round(float(r["total_cost"] or 0.0), 2),
-                        "totalValue": round(float(r["total_value"] or 0.0), 2),
-                        "drops": safe_json_loads(r.get("drops_json"), []), "createdAt": r["created_at"],
-                    }
-                    for r in cur.fetchall()
-                ]
+                tu = dict(tu_row)
+
+                tg_uid_val = tu.get("tg_user_id")
+                if tg_uid_val:
+                    cur.execute(
+                        "SELECT tg_user_id, username, first_name, last_name, first_seen_at, last_seen_at, messages_count FROM carbonup_bot_users WHERE tg_user_id=%s OR linked_uid=%s ORDER BY last_seen_at DESC LIMIT 1",
+                        (int(tg_uid_val), target_uid),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT tg_user_id, username, first_name, last_name, first_seen_at, last_seen_at, messages_count FROM carbonup_bot_users WHERE linked_uid=%s ORDER BY last_seen_at DESC LIMIT 1",
+                        (target_uid,),
+                    )
+                bu = cur.fetchone() or {}
+                if int(bu.get("last_seen_at") or 0) > int(tu.get("tg_last_seen_at") or 0):
+                    tu["tg_last_seen_at"] = int(bu["last_seen_at"])
+                if not int(tu.get("tg_first_seen_at") or 0) and int(bu.get("first_seen_at") or 0):
+                    tu["tg_first_seen_at"] = int(bu["first_seen_at"])
+                if not str(tu.get("tg_username") or "").strip() and str(bu.get("username") or "").strip():
+                    tu["tg_username"] = str(bu["username"]).strip()
+
+                sc = get_sys_config(cur)
+                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+                s_xtr = max(0.0001, float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR))
+                pm = _compute_users_profit_map(cur, [target_uid], spr, s_xtr).get(target_uid, {})
+
+                cur.execute("SELECT COUNT(*) AS batches, COALESCE(SUM(qty),0) AS opened, COALESCE(SUM(total_cost),0) AS spent, COALESCE(SUM(total_value),0) AS won_val FROM carbonup_case_openings WHERE user_id=%s", (target_uid,))
+                c_agg = cur.fetchone() or {}
+                cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(bet_stars),0) AS bet_sum, COALESCE(SUM(payout_stars),0) AS pay_sum, SUM(CASE WHEN payout_stars > bet_stars THEN 1 ELSE 0 END) AS wins_cnt FROM carbonup_game_rounds WHERE user_id=%s AND status='FINISHED'", (target_uid,))
+                g_agg = cur.fetchone() or {}
+                cur.execute(
+                    """SELECT
+                        COUNT(*) FILTER (WHERE status='HELD') AS held_cnt,
+                        COALESCE(SUM(stars_value) FILTER (WHERE status='HELD'), 0) AS held_val,
+                        COUNT(*) FILTER (WHERE status='SOLD') AS sold_cnt,
+                        COUNT(*) FILTER (WHERE status='WITHDRAWN') AS wd_cnt
+                    FROM carbonup_user_inventory WHERE user_id=%s""",
+                    (target_uid,),
+                )
+                i_agg = cur.fetchone() or {}
+                cur.execute("SELECT COUNT(*) AS cnt, COALESCE(SUM(stars_amount),0) AS amt FROM carbonup_withdrawals WHERE user_id=%s AND status='PENDING'", (target_uid,))
+                w_pend = cur.fetchone() or {}
+                cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_profiles WHERE referred_by_uid=%s", (target_uid,))
+                inv_refs = int((cur.fetchone() or {}).get("cnt") or 0)
+                ref_by_info = None
+                if tu.get("referred_by_uid"):
+                    cur.execute("SELECT rec_uid, entry_tag, title_first FROM carbonup_profiles WHERE rec_uid=%s", (int(tu["referred_by_uid"]),))
+                    rb = cur.fetchone()
+                    if rb:
+                        ref_by_info = {"id": int(rb["rec_uid"]), "login": rb["entry_tag"], "firstName": rb.get("title_first") or ""}
+                cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_sessions WHERE user_id=%s AND expires_at > %s", (target_uid, now_ms()))
+                sess_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+
+                if can_logs:
+                    cur.execute("SELECT id, title, prize_type, stars_value, status, created_at FROM carbonup_user_inventory WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
+                    inv = [{"id": r["id"], "title": r["title"], "prizeType": r["prize_type"], "starsValue": float(r["stars_value"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                    cur.execute("SELECT id, game_key, bet_stars, multiplier, payout_stars, result_summary, created_at FROM carbonup_game_rounds WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
+                    games = [{"id": r["id"], "gameKey": r["game_key"], "bet": float(r["bet_stars"]), "multiplier": float(r["multiplier"]), "payout": float(r["payout_stars"]), "summary": r["result_summary"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                    cur.execute("SELECT id, kind, gift_title, stars_amount, target_address, status, created_at FROM carbonup_withdrawals WHERE user_id=%s ORDER BY created_at DESC LIMIT 40", (target_uid,))
+                    wds = [{"id": r["id"], "kind": r["kind"], "giftTitle": r["gift_title"], "starsAmount": float(r["stars_amount"]), "targetAddress": r["target_address"], "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                    cur.execute("SELECT id, reason, created_at FROM carbonup_user_warnings WHERE user_id=%s ORDER BY created_at DESC LIMIT 20", (target_uid,))
+                    warns = [{"id": r["id"], "reason": r["reason"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                    cur.execute("SELECT field_name, old_val, new_val, changed_at FROM carbonup_profile_changes WHERE user_id=%s ORDER BY changed_at DESC LIMIT 25", (target_uid,))
+                    changes = [{"field": r["field_name"], "oldVal": r["old_val"], "newVal": r["new_val"], "changedAt": r["changed_at"]} for r in cur.fetchall()]
+                    cur.execute("SELECT pay_code, item_kind, stars_amount, credited_stars, status, created_at FROM carbonup_stars_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
+                    stars_ords = [{"payCode": r["pay_code"], "itemKind": r["item_kind"], "starsAmount": r["stars_amount"], "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                    cur.execute("SELECT id, item_kind, gram_amount, rub_amount, credited_stars, status, created_at FROM carbonup_crypto_orders WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", (target_uid,))
+                    gram_ords = [{"id": r["id"], "itemKind": r["item_kind"], "gramAmount": float(r["gram_amount"]), "rubAmount": float(r["rub_amount"]), "creditedStars": float(r["credited_stars"]), "status": r["status"], "createdAt": r["created_at"]} for r in cur.fetchall()]
+                    cur.execute("SELECT id, case_id, case_title, qty, total_cost, total_value, drops_json, created_at FROM carbonup_case_openings WHERE user_id=%s ORDER BY created_at DESC LIMIT 35", (target_uid,))
+                    case_openings = [
+                        {
+                            "id": int(r["id"]), "caseId": int(r["case_id"]), "caseTitle": r["case_title"],
+                            "qty": int(r["qty"]), "totalCost": round(float(r["total_cost"] or 0.0), 2),
+                            "totalValue": round(float(r["total_value"] or 0.0), 2),
+                            "drops": safe_json_loads(r.get("drops_json"), []), "createdAt": r["created_at"],
+                        }
+                        for r in cur.fetchall()
+                    ]
+                else:
+                    inv, games, wds, warns, changes, stars_ords, gram_ords, case_openings = [], [], [], [], [], [], [], []
+
+                u_ser = serialize_user(cur, tu, include_admin_meta=True)
+                if not can_wifi:
+                    u_ser["lastIp"] = ""
+                    u_ser["lastWifi"] = ""
                 return _json_ok({
-                    "user": serialize_user(cur, tu),
+                    "user": u_ser,
+                    "logsRestricted": not can_logs,
+                    "wifiRestricted": not can_wifi,
+                    "stats": {
+                        "topupRub": float(pm.get("topupRub") or 0.0),
+                        "topupStars": float(pm.get("topupStars") or 0.0),
+                        "approvedWdStars": float(pm.get("approvedWdStars") or 0.0),
+                        "pendingWdCount": int(w_pend.get("cnt") or 0),
+                        "pendingWdStars": round(float(w_pend.get("amt") or 0.0), 2),
+                        "profitScoreStars": float(pm.get("profitScoreStars") or 0.0),
+                        "profitScoreRub": float(pm.get("profitScoreRub") or 0.0),
+                        "casesOpened": int(c_agg.get("opened") or 0),
+                        "caseBatches": int(c_agg.get("batches") or 0),
+                        "casesSpentStars": round(float(c_agg.get("spent") or 0.0), 2),
+                        "casesWonStars": round(float(c_agg.get("won_val") or 0.0), 2),
+                        "gamesCount": int(g_agg.get("cnt") or 0),
+                        "gamesWins": int(g_agg.get("wins_cnt") or 0),
+                        "gamesBetStars": round(float(g_agg.get("bet_sum") or 0.0), 2),
+                        "gamesPayoutStars": round(float(g_agg.get("pay_sum") or 0.0), 2),
+                        "invHeldCount": int(i_agg.get("held_cnt") or 0),
+                        "invHeldStars": round(float(i_agg.get("held_val") or 0.0), 2),
+                        "invSoldCount": int(i_agg.get("sold_cnt") or 0),
+                        "invWithdrawnCount": int(i_agg.get("wd_cnt") or 0),
+                        "invitedCount": inv_refs,
+                        "referredBy": ref_by_info,
+                        "sessionsCount": sess_cnt,
+                    },
+                    "telegram": {
+                        "linked": bool(tu.get("tg_user_id") or bu.get("tg_user_id")),
+                        "tgUserId": tu.get("tg_user_id") or bu.get("tg_user_id"),
+                        "tgUsername": str(tu.get("tg_username") or bu.get("username") or "").strip(),
+                        "tgFirstName": str(bu.get("first_name") or "").strip(),
+                        "tgLastName": str(bu.get("last_name") or "").strip(),
+                        "tgFirstSeenAt": int(tu.get("tg_first_seen_at") or bu.get("first_seen_at") or 0),
+                        "tgLastSeenAt": int(tu.get("tg_last_seen_at") or bu.get("last_seen_at") or 0),
+                        "messagesCount": int(bu.get("messages_count") or 0),
+                    },
                     "inventory": inv,
                     "games": games,
                     "caseOpenings": case_openings,
@@ -7587,8 +7900,14 @@ async def api_ma_user_audit(request: web.Request) -> web.Response:
                     "network": {
                         "deviceModel": tu.get("device_model") or "",
                         "deviceOs": tu.get("device_os") or "",
-                        "lastWifi": tu.get("last_wifi_ssid") or "",
-                        "wifiHistory": safe_json_loads(tu.get("wifi_history_json"), []),
+                        "lastIp": (tu.get("last_ip") or "") if can_wifi else "",
+                        "lastWifi": (tu.get("last_wifi_ssid") or "") if can_wifi else "",
+                        "wifiHistory": safe_json_loads(tu.get("wifi_history_json"), []) if can_wifi else [],
+                        "sessionsCount": sess_cnt,
+                        "lastLoginAt": int(tu.get("last_login_at") or 0),
+                        "miniAppLastSeenAt": int(tu.get("last_seen_at") or 0),
+                        "miniAppOnline": bool(tu.get("online_flag")) and (now_ms() - int(tu.get("last_seen_at") or 0) < 90_000),
+                        "todayActiveSec": int(tu.get("today_active_sec") or 0) if str(tu.get("today_active_date") or "") == msk_today_str() else 0,
                     },
                     "starsOrders": stars_ords,
                     "gramOrders": gram_ords,
@@ -7606,11 +7925,16 @@ async def api_ma_user_action(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
-                cur.execute("SELECT rec_uid FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
-                if not cur.fetchone():
+                cur.execute("SELECT rec_uid, rank_badge, perms_json FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
+                target_row = cur.fetchone()
+                if not target_row:
                     return _json_err("Пользователь не найден", 404)
                 is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
+                target_is_adm = str(target_row.get("rank_badge") or "").upper() == "ADMIN"
                 perms = parse_user_perms(u)
+
+                if not is_adm and target_is_adm:
+                    return _json_err("Изменять аккаунт Администратора может только Администратор", 403)
 
                 tu_fresh = None
                 if action == "stars":
@@ -7666,20 +7990,27 @@ async def api_ma_user_action(request: web.Request) -> web.Response:
                         grant_premium_days(cur, target_uid, days)
                 elif action == "role":
                     _require_admin_perm(u, "manageRoles")
-                    if not is_adm:
-                        return _json_err("Назначать роли может только Администратор", 403)
                     new_role = str(b.get("role") or "USER").upper()
                     if new_role not in ("USER", "MODERATOR", "ADMIN"):
                         new_role = "USER"
+                    if not is_adm and new_role == "ADMIN":
+                        return _json_err("Назначать роль ADMIN может только Администратор", 403)
                     cur.execute(f"UPDATE carbonup_profiles SET rank_badge=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (new_role, target_uid))
                     tu_fresh = cur.fetchone()
                     cache_del("admin_claimable")
                 elif action == "perms":
+                    _require_admin_perm(u, "managePermissions")
+                    raw_p = b.get("permissions") if isinstance(b.get("permissions"), dict) else {}
+                    p = normalize_perms_dict(raw_p)
                     if not is_adm:
-                        return _json_err("Только для Администратора", 403)
-                    p = b.get("permissions") if isinstance(b.get("permissions"), dict) else {}
+                        old_p = parse_user_perms(target_row)
+                        for protected_k in ("manageRoles", "managePermissions", "manageSpecial"):
+                            if bool(p.get(protected_k)) != bool(old_p.get(protected_k)):
+                                return _json_err("Выдавать права на роли, доступ и спец.действия может только Администратор", 403)
+                            p[protected_k] = bool(old_p.get(protected_k))
                     cur.execute(f"UPDATE carbonup_profiles SET perms_json=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (json.dumps(p), target_uid))
                     tu_fresh = cur.fetchone()
+                    cache_del("admin_claimable")
                 elif action == "warn":
                     _require_admin_perm(u, "warnUsers")
                     reason = str(b.get("reason") or "Нарушение правил").strip()[:240]
@@ -7694,13 +8025,16 @@ async def api_ma_user_action(request: web.Request) -> web.Response:
                     if hours < 0:
                         cur.execute(f"UPDATE carbonup_profiles SET ban_flag=FALSE, ban_reason=NULL, ban_until_ms=NULL WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (target_uid,))
                     else:
+                        max_bh = int(perms.get("maxBanHours") or 168)
+                        if not is_adm and (hours == 0 or hours > max_bh):
+                            return _json_err(f"Ваш лимит бана — до {max_bh} ч.")
                         until = None if hours == 0 else (now_ms() + hours * 3_600_000)
                         cur.execute(f"UPDATE carbonup_profiles SET ban_flag=TRUE, ban_reason=%s, ban_until_ms=%s WHERE rec_uid=%s RETURNING {PROFILE_COLS}", (reason, until, target_uid))
                     tu_fresh = cur.fetchone()
                 if tu_fresh is None:
                     cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (target_uid,))
                     tu_fresh = cur.fetchone()
-                return _json_ok({"user": serialize_user(cur, tu_fresh)})
+                return _json_ok({"user": serialize_user(cur, tu_fresh, include_admin_meta=has_admin_perm(u, "viewWifiLogs"))})
 
     return await run_db(_work)
 
@@ -8360,7 +8694,7 @@ async def api_ma_support_list(request: web.Request) -> web.Response:
                     """SELECT t.id, t.user_id, t.ticket_kind, t.subject, t.message_text, t.status,
                         t.reply_text, t.admin_name, t.hide_admin_nick, t.has_media_flag, t.media_name,
                         t.created_at, t.updated_at,
-                        p.entry_tag, p.title_first, p.vip_flag, p.premium_until_ms,
+                        p.entry_tag, p.title_first, p.vip_flag, p.premium_until_ms, p.rank_badge, p.perms_json,
                         p.ban_flag, p.ban_reason, p.ban_until_ms, p.warnings_count
                     FROM carbonup_support_tickets t
                     LEFT JOIN carbonup_profiles p ON p.rec_uid=t.user_id ORDER BY t.updated_at DESC LIMIT 80"""
@@ -8376,7 +8710,7 @@ async def api_ma_support_list(request: web.Request) -> web.Response:
                         "replyText": t["reply_text"], "adminName": t["admin_name"],
                         "hideAdminNick": bool(t["hide_admin_nick"]),
                         "hasMedia": bool(t.get("has_media_flag")), "mediaName": t.get("media_name") or "",
-                        "priority": is_user_premium_active(t),
+                        "priority": is_user_premium_active(t) or bool(parse_user_perms(t).get("vipSupportPriority")),
                         "userIsBanned": is_b,
                         "userBanReason": t.get("ban_reason") or "",
                         "userBanUntilMs": bu,
@@ -8472,11 +8806,10 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
-                is_adm = str(u.get("rank_badge") or "").upper() == "ADMIN"
                 wd_only_keys = {"wdNftDisabledTg", "wdRegGiftDisabledTg", "wdStarsDisabledTg", "wdTonDisabledTg"}
-                if not is_adm:
+                if not has_admin_perm(u, "manageSpecial"):
                     if not set(b.keys()).issubset(wd_only_keys):
-                        return _json_err("Только для Администратора", 403)
+                        return _json_err("Недостаточно прав (требуется право «Спец. действия»)", 403)
                     _require_admin_perm(u, "manageWithdrawals")
                 bool_map = {
                     "maintenanceEnabled": "maint_flag",
@@ -8940,7 +9273,7 @@ async def api_ads_list(request: web.Request) -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
-                is_priv = str(u.get("rank_badge") or "").upper() == "ADMIN" or bool(parse_user_perms(u).get("manageAds"))
+                is_priv = has_admin_perm(u, "manageAds")
                 return _json_ok({"ads": get_ad_slots(cur, include_inactive=(inc_all and is_priv))})
 
     return await run_db(_work)
@@ -9070,8 +9403,30 @@ async def api_web_adm_dashboard(request: web.Request) -> web.Response:
                 sc = get_sys_config(cur)
                 cur.execute("SELECT w.id, w.kind, w.gift_title, w.stars_amount, w.target_address, w.status, w.created_at, p.entry_tag FROM carbonup_withdrawals w LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY CASE WHEN w.status='PENDING' THEN 0 ELSE 1 END, w.created_at DESC LIMIT 30")
                 wds = [{"id": w["id"], "login": w.get("entry_tag") or "", "kind": w["kind"], "giftTitle": w["gift_title"], "starsAmount": float(w["stars_amount"]), "targetAddress": w["target_address"], "status": w["status"], "createdAt": w["created_at"]} for w in cur.fetchall()]
-                cur.execute("SELECT tg_user_id, username, first_name, linked_uid, last_seen_at FROM carbonup_bot_users ORDER BY last_seen_at DESC LIMIT 40")
-                bu = cur.fetchall()
+                cur.execute(
+                    """SELECT b.tg_user_id, b.username, b.first_name, b.linked_uid, b.first_seen_at AS tg_first_seen_at, b.last_seen_at AS tg_last_seen_at, b.messages_count,
+                           p.entry_tag AS app_login, p.last_seen_at AS app_last_seen_at, p.online_flag AS app_online_flag
+                    FROM carbonup_bot_users b
+                    LEFT JOIN carbonup_profiles p ON (p.rec_uid=b.linked_uid OR (b.linked_uid IS NULL AND p.tg_user_id=b.tg_user_id))
+                    ORDER BY GREATEST(COALESCE(b.last_seen_at,0), COALESCE(p.last_seen_at,0)) DESC LIMIT 40"""
+                )
+                now_t = now_ms()
+                bu = [
+                    {
+                        "tgUserId": r.get("tg_user_id"),
+                        "username": r.get("username") or "",
+                        "firstName": r.get("first_name") or "",
+                        "linkedUid": r.get("linked_uid"),
+                        "appLogin": r.get("app_login") or "",
+                        "tgFirstSeenAt": int(r.get("tg_first_seen_at") or 0),
+                        "tgLastSeenAt": int(r.get("tg_last_seen_at") or 0),
+                        "last_seen_at": int(r.get("tg_last_seen_at") or 0),
+                        "miniAppLastSeenAt": int(r.get("app_last_seen_at") or 0),
+                        "miniAppOnline": bool(r.get("app_online_flag")) and (now_t - int(r.get("app_last_seen_at") or 0) < 90_000),
+                        "messagesCount": int(r.get("messages_count") or 0),
+                    }
+                    for r in cur.fetchall()
+                ]
                 return _json_ok({
                     "admin": {"id": adm["id"], "username": adm["username"], "role": adm["role"]},
                     "kpis": {
@@ -9309,6 +9664,25 @@ async function loadPortal(){
               <td><span class="pill">${esc(ruStatus(w.status))}</span></td>
               <td>${w.status==='PENDING'?`<button class="btn btn-ok" onclick="resWd(${w.id},'APPROVED')">Одобрить</button> <button class="btn btn-no" onclick="resWd(${w.id},'REJECTED')">Отклонить</button>`:'—'}</td>
             </tr>`).join('')}
+          </tbody>
+        </table></div>
+      </div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+          <h3 style="margin:0">Активность пользователей (TG Бот и Mini App)</h3>
+          <span style="color:var(--muted);font-size:12px">Раздельный учёт последнего входа</span>
+        </div>
+        <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Игрок</th><th>Telegram</th><th>Был в TG боте</th><th>Был в Mini App</th><th>Сообщений</th></tr></thead>
+          <tbody>
+            ${(d.botUsers||[]).map(u=>`<tr>
+              <td>${u.appLogin ? '@'+esc(u.appLogin) : '—'}</td>
+              <td>${esc(u.firstName||'')}${u.username ? ' (@'+esc(u.username)+')' : ''}</td>
+              <td>${u.tgLastSeenAt ? new Date(Number(u.tgLastSeenAt)).toLocaleString('ru-RU') : '—'}</td>
+              <td>${u.miniAppOnline ? '<span class="pill" style="background:rgba(0,230,118,.18);color:#6EE7B7;border-color:rgba(0,230,118,.4)">В сети сейчас</span>' : (u.miniAppLastSeenAt ? new Date(Number(u.miniAppLastSeenAt)).toLocaleString('ru-RU') : '—')}</td>
+              <td>${Number(u.messagesCount||0)}</td>
+            </tr>`).join('') || '<tr><td colspan="5" style="color:var(--muted)">Нет данных</td></tr>'}
           </tbody>
         </table></div>
       </div>
@@ -10268,6 +10642,33 @@ function fmtDateTime(ms){
   const pad = x => String(x).padStart(2, '0');
   return `${pad(d.getDate())}.${pad(d.getMonth()+1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+function fmtRelTime(ms){
+  const n = Number(ms || 0);
+  if (!n) return 'не заходил';
+  const diff = Math.max(0, Date.now() - n);
+  if (diff < 60000) return 'только что';
+  const mins = Math.floor(diff / 60000);
+  if (mins < 60) return `${mins} мин. назад`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} ч. назад`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days} дн. назад`;
+  return fmtDateTime(n);
+}
+function fmtSeenLine(ms, isOnline=false){
+  if (isOnline) return 'В сети сейчас';
+  const n = Number(ms || 0);
+  if (!n) return 'Никогда';
+  return `${fmtDateTime(n)} (${fmtRelTime(n)})`;
+}
+function fmtDurSec(sec){
+  const s = Math.max(0, Math.floor(Number(sec || 0)));
+  if (s < 60) return `${s} сек.`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} мин.`;
+  const h = Math.floor(m / 60);
+  return `${h} ч. ${m % 60} м.`;
+}
 function renderFieldLabel(lbl){ return `<span class="inp-lbl">${esc(lbl)}</span>`; }
 
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
@@ -10568,9 +10969,9 @@ function renderNickHtml(name, c1, c2, cls=''){
   if (c1) return `<span class="${cls}" style="color:${esc(c1)};font-weight:800">${txt}</span>`;
   return `<span class="${cls}" style="font-weight:700">${txt}</span>`;
 }
-function renderRoleBadgeHtml(u){
+function renderRoleBadgeHtml(u, forceShow=false){
   const role = String(u.role || 'USER').toUpperCase();
-  if (u.hideRolePrefix && !(S.user && S.user.isAdmin)) return '';
+  if (u.hideRolePrefix && !forceShow && !(S.user && S.user.isAdmin)) return '';
   if (role === 'ADMIN') return `<span class="badge b-admin">ADMIN</span>`;
   if (role === 'MODERATOR') return `<span class="badge b-mod">MODERATOR</span>`;
   return '';
@@ -13318,7 +13719,7 @@ function renderSettingsHubContent(stageEl, originEl=null){
         <label class="between"><span>Уведомления о выводах в Telegram</span>${renderToggleHtml(`onchange="saveProfilePatch({notifyWithdrawalsTg:this.checked})"`, u.notifyWithdrawalsTg)}</label>
         <label class="between"><span>Уведомления поддержки в Telegram</span>${renderToggleHtml(`onchange="saveProfilePatch({notifySupportTg:this.checked})"`, u.notifySupportTg)}</label>
         <label class="between"><span>Уведомления поддержки в приложении</span>${renderToggleHtml(`onchange="saveProfilePatch({notifySupportApp:this.checked})"`, u.notifySupportApp!==false)}</label>
-        ${(u.isAdmin||u.isModerator)?`<label class="between"><span>Скрывать бейдж роли в профиле</span>${renderToggleHtml(`onchange="saveProfilePatch({hideRolePrefix:this.checked})"`, u.hideRolePrefix)}</label>`:''}
+        ${(u.isAdmin||u.isModerator||u.permissions?.canHideRoleBadge)?`<label class="between"><span>Скрывать бейдж роли в профиле</span>${renderToggleHtml(`onchange="saveProfilePatch({hideRolePrefix:this.checked})"`, u.hideRolePrefix)}</label>`:''}
       </div>
       <div class="gcard col" style="gap:8px">
         <b>Смена пароля</b>
@@ -13879,7 +14280,7 @@ function renderAdminHubScreen(stage){
   const aCols = activeAds.some(a=>Number((a.style||{}).pushGridCols)===2) ? 2 : 1;
   const items = [
     { id:'ads', ok:can('manageAds'), ic:'sparkles', t:'Реклама и Макеты', d:'Области на любой странице, авто-адаптация и режим редактирования', col:'#4D7CFF' },
-    { id:'users', ok:can('manageUsers'), ic:'users', t:'Пользователи', d:'Поиск, аудит (9 вкладок), баланс, Premium, баны', col:'#5B87FF' },
+    { id:'users', ok:can('manageUsers'), ic:'users', t:'Пользователи', d:'Поиск, подробный аудит, онлайн TG / Mini App и кастомные права', col:'#5B87FF' },
     { id:'cases', ok:can('manageCases'), ic:'gift', t:'Кейсы и Призы', d:'Создание, редактирование дропов, веса и картинки', col:'#FFC107' },
     { id:'games', ok:can('manageGames'), ic:'gamepad', t:'Игры', d:'Доступность (Вкл / Ограничена / Скрыта), лимиты, edge', col:'#00E676' },
     { id:'withdrawals', ok:can('manageWithdrawals'), ic:'wallet', t:'Заявки на вывод', d:'Очередь на вывод, итоги и авто-отправка', col:'#F472B6' },
@@ -13888,7 +14289,7 @@ function renderAdminHubScreen(stage){
     { id:'support', ok:can('manageSupport'), ic:'headphones', t:'Техподдержка', d:'Жалобы, тех. раздел, фото и ответы', col:'#10B981' },
     { id:'security', ok:can('manageSecurity'), ic:'key', t:'Код безопасности', d:'Поиск аккаунта по 5-значному коду', col:'#FACC15' },
     { id:'lip', ok:can('viewLipAccounts'), ic:'wifi', t:'lip-аккаунты', d:'Общие Wi-Fi сети и мультиаккаунты', col:'#FB923C' },
-    { id:'special', ok:u.isAdmin, ic:'wrench', t:'Спец. действия', d:'Тех. работы, сезоны, стекло, Stars/TON, Smart Economy', col:'#EF4444' },
+    { id:'special', ok:can('manageSpecial'), ic:'wrench', t:'Спец. действия', d:'Тех. работы, сезоны, стекло, Stars/TON, Smart Economy', col:'#EF4444' },
   ].filter(x=>x.ok);
   const menuHtml = `<div style="${aCols===2?`display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:${sm.gap}px`:`display:flex;flex-direction:column;gap:${sm.gap}px`}">
     ${items.map(it=>`<div class="gcard pressable between" style="${sm.compact?'padding:10px':''}" onclick="openAdminSec('${it.id}')">
@@ -13951,78 +14352,364 @@ function adminSubShell(title, innerHtml){
   </div>`;
 }
 
+const PERM_GROUPS = [
+  {
+    title: 'Привилегии приложения и обход',
+    desc: 'Работают для любого пользователя независимо от роли',
+    items: [
+      ['fastConnect', 'Обход тех. работ', 'Разрешает вход, кейсы, игры и выводы во время тех. работ'],
+      ['viewHiddenContent', 'Видеть скрытые кейсы и игры', 'Показывает кейсы и игры со статусом «Скрыта» и даёт в них играть'],
+      ['vipSupportPriority', 'VIP-приоритет в поддержке', 'Обращения в поддержку отмечаются приоритетными без Premium'],
+      ['canHideRoleBadge', 'Скрывать бейдж роли', 'Открывает переключатель скрытия роли в Настройки → Приватность'],
+    ],
+  },
+  {
+    title: 'Пользователи, аудит и модерация',
+    desc: 'Просмотр карточек игроков, баланса, предупреждений и банов',
+    items: [
+      ['manageUsers', 'Раздел «Пользователи»', 'Поиск игроков и базовая карточка профиля в админке'],
+      ['viewUserLogs', 'Логи кейсов, игр и платежей', 'Вкладки инвентаря, кейсов, игр, выводов, заказов и смен профиля'],
+      ['viewWifiLogs', 'IP, устройство и Wi-Fi логи', 'Показ последнего IP, модели устройства, ОС и истории Wi-Fi'],
+      ['viewLipAccounts', 'Раздел «lip-аккаунты»', 'Просмотр общих Wi-Fi кластеров и мультиаккаунтов'],
+      ['grantStars', 'Выдача и списание звёзд', 'Изменение баланса ⭐ в пределах лимита'],
+      ['grantPremium', 'Выдача и снятие Premium', 'Управление Premium-подпиской игрока в пределах лимита'],
+      ['warnUsers', 'Выдача предупреждений', 'Отправка предупреждений пользователю'],
+      ['banUsers', 'Бан и разбан игроков', 'Блокировка аккаунтов (длительность до лимита часов)'],
+      ['manageSecurity', 'Раздел «Код безопасности»', 'Поиск аккаунта по 5-значному коду безопасности'],
+    ],
+  },
+  {
+    title: 'Контент, экономика и сервисы',
+    desc: 'Доступ к отдельным разделам управления платформой',
+    items: [
+      ['manageCases', 'Кейсы и призы', 'Создание, редактирование, удаление кейсов и весов дропа'],
+      ['manageGames', 'Управление играми', 'Статусы игр, мин/макс ставка, edge и оформление'],
+      ['manageWithdrawals', 'Заявки на вывод', 'Просмотр очереди, авто-выплата, одобрение/отказ и способы вывода'],
+      ['manageEconomy', 'Экономика и курсы', 'Баланс отдачи, Smart Economy, графики и курсы'],
+      ['manageShop', 'Календарь наград', 'Настройка ежедневных заданий, наград и автозаполнения'],
+      ['manageAds', 'Реклама и макеты', 'Управление рекламными слотами и визуальным редактором'],
+      ['manageSupport', 'Техподдержка', 'Просмотр всех обращений, фото и отправка ответов'],
+    ],
+  },
+  {
+    title: 'Системный доступ и управление правами',
+    desc: 'Выдавать и изменять эти права может только Администратор',
+    adminOnly: true,
+    items: [
+      ['manageRoles', 'Назначение ролей', 'Смена роли игрока (USER / MODERATOR)'],
+      ['managePermissions', 'Выдача кастомных прав', 'Доступ ко вкладке «Права» у других пользователей'],
+      ['manageSpecial', 'Раздел «Спец. действия»', 'Тех. работы, сезоны, методы оплаты/вывода и системные настройки'],
+    ],
+  },
+];
+
+function _syncPermDraftState(au){
+  if (!au) return {};
+  if (!window._admPermDraft || window._admPermDraftUid !== au.id){
+    window._admPermDraftUid = au.id;
+    window._admPermDraft = JSON.parse(JSON.stringify(au.permissions || {}));
+  }
+  return window._admPermDraft;
+}
+function _setAdmPermKey(k, val){
+  const au = S.adminSelectedUser;
+  if (!au) return;
+  const d = _syncPermDraftState(au);
+  d[k] = val;
+  if (k === 'fastConnect') d.canBypassMaintenance = !!val;
+}
+function _applyPermPreset(preset){
+  const au = S.adminSelectedUser;
+  if (!au) return;
+  const d = _syncPermDraftState(au);
+  if (preset === 'reset'){
+    Object.keys(d).forEach(k=>{ if (typeof d[k] === 'boolean') d[k] = false; });
+    d.maxGrantStars = 500; d.maxGrantPremDays = 30; d.maxBanHours = 168;
+  } else if (preset === 'tester'){
+    d.fastConnect = true; d.canBypassMaintenance = true; d.viewHiddenContent = true; d.vipSupportPriority = true;
+  } else if (preset === 'mod'){
+    d.manageUsers = true; d.viewUserLogs = true; d.viewWifiLogs = true;
+    d.warnUsers = true; d.banUsers = true; d.manageSupport = true; d.manageSecurity = true;
+  } else if (preset === 'senior_mod'){
+    d.manageUsers = true; d.viewUserLogs = true; d.viewWifiLogs = true; d.viewLipAccounts = true;
+    d.warnUsers = true; d.banUsers = true; d.grantStars = true; d.grantPremium = true;
+    d.manageSupport = true; d.manageSecurity = true; d.manageWithdrawals = true;
+    d.fastConnect = true; d.canBypassMaintenance = true; d.canHideRoleBadge = true;
+  }
+  render();
+}
+async function saveAdmUserPerms(uid){
+  const d = window._admPermDraft || {};
+  await admUserAct(uid, { action:'perms', permissions: d });
+}
+
 function renderAdminUsersSub(stage){
+  const myPerms = (S.user && S.user.permissions) || {};
+  const canDo = k => !!(S.user && (S.user.isAdmin || myPerms[k]));
   if (S.adminSelectedUser){
     const au = S.adminSelectedUser, ad = S.adminAuditData || {};
-    const tabs = [['info','Инфо'],['inv','Инвентарь'],['openings','Кейсы'],['games','Игры'],['wds','Выводы'],['warns','Преды'],['chg','Профиль'],['net','Онлайн/Wi-Fi'],['pay','Stars/TON']];
+    const st = ad.stats || {};
+    const tg = ad.telegram || {};
+    const n = ad.network || {};
+    const premLbl = au.isPremiumLifetime ? 'VIP Навсегда' : (au.isPremium ? ('до ' + fmtDateTime(au.premiumUntilMs)) : 'Нет');
+    const netProfit = Number(au.netProfitStars || 0);
+    const tabs = [
+      ['info','Инфо'],
+      ['perms','Права'],
+      ['inv','Инвентарь'],
+      ['openings','Кейсы'],
+      ['games','Игры'],
+      ['wds','Выводы'],
+      ['warns','Преды'],
+      ['chg','Профиль'],
+      ['net','Онлайн / TG / Wi-Fi'],
+      ['pay','Stars/TON'],
+    ];
+
+    const summaryCard = `<div class="gcard col" style="gap:8px;border-color:rgba(77,124,255,.45)">
+      <div class="between" style="gap:8px;align-items:flex-start">
+        <div class="row" style="gap:10px;min-width:0;flex:1">
+          ${renderAvatarHtml(au, 46, true)}
+          <div style="min-width:0">
+            <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+              ${renderNickHtml(au.firstName||au.fullName||au.login, au.nickColor1, au.nickColor2)}
+              ${renderRoleBadgeHtml(au, true)}
+              ${au.isBanned?'<span class="badge b-red">БАН</span>':''}
+            </div>
+            <div class="muted" style="font-size:12px">@${esc(au.login)} • ID #${au.id} • Код: <code style="color:var(--cyan)">${esc(au.securityCode||'—')}</code></div>
+          </div>
+        </div>
+        <div style="text-align:right;flex-shrink:0">
+          <div style="font-weight:900;color:var(--gold)">${fmtStars(au.stars)} ⭐</div>
+          <div class="muted" style="font-size:11px">Дост. ${fmtStars(au.availableStars||0)} ⭐</div>
+        </div>
+      </div>
+      <div class="col" style="gap:4px;padding-top:6px;border-top:1px solid var(--border);font-size:12px">
+        <div class="between">
+          <span class="muted">Mini App:</span>
+          <b style="color:${au.online?'#00E676':'var(--txt)'}">${esc(fmtSeenLine(au.lastSeenAt, au.online))}</b>
+        </div>
+        <div class="between">
+          <span class="muted">Telegram бот:</span>
+          <b>${esc(tg.tgLastSeenAt || au.tgLastSeenAt ? fmtSeenLine(tg.tgLastSeenAt || au.tgLastSeenAt, false) : 'Не заходил')}</b>
+        </div>
+        <div class="between">
+          <span class="muted">Регистрация / Посл. вход:</span>
+          <span>${fmtDateTime(au.createdAt)} • ${au.lastLoginAt ? fmtRelTime(au.lastLoginAt) : '—'}</span>
+        </div>
+      </div>
+    </div>`;
+
     let tb = '';
     if (S.adminAuditTab==='info'){
-      tb = `<div class="gcard col" style="gap:9px">
-        <div class="between"><span>Баланс</span><b>${fmtStars(au.stars)} зв.</b></div>
-        <div class="field-col">${renderFieldLabel('Сумма звёзд')}<input id="admDeltaStars" type="number" class="inp" placeholder="Например 100" value="100"/></div>
-        <div class="row" style="gap:6px">
-          <button class="btn btn-danger btn-sm" style="flex:1" onclick="admUserAct(${au.id},{action:'stars',delta:-Math.abs(Number(document.getElementById('admDeltaStars').value||0))})">Списать</button>
-          <button class="btn btn-emerald btn-sm" style="flex:1" onclick="admUserAct(${au.id},{action:'stars',delta:Math.abs(Number(document.getElementById('admDeltaStars').value||0))})">Выдать</button>
+      const ctrlBlocked = !S.user.isAdmin && au.role === 'ADMIN';
+      tb = `<div class="col" style="gap:10px">
+        <div class="gcard col" style="gap:6px">
+          <b>Онлайн и Telegram</b>
+          <div class="between"><span class="muted">Статус Mini App</span><b style="color:${au.online?'#00E676':'var(--txt2)'}">${au.online?'В сети сейчас':esc(fmtSeenLine(au.lastSeenAt, false))}</b></div>
+          <div class="between"><span class="muted">Был в TG боте</span><b>${esc(tg.tgLastSeenAt || au.tgLastSeenAt ? fmtSeenLine(tg.tgLastSeenAt || au.tgLastSeenAt, false) : 'Не заходил')}</b></div>
+          <div class="between"><span class="muted">Первый визит в TG</span><span>${fmtDateTime(tg.tgFirstSeenAt || au.tgFirstSeenAt)}</span></div>
+          <div class="between"><span class="muted">Telegram ID / @ник</span><span>${tg.tgUserId ? `${tg.tgUserId}${tg.tgUsername ? ' • @'+esc(tg.tgUsername) : ''}` : 'Не привязан'}</span></div>
+          <div class="between"><span class="muted">Сообщений в боте</span><b>${Number(tg.messagesCount||0)}</b></div>
+          <div class="between"><span class="muted">Время онлайн сегодня</span><b>${fmtDurSec(n.todayActiveSec ?? au.todayActiveSec)}</b></div>
+          <div class="between"><span class="muted">Активных сессий / Посл. вход</span><span>${Number(st.sessionsCount||0)} • ${fmtDateTime(au.lastLoginAt)}</span></div>
         </div>
-        <div class="row" style="gap:6px">
-          <button class="btn btn-ghost btn-sm" style="flex:1;color:#FCA5A5" onclick="admUserAct(${au.id},{action:'stars',delta:-100})">-100</button>
-          <button class="btn btn-ghost btn-sm" style="flex:1;color:#FCA5A5" onclick="admUserAct(${au.id},{action:'stars',delta:-50})">-50</button>
-          <button class="btn btn-ghost btn-sm" style="flex:1;color:#6EE7B7" onclick="admUserAct(${au.id},{action:'stars',delta:50})">+50</button>
-          <button class="btn btn-ghost btn-sm" style="flex:1;color:#6EE7B7" onclick="admUserAct(${au.id},{action:'stars',delta:100})">+100</button>
+
+        <div class="gcard col" style="gap:6px">
+          <b>Финансы и баланс</b>
+          <div class="between"><span class="muted">Баланс (всего)</span><b style="color:var(--gold)">${fmtStars(au.stars)} ⭐</b></div>
+          <div class="between"><span class="muted">Доступно к выводу / Вейджер / Холд 12ч</span><span>${fmtStars(au.availableStars||0)} / ${fmtStars(au.wagerLockedStars||0)} / ${fmtStars(au.hold12hStars||0)} ⭐</span></div>
+          <div class="between"><span class="muted">Пополнено всего</span><b>${fmtDec(st.topupRub||0, 2)} ₽ (${fmtStars(st.topupStars||0)} ⭐)</b></div>
+          <div class="between"><span class="muted">Выведено / В ожидании</span><span>${fmtStars(st.approvedWdStars||0)} ⭐ (${Number(st.pendingWdCount||0)} заяв. на ${fmtStars(st.pendingWdStars||0)} ⭐)</span></div>
+          <div class="between"><span class="muted">Профит игрока (Нетто)</span><b style="color:${netProfit>=0?'#6EE7B7':'#FCA5A5'}">${netProfit>=0?'+':''}${fmtStars(netProfit)} ⭐</b></div>
+          <div class="between"><span class="muted">Принёс площадке (оценка)</span><b style="color:${Number(st.profitScoreRub||0)>=0?'#00E676':'#FCA5A5'}">${Number(st.profitScoreRub||0)>=0?'+':''}${fmtDec(st.profitScoreRub||0, 2)} ₽</b></div>
+          <div class="between"><span class="muted">Smart бюджет / Долг отыгрыша</span><span>${fmtDec(au.smartUserBudgetStars||0, 2)} / ${fmtStars(au.baitDebtStars||0)} ⭐</span></div>
         </div>
-        <div class="wrap">
-          <button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:10})">+10д Prem</button>
-          <button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:30})">+30д Prem</button>
-          <button class="btn btn-gold btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:-1})">Prem Навсегда</button>
-          <button class="btn btn-danger btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:0})">Снять Prem</button>
+
+        <div class="gcard col" style="gap:6px">
+          <b>Кейсы, Игры и Рефералы</b>
+          <div class="between"><span class="muted">Открыто кейсов</span><b>${Number(st.casesOpened||0)} шт. (${fmtStars(st.casesSpentStars||0)} → ${fmtStars(st.casesWonStars||0)} ⭐)</b></div>
+          <div class="between"><span class="muted">Сыграно игр (побед)</span><b>${Number(st.gamesCount||0)} (${Number(st.gamesWins||0)} поб.)</b></div>
+          <div class="between"><span class="muted">Оборот игр (ставка / выплата)</span><span>${fmtStars(st.gamesBetStars||0)} → ${fmtStars(st.gamesPayoutStars||0)} ⭐</span></div>
+          <div class="between"><span class="muted">Инвентарь (В наличии / Продано / Выведено)</span><span>${Number(st.invHeldCount||0)} (${fmtStars(st.invHeldStars||0)} ⭐) / ${Number(st.invSoldCount||0)} / ${Number(st.invWithdrawnCount||0)}</span></div>
+          <div class="between"><span class="muted">Premium / Предупреждения</span><span>${esc(premLbl)} • ${au.warningsCount||0}/3</span></div>
+          <div class="between"><span class="muted">Рефералы (код <code>${esc(au.referralCode||'—')}</code>)</span><b>Приглашено: ${Number(st.invitedCount||0)} • Заработано: ${fmtStars(au.referralEarnedStars||0)} ⭐</b></div>
+          <div class="between"><span class="muted">Кто пригласил</span><span>${st.referredBy ? `@${esc(st.referredBy.login)} (#${st.referredBy.id})` : 'Никто'}</span></div>
+          ${au.isBanned ? `<div class="between" style="color:#FCA5A5"><span>Причина бана (${au.banUntilMs?('до '+fmtDateTime(au.banUntilMs)):'навсегда'})</span><b>${esc(au.banReason||'—')}</b></div>` : ''}
         </div>
-        ${S.user.isAdmin?`<div class="field-col">${renderFieldLabel('Роль пользователя')}<div class="row"><select id="admRoleSel" class="sel"><option value="USER" ${au.role==='USER'?'selected':''}>USER</option><option value="MODERATOR" ${au.role==='MODERATOR'?'selected':''}>MODERATOR</option><option value="ADMIN" ${au.role==='ADMIN'?'selected':''}>ADMIN</option></select><button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'role',role:document.getElementById('admRoleSel').value})">Назначить</button></div></div>`:''}
-        <div class="row">
-          <button class="btn btn-ghost btn-sm" onclick="admWarnPrompt(${au.id})">Пред</button>
-          ${au.isBanned?`<button class="btn btn-emerald btn-sm" onclick="admUserAct(${au.id},{action:'ban',hours:-1})">Разбан</button>`:`<button class="btn btn-danger btn-sm" onclick="admBanPrompt(${au.id})">Бан</button>`}
+
+        <div class="gcard col" style="gap:9px">
+          <b>Управление аккаунтом</b>
+          ${ctrlBlocked ? '<div class="muted" style="color:#FCA5A5">Изменять аккаунт Администратора может только Администратор.</div>' : `
+            ${canDo('grantStars') ? `
+              <div class="field-col">${renderFieldLabel('Сумма звёзд')}<input id="admDeltaStars" type="number" class="inp" placeholder="Например 100" value="100"/></div>
+              <div class="row" style="gap:6px">
+                <button class="btn btn-danger btn-sm" style="flex:1" onclick="admUserAct(${au.id},{action:'stars',delta:-Math.abs(Number(document.getElementById('admDeltaStars').value||0))})">Списать</button>
+                <button class="btn btn-emerald btn-sm" style="flex:1" onclick="admUserAct(${au.id},{action:'stars',delta:Math.abs(Number(document.getElementById('admDeltaStars').value||0))})">Выдать</button>
+              </div>
+              <div class="row" style="gap:6px">
+                <button class="btn btn-ghost btn-sm" style="flex:1;color:#FCA5A5" onclick="admUserAct(${au.id},{action:'stars',delta:-100})">-100</button>
+                <button class="btn btn-ghost btn-sm" style="flex:1;color:#FCA5A5" onclick="admUserAct(${au.id},{action:'stars',delta:-50})">-50</button>
+                <button class="btn btn-ghost btn-sm" style="flex:1;color:#6EE7B7" onclick="admUserAct(${au.id},{action:'stars',delta:50})">+50</button>
+                <button class="btn btn-ghost btn-sm" style="flex:1;color:#6EE7B7" onclick="admUserAct(${au.id},{action:'stars',delta:100})">+100</button>
+              </div>` : ''}
+            ${canDo('grantPremium') ? `
+              <div class="wrap">
+                <button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:10})">+10д Prem</button>
+                <button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:30})">+30д Prem</button>
+                ${S.user.isAdmin ? `<button class="btn btn-gold btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:-1})">Prem Навсегда</button>` : ''}
+                <button class="btn btn-danger btn-sm" onclick="admUserAct(${au.id},{action:'premium',days:0})">Снять Prem</button>
+              </div>` : ''}
+            ${canDo('manageRoles') ? `
+              <div class="field-col">${renderFieldLabel('Роль пользователя')}<div class="row"><select id="admRoleSel" class="sel"><option value="USER" ${au.role==='USER'?'selected':''}>USER</option><option value="MODERATOR" ${au.role==='MODERATOR'?'selected':''}>MODERATOR</option>${S.user.isAdmin?`<option value="ADMIN" ${au.role==='ADMIN'?'selected':''}>ADMIN</option>`:''}</select><button class="btn btn-cyan btn-sm" onclick="admUserAct(${au.id},{action:'role',role:document.getElementById('admRoleSel').value})">Назначить</button></div></div>` : ''}
+            <div class="row" style="gap:6px">
+              ${canDo('warnUsers') ? `<button class="btn btn-ghost btn-sm" onclick="admWarnPrompt(${au.id})">Пред</button>` : ''}
+              ${canDo('banUsers') ? (au.isBanned?`<button class="btn btn-emerald btn-sm" onclick="admUserAct(${au.id},{action:'ban',hours:-1})">Разбан</button>`:`<button class="btn btn-danger btn-sm" onclick="admBanPrompt(${au.id})">Бан</button>`) : ''}
+            </div>
+          `}
         </div>
       </div>`;
+    } else if (S.adminAuditTab==='perms'){
+      const draft = _syncPermDraftState(au);
+      const canEditPerms = canDo('managePermissions') && (S.user.isAdmin || au.role !== 'ADMIN');
+      if (au.role === 'ADMIN'){
+        tb = `<div class="gcard col" style="gap:8px">
+          <b>Полный доступ (ADMIN)</b>
+          <div class="muted">Пользователи с ролью <b>ADMIN</b> автоматически обладают всеми правами платформы, включая обход тех. работ, просмотр скрытого контента и управление ролями.</div>
+        </div>`;
+      } else {
+        tb = `<div class="col" style="gap:10px">
+          <div class="gcard col" style="gap:8px">
+            <div class="between"><b>Кастомные права для @${esc(au.login)}</b><span class="badge b-cyan">${esc(au.role)}</span></div>
+            <div class="muted" style="font-size:12px">Права выдаются персонально любому пользователю — роль повышать не обязательно.</div>
+            ${canEditPerms ? `<div class="wrap" style="gap:6px">
+              <button class="btn btn-ghost btn-sm" onclick="_applyPermPreset('tester')">Обход ТР + Скрытое</button>
+              <button class="btn btn-ghost btn-sm" onclick="_applyPermPreset('mod')">Базовый модератор</button>
+              <button class="btn btn-ghost btn-sm" onclick="_applyPermPreset('senior_mod')">Старший модератор</button>
+              <button class="btn btn-danger btn-sm" onclick="_applyPermPreset('reset')">Сбросить всё</button>
+            </div>` : '<div class="muted" style="color:#FCA5A5">У вас нет права изменять кастомные права этого пользователя.</div>'}
+          </div>
+          ${PERM_GROUPS.map(gr=>{
+            const lockedGroup = !canEditPerms || (gr.adminOnly && !S.user.isAdmin);
+            return `<div class="gcard col" style="gap:8px">
+              <div><b>${esc(gr.title)}</b><div class="muted" style="font-size:11.5px">${esc(gr.desc)}</div></div>
+              ${gr.items.map(([k, lbl, dsc])=>`<label class="between" style="gap:10px;padding-top:6px;border-top:1px dashed var(--border);cursor:${lockedGroup?'not-allowed':'pointer'};opacity:${lockedGroup?.65:1}">
+                <div style="flex:1;min-width:0"><div>${esc(lbl)}</div><div class="muted" style="font-size:11px">${esc(dsc)}</div></div>
+                ${renderToggleHtml(`onchange="_setAdmPermKey('${k}',this.checked)"`, !!draft[k], lockedGroup)}
+              </label>`).join('')}
+            </div>`;
+          }).join('')}
+          <div class="gcard col" style="gap:8px">
+            <b>Лимиты (если не ADMIN)</b>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <div class="field-col" style="flex:1;min-width:110px">${renderFieldLabel('Макс. выдача ⭐')}<input type="number" min="1" max="1000000" class="inp" ${!canEditPerms?'disabled':''} value="${Number(draft.maxGrantStars??500)}" oninput="_setAdmPermKey('maxGrantStars',Number(this.value||500))"/></div>
+              <div class="field-col" style="flex:1;min-width:110px">${renderFieldLabel('Макс. дней Prem')}<input type="number" min="0" max="36500" class="inp" ${!canEditPerms?'disabled':''} value="${Number(draft.maxGrantPremDays??30)}" oninput="_setAdmPermKey('maxGrantPremDays',Number(this.value||30))"/></div>
+              <div class="field-col" style="flex:1;min-width:110px">${renderFieldLabel('Макс. бан (часов)')}<input type="number" min="1" max="999999" class="inp" ${!canEditPerms?'disabled':''} value="${Number(draft.maxBanHours??168)}" oninput="_setAdmPermKey('maxBanHours',Number(this.value||168))"/></div>
+            </div>
+            ${canEditPerms ? `<button class="btn btn-emerald" onclick="saveAdmUserPerms(${au.id})">Сохранить права</button>` : ''}
+          </div>
+        </div>`;
+      }
     } else if (S.adminAuditTab==='inv'){
-      tb = (ad.inventory||[]).map(x=>`<div class="gcard between"><div><b>${esc(x.title)}</b><div class="muted">${fmtDateTime(x.createdAt)}</div></div><span class="muted">${fmtStars(x.starsValue)} зв. • ${esc(ruStatus(x.status))}</span></div>`).join('') || '<div class="muted">Пусто</div>';
+      tb = ad.logsRestricted ? '<div class="gcard muted">Требуется право просмотра логов (viewUserLogs)</div>' : ((ad.inventory||[]).map(x=>`<div class="gcard between"><div><b>${esc(x.title)}</b><div class="muted">${fmtDateTime(x.createdAt)}</div></div><span class="muted">${fmtStars(x.starsValue)} зв. • ${esc(ruStatus(x.status))}</span></div>`).join('') || '<div class="muted">Пусто</div>');
     } else if (S.adminAuditTab==='openings'){
-      tb = (ad.caseOpenings||[]).map(o=>`<div class="gcard col" style="gap:4px">
+      tb = ad.logsRestricted ? '<div class="gcard muted">Требуется право просмотра логов (viewUserLogs)</div>' : ((ad.caseOpenings||[]).map(o=>`<div class="gcard col" style="gap:4px">
         <div class="between"><b>${esc(o.caseTitle)} (x${o.qty||1})</b><span class="badge b-gold">${fmtStars(o.totalCost)} -> ${fmtStars(o.totalValue)} зв.</span></div>
         <div class="wrap" style="gap:5px">${(o.drops||[]).map(d=>`<span class="badge" style="background:rgba(16,42,118,.52);color:#C7DCFF;border:1px solid rgba(77,124,255,.4)">${esc(d.title||'Приз')} (${fmtStars(d.starsValue||0)} зв.)</span>`).join('')}</div>
         <div class="muted">${fmtDateTime(o.createdAt)}</div>
-      </div>`).join('') || '<div class="muted">Кейсы не открывались</div>';
+      </div>`).join('') || '<div class="muted">Кейсы не открывались</div>');
     } else if (S.adminAuditTab==='games'){
-      tb = (ad.games||[]).map(x=>`<div class="gcard between"><div><b>${esc(x.summary)}</b><div class="muted">${fmtDateTime(x.createdAt)}</div></div><span>${fmtStars(x.bet)} -> ${fmtStars(x.payout)}</span></div>`).join('') || '<div class="muted">Нет игр</div>';
+      tb = ad.logsRestricted ? '<div class="gcard muted">Требуется право просмотра логов (viewUserLogs)</div>' : ((ad.games||[]).map(x=>`<div class="gcard between"><div><b>${esc(x.summary)}</b><div class="muted">${fmtDateTime(x.createdAt)}</div></div><span>${fmtStars(x.bet)} -> ${fmtStars(x.payout)}</span></div>`).join('') || '<div class="muted">Нет игр</div>');
     } else if (S.adminAuditTab==='wds'){
-      tb = (ad.withdrawals||[]).map(x=>`<div class="gcard between"><div><b>#${x.id} ${esc(x.giftTitle||x.starsAmount+' зв.')}</b><div class="muted">${esc(ruStatus(x.kind==='GRAM'?'TON':x.kind))} • ${fmtDateTime(x.createdAt)}</div></div><span>${esc(ruStatus(x.status))}</span></div>`).join('') || '<div class="muted">Нет выводов</div>';
+      tb = ad.logsRestricted ? '<div class="gcard muted">Требуется право просмотра логов (viewUserLogs)</div>' : ((ad.withdrawals||[]).map(x=>`<div class="gcard between"><div><b>#${x.id} ${esc(x.giftTitle||x.starsAmount+' зв.')}</b><div class="muted">${esc(ruStatus(x.kind==='GRAM'?'TON':x.kind))} • ${fmtDateTime(x.createdAt)}</div></div><span>${esc(ruStatus(x.status))}</span></div>`).join('') || '<div class="muted">Нет выводов</div>');
     } else if (S.adminAuditTab==='warns'){
-      tb = (ad.warnings||[]).map(x=>`<div class="gcard col" style="gap:3px"><div>${esc(x.reason)}</div><div class="muted">${fmtDateTime(x.createdAt)}</div></div>`).join('') || '<div class="muted">Нет предупреждений</div>';
+      tb = ad.logsRestricted ? '<div class="gcard muted">Требуется право просмотра логов (viewUserLogs)</div>' : ((ad.warnings||[]).map(x=>`<div class="gcard col" style="gap:3px"><div>${esc(x.reason)}</div><div class="muted">${fmtDateTime(x.createdAt)}</div></div>`).join('') || '<div class="muted">Нет предупреждений</div>');
     } else if (S.adminAuditTab==='chg'){
-      tb = (ad.changes||[]).map(x=>`<div class="gcard col" style="gap:3px"><div>${esc(x.field)}: ${esc(x.oldVal)} -> ${esc(x.newVal)}</div><div class="muted">${fmtDateTime(x.changedAt)}</div></div>`).join('') || '<div class="muted">Нет изменений</div>';
+      tb = ad.logsRestricted ? '<div class="gcard muted">Требуется право просмотра логов (viewUserLogs)</div>' : ((ad.changes||[]).map(x=>`<div class="gcard col" style="gap:3px"><div>${esc(x.field)}: ${esc(x.oldVal)} -> ${esc(x.newVal)}</div><div class="muted">${fmtDateTime(x.changedAt)}</div></div>`).join('') || '<div class="muted">Нет изменений</div>');
     } else if (S.adminAuditTab==='net'){
-      const n = ad.network||{};
-      tb = `<div class="gcard col"><div>Модель: ${esc(n.deviceModel||'-')}</div><div>ОС: ${esc(n.deviceOs||'-')}</div><div>Wi-Fi: ${esc(n.lastWifi||'-')}</div></div>`;
+      const wh = Array.isArray(n.wifiHistory) ? n.wifiHistory : [];
+      tb = `<div class="col" style="gap:10px">
+        <div class="gcard col" style="gap:6px">
+          <b>Активность по платформам</b>
+          <div class="between"><span class="muted">Mini App (сейчас)</span><b style="color:${n.miniAppOnline?'#00E676':'var(--txt)'}">${esc(fmtSeenLine(n.miniAppLastSeenAt || au.lastSeenAt, n.miniAppOnline ?? au.online))}</b></div>
+          <div class="between"><span class="muted">Telegram Бот</span><b>${esc(tg.tgLastSeenAt || au.tgLastSeenAt ? fmtSeenLine(tg.tgLastSeenAt || au.tgLastSeenAt, false) : 'Не заходил')}</b></div>
+          <div class="between"><span class="muted">Первый визит в TG бот</span><span>${fmtDateTime(tg.tgFirstSeenAt || au.tgFirstSeenAt)}</span></div>
+          <div class="between"><span class="muted">Сообщений в боте</span><span>${Number(tg.messagesCount||0)}</span></div>
+          <div class="between"><span class="muted">Последний вход / Регистрация</span><span>${fmtDateTime(n.lastLoginAt || au.lastLoginAt)} / ${fmtDateTime(au.createdAt)}</span></div>
+          <div class="between"><span class="muted">Онлайн за сегодня (МСК)</span><b>${fmtDurSec(n.todayActiveSec ?? au.todayActiveSec)}</b></div>
+          <div class="between"><span class="muted">Активных сессий</span><b>${Number(n.sessionsCount ?? st.sessionsCount ?? 0)}</b></div>
+        </div>
+        <div class="gcard col" style="gap:6px">
+          <b>Устройство и сеть</b>
+          <div class="between"><span class="muted">Модель / Платформа</span><span>${esc(n.deviceModel||'—')}</span></div>
+          <div class="between"><span class="muted">ОС / Среда</span><span>${esc(n.deviceOs||'—')}</span></div>
+          ${ad.wifiRestricted ? '<div class="muted" style="color:#FCA5A5">IP и Wi-Fi скрыты (требуется право viewWifiLogs)</div>' : `
+            <div class="between"><span class="muted">Последний IP</span><code>${esc(n.lastIp||'—')}</code></div>
+            <div class="between"><span class="muted">Последний Wi-Fi</span><span>${esc(n.lastWifi||'—')}</span></div>
+            <div class="col" style="gap:4px;padding-top:4px;border-top:1px dashed var(--border)">
+              <span class="muted" style="font-size:11.5px">История Wi-Fi (${wh.length}):</span>
+              ${wh.length ? `<div class="wrap" style="gap:5px">${wh.map(w=>`<span class="badge">${esc(w)}</span>`).join('')}</div>` : '<span class="muted">—</span>'}
+            </div>
+          `}
+        </div>
+      </div>`;
     } else {
-      tb = [...(ad.starsOrders||[]).map(o=>`<div class="gcard between"><div><b>Stars ${esc(o.payCode)}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.starsAmount} stars (${esc(ruStatus(o.status))})</span></div>`),
-            ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><div><b>TON #${o.id}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.gramAmount} TON (${esc(ruStatus(o.status))})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>';
+      tb = ad.logsRestricted ? '<div class="gcard muted">Требуется право просмотра логов (viewUserLogs)</div>' : ([...(ad.starsOrders||[]).map(o=>`<div class="gcard between"><div><b>Stars ${esc(o.payCode)}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.starsAmount} stars (${esc(ruStatus(o.status))})</span></div>`),
+            ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><div><b>TON #${o.id}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.gramAmount} TON (${esc(ruStatus(o.status))})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>');
     }
     stage.innerHTML = adminSubShell(`Аудит @${au.login}`, `
-      <button class="btn btn-ghost btn-sm" onclick="S.adminSelectedUser=null;render()">Назад к списку</button>
+      <button class="btn btn-ghost btn-sm" onclick="S.adminSelectedUser=null;S.adminAuditTab='info';render()">Назад к списку</button>
+      ${summaryCard}
       <div class="wrap">${tabs.map(t=>`<button class="chip ${S.adminAuditTab===t[0]?'active':''}" onclick="S.adminAuditTab='${t[0]}';render()">${t[1]}</button>`).join('')}</div>
       ${tb}
     `);
     return;
   }
   stage.innerHTML = adminSubShell('Пользователи', `
-    <div class="field-col">${renderFieldLabel('Поиск пользователя')}<div class="row"><input id="admUserQ" class="inp" placeholder="Логин, имя, ID или код"/><button class="btn btn-cyan btn-sm" onclick="searchAdmUsers()">Найти</button></div></div>
+    <div class="field-col">${renderFieldLabel('Поиск пользователя')}<div class="row"><input id="admUserQ" class="inp" placeholder="Логин, имя, @tg, ID или код" onkeydown="if(event.key==='Enter')searchAdmUsers()"/><button class="btn btn-cyan btn-sm" onclick="searchAdmUsers()">Найти</button></div></div>
     ${S._admLoading && !(S.adminUsers||[]).length ? '<div class="gcard muted" style="text-align:center;padding:24px">Загрузка списка пользователей...</div>' :
-    (S.adminUsers||[]).map(u=>`<div class="gcard pressable between" onclick="openAdmAudit(${u.id})">
-      <div><b>@${esc(u.login)}</b> ${renderRoleBadgeHtml(u)}<div class="muted">${esc(u.firstName||u.fullName)} • ${fmtStars(u.stars)} зв.</div></div>
-      ${ic('arrowR',16)}
-    </div>`).join('')}
+    (S.adminUsers||[]).map(u=>{
+      const ust = u.stats || {};
+      const hasFc = !!(u.permissions && (u.permissions.fastConnect || u.permissions.canBypassMaintenance));
+      const cpCnt = Number(u.customPermsCount || 0);
+      return `<div class="gcard pressable col" style="gap:6px" onclick="openAdmAudit(${u.id})">
+        <div class="between" style="gap:8px">
+          <div class="row" style="gap:9px;min-width:0;flex:1">
+            ${renderAvatarHtml(u, 38, true)}
+            <div style="min-width:0">
+              <div class="row" style="gap:5px;flex-wrap:wrap;align-items:center">
+                <b>@${esc(u.login)}</b>
+                ${renderRoleBadgeHtml(u, true)}
+                ${hasFc && !u.isAdmin ? '<span class="badge b-cyan">Обход ТР</span>' : ''}
+                ${cpCnt > 0 && !u.isAdmin ? `<span class="badge">+${cpCnt} прав</span>` : ''}
+                ${u.isBanned ? '<span class="badge b-red">БАН</span>' : ''}
+              </div>
+              <div class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.firstName||u.fullName)}${u.tgUsername?' • @'+esc(u.tgUsername):''} • #${u.id}</div>
+            </div>
+          </div>
+          <div class="row" style="gap:6px;flex-shrink:0">
+            <b style="color:var(--gold)">${fmtStars(u.stars)} ⭐</b>
+            ${ic('arrowR',15)}
+          </div>
+        </div>
+        <div class="between" style="font-size:11px;padding-top:5px;border-top:1px dashed var(--border);gap:8px;flex-wrap:wrap">
+          <span style="color:${u.online?'#00E676':'var(--txt2)'}">Mini App: <b>${u.online?'В сети':esc(fmtRelTime(u.lastSeenAt))}</b></span>
+          <span class="muted">TG бот: <b>${u.tgLastSeenAt ? esc(fmtRelTime(u.tgLastSeenAt)) : '—'}</b></span>
+          <span class="muted">Пополн: ${fmtDec(ust.topupRub||0, 0)} ₽ • Игр: ${Number(ust.gamesCount||0)}</span>
+        </div>
+      </div>`;
+    }).join('')}
   `);
 }
 async function searchAdmUsers(){ const q=document.getElementById('admUserQ').value; const r=await api('/api/mini-admin/users?q='+encodeURIComponent(q)); S.adminUsers=r.users||[]; render(); }
-async function openAdmAudit(uid){ const r=await api(`/api/mini-admin/users/${uid}/audit`); S.adminSelectedUser=r.user; S.adminAuditData=r; S.adminAuditTab='info'; render(); }
+async function openAdmAudit(uid){
+  const r=await api(`/api/mini-admin/users/${uid}/audit`);
+  S.adminSelectedUser=r.user; S.adminAuditData=r;
+  window._admPermDraftUid = r.user ? r.user.id : 0;
+  window._admPermDraft = JSON.parse(JSON.stringify((r.user && r.user.permissions) || {}));
+  if (!S.adminAuditTab || !['info','perms','inv','openings','games','wds','warns','chg','net','pay'].includes(S.adminAuditTab)) S.adminAuditTab='info';
+  render();
+}
 async function admUserAct(uid, body){ try{ const r=await api(`/api/mini-admin/users/${uid}/action`,{method:'POST',body:JSON.stringify(body)}); S.adminSelectedUser=r.user; toast('Выполнено'); openAdmAudit(uid); }catch(e){ toast(e.message,'err'); } }
 function admWarnPrompt(uid){ const r=prompt('Причина предупреждения:'); if(r) admUserAct(uid,{action:'warn',reason:r}); }
 function admBanPrompt(uid){ const h=prompt('Часов бана (0 = навсегда):','24'); if(h!==null){ const r=prompt('Причина бана:','Нарушение правил')||'Нарушение правил'; admUserAct(uid,{action:'ban',hours:Number(h),reason:r}); } }
@@ -15219,6 +15906,7 @@ function renderAdminSpecialSub(stage){
   stage.innerHTML = adminSubShell('Спец. действия', `
     <div class="gcard col" style="gap:8px">
       <label class="between"><span>Технические работы</span>${renderToggleHtml(`onchange="updSys({maintenanceEnabled:this.checked})"`, st.maintenanceEnabled)}</label>
+      <label class="between"><span>Пропускать модераторов при тех. работах</span>${renderToggleHtml(`onchange="updSys({maintenanceAllowModerators:this.checked})"`, st.maintenanceAllowModerators)}</label>
       <label class="between"><span>Принудительно отключить Жидкое стекло</span>${renderToggleHtml(`onchange="updSys({forceDisableGlassMiniApp:this.checked})"`, st.forceDisableGlassMiniApp)}</label>
       <label class="between"><span>Отключить вход по Telegram</span>${renderToggleHtml(`onchange="updSys({tgAuthDisabledMiniApp:this.checked})"`, st.tgAuthDisabledMiniApp)}</label>
       <label class="between"><span>Отключить оплату Telegram Stars</span>${renderToggleHtml(`onchange="updSys({payStarsDisabledTg:this.checked})"`, st.payStarsDisabledTg)}</label>
@@ -15313,7 +16001,7 @@ function render(){
     return renderBlockedGate('ban');
   }
   const st = S.settings || {};
-  const privBypass = S.user.isAdmin || (S.user.isModerator && st.maintenanceAllowModerators) || (st.maintenanceAllowFastConnect && S.user.permissions?.fastConnect);
+  const privBypass = S.user.isAdmin || (S.user.isModerator && st.maintenanceAllowModerators) || !!(S.user.permissions?.fastConnect || S.user.permissions?.canBypassMaintenance);
   if (st.maintenanceEnabled && !privBypass){
     const fab = document.getElementById('layoutEditFab'); if (fab) fab.remove();
     return renderBlockedGate('maint');
