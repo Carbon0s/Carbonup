@@ -1314,7 +1314,8 @@ def init_db() -> None:
                 rarity TEXT NOT NULL DEFAULT 'COMMON',
                 stars_value DOUBLE PRECISION NOT NULL DEFAULT 15.0,
                 prem_days INTEGER NOT NULL DEFAULT 0,
-                weight INTEGER NOT NULL DEFAULT 100,
+                weight DOUBLE PRECISION NOT NULL DEFAULT 100,
+                drop_disabled BOOLEAN NOT NULL DEFAULT FALSE,
                 image_url TEXT NOT NULL DEFAULT ''
             );
 
@@ -1648,8 +1649,11 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS upgrader_penalty_pct DOUBLE PRECISION NOT NULL DEFAULT 20.0;
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS fake_feed_config_json TEXT NOT NULL DEFAULT '{}';
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS economy_backup_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS referral_commission_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
             ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS price_discount_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
             ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS badge_color TEXT NOT NULL DEFAULT '#FFC107';
+            ALTER TABLE carbonup_case_prizes ALTER COLUMN weight TYPE DOUBLE PRECISION USING weight::double precision;
+            ALTER TABLE carbonup_case_prizes ADD COLUMN IF NOT EXISTS drop_disabled BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_user_inventory ADD COLUMN IF NOT EXISTS locked_stars DOUBLE PRECISION NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_user_inventory ADD COLUMN IF NOT EXISTS unlock_at_ms BIGINT NOT NULL DEFAULT 0;
             ALTER TABLE carbonup_withdrawals ADD COLUMN IF NOT EXISTS auto_tx_ref TEXT NOT NULL DEFAULT '';
@@ -1670,6 +1674,7 @@ def init_db() -> None:
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS win_hold_buckets_json TEXT NOT NULL DEFAULT '[]';
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS smart_user_budget_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
             ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS smart_target_stars DOUBLE PRECISION NOT NULL DEFAULT 0.0;
+            ALTER TABLE carbonup_profiles ADD COLUMN IF NOT EXISTS ref_reg_bonus_paid BOOLEAN NOT NULL DEFAULT FALSE;
 
             UPDATE carbonup_system_config
             SET gram_rub_rate = 0.45
@@ -2196,6 +2201,8 @@ def get_cases_cached(cur) -> tuple[list[dict[str, Any]], dict[int, list[dict[str
         p_copy = dict(p)
         p_copy["stars_value"] = eff_stars
         p_copy["market_stars"] = market_stars
+        p_copy["weight"] = max(0.000001, float(p.get("weight") if p.get("weight") is not None else 100.0))
+        p_copy["drop_disabled"] = bool(p.get("drop_disabled", False))
         raw_by_case.setdefault(cid, []).append(p_copy)
         ser_by_case.setdefault(cid, []).append({
             "id": int(p["id"]), "caseId": cid, "prizeType": ptype,
@@ -2203,7 +2210,9 @@ def get_cases_cached(cur) -> tuple[list[dict[str, Any]], dict[int, list[dict[str
             "starsValue": eff_stars, "marketStars": market_stars,
             "priceDiscountPct": disc if ptype in ("NFT_GIFT", "REGULAR_GIFT") else 0.0,
             "premDays": int(p.get("prem_days") or 0),
-            "weight": int(p.get("weight") or 100), "imageUrl": p.get("image_url") or "/api/gift-art/stars_pack",
+            "weight": max(0.000001, float(p.get("weight") if p.get("weight") is not None else 100.0)),
+            "dropDisabled": bool(p.get("drop_disabled", False)),
+            "imageUrl": p.get("image_url") or "/api/gift-art/stars_pack",
         })
     for cid_k in ser_by_case:
         ser_by_case[cid_k].sort(key=lambda x: (float(x["starsValue"]), int(x["id"])))
@@ -2491,6 +2500,7 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "smartHouseMarginPct": round(float(row.get("smart_house_margin_pct") or 25.0), 2),
         "smartPoolStars": floor_quarter(row.get("smart_pool_stars") or 0.0),
         "smartBaitChancePct": round(float(row.get("smart_bait_chance_pct") or 20.0), 2),
+        "referralCommissionPct": round(float(row.get("referral_commission_pct") if row.get("referral_commission_pct") is not None else 15.0), 2),
         "autoWithdrawalsEnabled": bool(row.get("auto_withdrawals_flag", False)),
         "giftPricesUpdatedAt": gm_upd,
         "giftMarketStars": {k: floor_quarter(v) for k, v in LIVE_GIFT_MARKET_STARS.items()},
@@ -2954,7 +2964,24 @@ def apply_economy_net(cur, inflow: float, outflow: float, source_type: str = "GA
 
 
 def apply_economy_inflow(cur, stars_amount: float, source_type: str = "TOPUP", user_id: Optional[int] = None, note: str = "") -> None:
-    apply_economy_net(cur, stars_amount, 0.0, source_type, user_id, note)
+    amt = max(0.0, float(stars_amount or 0.0))
+    if amt <= 0:
+        return
+    apply_economy_net(cur, amt, 0.0, source_type, user_id, note)
+    try:
+        sc = get_sys_config(cur)
+        if bool(sc.get("smart_economy_flag", True)):
+            margin_pct = _effective_smart_margin_pct(sc)
+            ret_frac = (100.0 - margin_pct) / 100.0
+            pool_seed = round(amt * ret_frac * 0.25, 2)
+            if pool_seed > 0.0:
+                cur.execute(
+                    "UPDATE carbonup_system_config SET smart_pool_stars = COALESCE(smart_pool_stars, 0) + %s WHERE cfg_uid = 1",
+                    (pool_seed,),
+                )
+                _bump_cached_economy(0.0, 0.0, pool_seed)
+    except Exception:
+        pass
 
 
 def apply_economy_outflow(cur, stars_amount: float, source_type: str = "WITHDRAW", user_id: Optional[int] = None, note: str = "") -> None:
@@ -3092,7 +3119,7 @@ def smart_compute_game_adjust(
             net_p = float(u_row.get("net_profit_stars") or 0.0)
             debt = float(u_row.get("bait_debt_stars") or 0.0)
             user_budget = max(0.0, float(u_row.get("smart_user_budget_stars") or 0.0))
-            bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
+            auto_bait_chance = max(45.0, min(88.0, 80.0 + boost_pct * 0.16))
 
             # Strictly lock big multipliers (>2x) unless funded by this user's own (100 - margin)% loss budget
             if mult_f > 2.001:
@@ -3114,17 +3141,18 @@ def smart_compute_game_adjust(
                 else:
                     p *= max(0.38, 0.80 - 0.08 * profit_ratio)
             elif mult_f <= 2.001:
-                # Zero bait above x2.0; for <=x2.0 bait only fires within this user's realized loss budget
-                if net_p < -bet_f * 2.0 and user_budget >= pot_win:
-                    p *= 1.15
+                # Zero bait above x2.0; automatic ~80% comeback within realized loss budget when player is down
+                if net_p < -bet_f * 1.5 and user_budget >= pot_win:
+                    p *= 1.18
                 if (
                     allow_bait
                     and mult_f <= 2.001
                     and float(base_prob) >= 0.25
+                    and net_p < -bet_f * 0.5
                     and user_budget >= pot_win - 0.01
-                    and (secrets.randbelow(1000) / 10.0) < bait_chance
+                    and (secrets.randbelow(1000) / 10.0) < auto_bait_chance
                 ):
-                    p = min(0.84, max(p, float(base_prob) * 1.22))
+                    p = min(0.84, max(p, float(base_prob) * 1.25))
                     bait_excess = round(max(0.0, pot_win - bet_f), 2)
     return max(0.0001, min(0.92, p)), bait_excess
 
@@ -3138,7 +3166,7 @@ def _compute_case_weights(
 ) -> tuple[list[float], bool]:
     """Computes economy-governed drop weights so a case respects house edge,
     per-user loss budget, effective reserve (net of held inventory),
-    and mathematical EV/RTP cap without letting ultra-expensive jackpots crush mid-tier drops."""
+    drop_disabled exclusion, and mathematical EV/RTP cap."""
     c_price = max(0.25, float(case_price or 0.25))
     reserve = get_effective_economy_reserve(sys_cfg)
     min_res = max(0.0, float(sys_cfg.get("min_reserve_stars") or 250.0))
@@ -3158,9 +3186,7 @@ def _compute_case_weights(
     net_p = float((u_row or {}).get("net_profit_stars") or 0.0) if u_row else 0.0
     debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
     user_budget = max(0.0, float((u_row or {}).get("smart_user_budget_stars") or 0.0)) if u_row else 0.0
-    bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
     batch_hits = int(sys_cfg.get("_batch_big_hits") or 0)
-    batch_qty = max(1, int(sys_cfg.get("_batch_qty") or 1))
     profitable_cap = max(c_price * 1.02, c_price + 0.25)
     eff_edge = (
         _effective_smart_margin_pct(sys_cfg)
@@ -3168,34 +3194,37 @@ def _compute_case_weights(
         else min(75.0, max(1.0, house_edge + max(0.0, -lucky_boost) * 0.65 - max(0.0, lucky_boost) * 0.25))
     )
     return_frac = (100.0 - eff_edge) / 100.0
+    real_loss = max(0.0, -net_p) if u_row is not None else 0.0
     loss_hook_allowance = (
-        min(max(0.0, -net_p) * return_frac * 0.85, max(0.0, -net_p) * 0.68)
-        if (u_row is not None and net_p < -c_price * 1.5)
+        min(real_loss * return_frac * 0.90, real_loss * 0.80)
+        if (u_row is not None and real_loss >= c_price * 0.25)
         else 0.0
     )
     hook_cap = max(user_budget, loss_hook_allowance)
     if reserve < min_res:
         hook_cap = min(hook_cap, c_price * 0.6)
 
-    boost_bait_mult = max(0.25, 1.0 + lucky_boost / 55.0) if lucky_boost < 0 else min(1.5, 1.0 + lucky_boost / 80.0)
-    budget_steps = min(3.0, max(0.0, (hook_cap / max(1.0, c_price)) - 1.0)) if hook_cap > 0.0 else 0.0
+    auto_bait_chance = max(45.0, min(88.0, 80.0 + lucky_boost * 0.16))
     eff_bait_chance = (
-        min(40.0, (bait_chance + budget_steps * 4.0) * boost_bait_mult) / (batch_qty ** 0.25)
-        if (hook_cap > 0.0 and debt <= 1.0 and batch_hits == 0)
+        auto_bait_chance
+        if (
+            smart_on
+            and u_row is not None
+            and debt <= 1.0
+            and batch_hits == 0
+            and hook_cap >= max(0.5, c_price * 0.15)
+            and (real_loss >= c_price * 0.25 or user_budget >= c_price * 0.35)
+        )
         else 0.0
     )
     bait_trigger = bool(
         apply_bait
-        and smart_on
-        and u_row is not None
-        and debt <= 1.0
-        and batch_hits == 0
-        and hook_cap > 0.0
+        and eff_bait_chance > 0.0
         and (secrets.randbelow(1000) / 10.0) < eff_bait_chance
     )
 
     target_rtp = max(0.25, min(0.92, 1.0 - eff_edge / 100.0))
-    # Reserve headroom for hooks when smart economy is active so combined Base + Hooks hits eff_edge
+    # Reserve headroom for automatic margin-governed comebacks
     if smart_on and apply_bait is False:
         target_rtp = max(0.28, target_rtp * 0.88)
 
@@ -3216,20 +3245,27 @@ def _compute_case_weights(
     target_ev = c_price * target_rtp
 
     vals = [max(0.0, float(p.get("stars_value") or 0.0)) for p in prizes]
-    min_val = min(vals) if vals else 0.0
+    active_candidate_vals = [v for p, v in zip(prizes, vals) if not p.get("drop_disabled")]
+    min_val = min(active_candidate_vals) if active_candidate_vals else (min(vals) if vals else 0.0)
     batch_allow = max(0.0, float(sys_cfg.get("_batch_budget_allow") or 0.0))
     eff_allow_cap = max(user_budget, batch_allow)
-    has_small_or_affordable = any(v <= profitable_cap or (v - c_price) <= eff_allow_cap + 0.01 for v in vals)
+    has_small_or_affordable = any(
+        (not p.get("drop_disabled")) and (v <= profitable_cap or (v - c_price) <= eff_allow_cap + 0.01)
+        for p, v in zip(prizes, vals)
+    )
 
     weights: list[float] = []
     for p, val in zip(prizes, vals):
+        if p.get("drop_disabled"):
+            weights.append(0.0)
+            continue
         profit_need = max(0.0, val - c_price)
         if smart_on and u_row is not None and val > profitable_cap and profit_need > eff_allow_cap + 0.01:
             if has_small_or_affordable or val > min_val * 1.05:
                 weights.append(0.0)
                 continue
 
-        w = max(1.0, float(p.get("weight") or 100))
+        w = max(0.000001, float(p.get("weight") if p.get("weight") is not None else 100.0))
         rank = rank_by_id.get(id(p), 0)
         rank_ratio = (rank / max(1, n_p - 1)) if n_p > 1 else 1.0
         if lucky_boost < 0:
@@ -3238,30 +3274,30 @@ def _compute_case_weights(
             w *= 1.0 + (lucky_boost / 100.0) * (0.20 + 0.80 * rank_ratio)
 
         if batch_hits > 0 and val > profitable_cap:
-            w = max(0.0001, w * (0.04 ** batch_hits))
+            w = max(1e-9, w * (0.04 ** batch_hits))
 
         if val > strict_cap and reserve < (min_res + val * 1.25):
             over_r = max(0.0005, strict_cap / max(1.0, val))
-            w = max(0.00005, w * min(0.03, (over_r ** 1.8) * 0.08))
+            w = max(1e-9, w * min(0.03, (over_r ** 1.8) * 0.08))
         elif val > c_price * 2.5:
-            w = max(0.001, w * max(0.10, 1.0 - (house_edge / 100.0) * 1.4))
+            w = max(1e-9, w * max(0.10, 1.0 - (house_edge / 100.0) * 1.4))
 
         if smart_on:
             if profit_need > smart_pool + max(c_price * 0.5, 5.0) and val > c_price * 1.6 and (u_row is None or profit_need > eff_allow_cap + 0.01):
                 pool_r = max(0.001, smart_pool / max(1.0, profit_need))
                 if val >= c_price * 5.0:
-                    w = max(0.0001, w * min(0.08, pool_r * 0.20))
+                    w = max(1e-9, w * min(0.08, pool_r * 0.20))
                 else:
-                    w = max(0.001, w * min(0.40, pool_r * 0.65))
+                    w = max(1e-9, w * min(0.40, pool_r * 0.65))
             if u_row is not None:
                 if debt > 1.0 and val > profitable_cap:
-                    w = max(0.00005, w * 0.05)
+                    w = max(1e-9, w * 0.05)
                 elif bait_trigger and val > profitable_cap and profit_need <= hook_cap + 0.01:
                     w *= 2.4
                 elif net_p > c_price * 2.5 and val > c_price * 1.4:
                     cut = max(0.15, 0.55 - min(0.35, net_p / max(1.0, c_price * 15.0)))
-                    w = max(0.001, w * cut)
-        weights.append(max(0.00001, w))
+                    w = max(1e-9, w * cut)
+        weights.append(max(1e-9, w))
 
     # Hard Mathematical EV / RTP Cap over active non-zero weights (protecting mid-tier drops from ultra-rare jackpots)
     active_vals = [v for v, w in zip(vals, weights) if w > 0.0]
@@ -3286,7 +3322,7 @@ def _compute_case_weights(
 
             def _ev_at(k_scale: float) -> tuple[float, list[float]]:
                 ks = [
-                    0.0 if w <= 0.0 else (w if v <= target_ev else max(1e-9, w * (k_scale ** ex)))
+                    0.0 if w <= 0.0 else (w if v <= target_ev else max(1e-11, w * (k_scale ** ex)))
                     for w, v, ex in zip(weights, vals, expos)
                 ]
                 sw = sum(ks)
@@ -3341,15 +3377,15 @@ def select_case_batch_with_economy(
     sys_cfg: dict[str, Any],
     u_row: Optional[dict[str, Any]] = None,
 ) -> tuple[list[dict[str, Any]], float, float]:
-    """Selects a complete batch of `qty` (1..6) prizes treating the entire multi-open
-    as ONE combined opening.
-    - Smart Hook half-ignores strict base RTP so accumulated losses trigger satisfying
-      wins (single item on x1, or multi-drop winning combo > total_cost on x2..x6),
-      while ultra-expensive chase jackpots remain strictly gated.
-    - Normal non-hook multi-opens obey house target RTP with natural drop variety.
-    Returns (chosen_prizes_list, bait_debt_added, new_target_stars)."""
+    """Selects a complete batch of `qty` (1..6) prizes strictly from drop-enabled items,
+    governed solely by house margin: ~80% chance to trigger a margin-backed comeback drop
+    when player is in deficit (~20% natural continued variance), followed by debt cooldown."""
     if not prizes:
         raise ValueError("Case has no prizes")
+    playable = [p for p in prizes if not p.get("drop_disabled")]
+    if not playable:
+        playable = [min(prizes, key=lambda x: float(x.get("stars_value") or 0.0))]
+
     q = max(1, min(6, int(qty or 1)))
     c_price = max(0.25, float(case_price or 0.25))
     total_cost = round(c_price * q, 4)
@@ -3368,14 +3404,12 @@ def select_case_batch_with_economy(
     saved_target = max(0.0, float((u_row or {}).get("smart_target_stars") or 0.0)) if u_row else 0.0
     debt = float((u_row or {}).get("bait_debt_stars") or 0.0) if u_row else 0.0
     net_p = float((u_row or {}).get("net_profit_stars") or 0.0) if u_row else 0.0
-    bait_chance = max(0.0, min(80.0, float(sys_cfg.get("smart_bait_chance_pct") or 20.0)))
 
-    # Hook allowance: personal (100-margin)% loss budget OR (half-ignoring strict RTP)
-    # up to 70% of player's realized net deficit when they are genuinely in the red.
+    # Automatic house-margin comeback allowance: up to (100 - margin)% of realized losses (capped at 80%)
     real_loss = max(0.0, -net_p) if u_row is not None else 0.0
     loss_hook_cap = (
-        min(real_loss * return_frac * 0.85, real_loss * 0.68)
-        if (u_row is not None and net_p < -c_price * 1.5)
+        min(real_loss * return_frac * 0.90, real_loss * 0.80)
+        if (u_row is not None and real_loss >= c_price * 0.25)
         else 0.0
     )
     hook_cap = max(user_budget, loss_hook_cap)
@@ -3384,16 +3418,21 @@ def select_case_batch_with_economy(
     elif hook_cap > batch_strict_cap and hook_cap > user_budget:
         hook_cap = max(user_budget, batch_strict_cap)
 
-    p_vals = [(p, max(0.0, float(p.get("stars_value") or 0.0))) for p in prizes]
+    p_vals = [(p, max(0.0, float(p.get("stars_value") or 0.0))) for p in playable]
     sorted_pv = sorted(p_vals, key=lambda t: t[1])
     min_p, min_val = sorted_pv[0]
 
-    # Gentle scaling with qty so x2..x6 does not kill hook frequency
-    boost_bait_mult = max(0.25, 1.0 + lucky_boost / 55.0) if lucky_boost < 0 else min(1.5, 1.0 + lucky_boost / 80.0)
-    budget_steps = min(3.0, max(0.0, (hook_cap / max(1.0, total_cost)) - 0.3)) if hook_cap > 0.0 else 0.0
+    # Automatic ~80% chance to grant a comeback within house margin when player is down; ~20% stays unlucky
+    auto_bait_chance = max(45.0, min(88.0, 80.0 + lucky_boost * 0.16))
     eff_bait_chance = (
-        min(42.0, (bait_chance + budget_steps * 4.5) * boost_bait_mult) / (q ** 0.15)
-        if (smart_on and u_row is not None and debt <= 1.0 and hook_cap > 0.0)
+        auto_bait_chance
+        if (
+            smart_on
+            and u_row is not None
+            and debt <= 1.0
+            and hook_cap >= max(0.5, total_cost * 0.12)
+            and (real_loss >= c_price * 0.25 or user_budget >= total_cost * 0.25)
+        )
         else 0.0
     )
 
@@ -3401,11 +3440,10 @@ def select_case_batch_with_economy(
     if q == 1:
         if smart_on and u_row is not None:
             big_prizes = [(p, v) for p, v in p_vals if v > profitable_unit_cap]
-            # Ultra-expensive jackpots (> user_budget + 10x case_price or > hook_cap) stay gated
             max_hook_val = c_price + hook_cap
             affordable = [
                 (p, v) for p, v in big_prizes
-                if (v - c_price) <= hook_cap + 0.01 and v <= max(c_price + user_budget, c_price * 10.0)
+                if (v - c_price) <= hook_cap + 0.01
             ]
             unaffordable = sorted([(p, v) for p, v in big_prizes if (p, v) not in affordable], key=lambda t: t[1])
 
@@ -3414,7 +3452,7 @@ def select_case_batch_with_economy(
                 if matching:
                     matching.sort(key=lambda t: abs(t[1] - saved_target))
                     chosen_p, chosen_val = matching[0]
-                    hook_cd = round(max(c_price * 4.0, (chosen_val - c_price) * 2.2), 2)
+                    hook_cd = round(max(c_price * 2.5, (chosen_val - c_price) * (1.25 + eff_margin / 50.0)), 2)
                     return [chosen_p], hook_cd, 0.0
 
             if debt <= 1.0 and eff_bait_chance > 0.0 and (secrets.randbelow(1000) / 10.0) < eff_bait_chance:
@@ -3423,16 +3461,16 @@ def select_case_batch_with_economy(
                     cand = high_band if high_band else affordable
                     pref_exp = 0.70 if lucky_boost < 0 else 1.15
                     cand_w = [
-                        max(1.0, float(p.get("weight") or 10.0)) * ((max(0.25, v - c_price) / max(1.0, max_hook_val - c_price)) ** pref_exp)
+                        max(0.000001, float(p.get("weight") if p.get("weight") is not None else 10.0))
+                        * ((max(0.25, v - c_price) / max(1.0, max_hook_val - c_price)) ** pref_exp)
                         for p, v in cand
                     ]
                     chosen_p, chosen_val = _weighted_pick(cand, cand_w)
                     max_case_val = max((v for _, v in big_prizes), default=0.0)
                     new_t = 0.0 if (saved_target <= 0.0 or chosen_val >= saved_target * 0.78 or saved_target > max_case_val * 1.35) else saved_target
-                    hook_cd = round(max(c_price * 4.0, (chosen_val - c_price) * 2.2), 2)
+                    hook_cd = round(max(c_price * 2.5, (chosen_val - c_price) * (1.25 + eff_margin / 50.0)), 2)
                     return [chosen_p], hook_cd, new_t
                 elif unaffordable and saved_target <= 0.0 and hook_cap >= min(c_price * 0.5, 5.0):
-                    # Only remember achievable targets within ~8x case_price unless user_budget is huge
                     near_t = [t for t in unaffordable if t[1] <= max(user_budget + c_price, c_price * 8.0)]
                     if near_t:
                         saved_target = round(near_t[0][1], 4)
@@ -3440,27 +3478,26 @@ def select_case_batch_with_economy(
         sc_single = dict(sys_cfg)
         sc_single["_batch_qty"] = 1
         sc_single["_batch_big_hits"] = 0
-        weights, bait_trigger = _compute_case_weights(prizes, c_price, sc_single, u_row, apply_bait=False)
-        chosen = _weighted_pick(prizes, weights) if sum(weights) > 0.0 else min_p
+        weights, bait_trigger = _compute_case_weights(playable, c_price, sc_single, u_row, apply_bait=False)
+        chosen = _weighted_pick(playable, weights) if sum(weights) > 0.0 else min_p
         chosen_val = float(chosen.get("stars_value") or 0.0)
         profit_taken = max(0.0, chosen_val - c_price)
         next_t = 0.0 if (saved_target > 0.0 and chosen_val > profitable_unit_cap and chosen_val >= saved_target * 0.78) else saved_target
-        bait_excess = round(max(c_price * 2.5, profit_taken * 1.8), 2) if (chosen_val > profitable_unit_cap and (bait_trigger or profit_taken > user_budget + 0.01)) else 0.0
+        bait_excess = round(max(c_price * 2.0, profit_taken * (1.25 + eff_margin / 50.0)), 2) if (chosen_val > profitable_unit_cap and (bait_trigger or profit_taken > user_budget + 0.01)) else 0.0
         return [chosen], bait_excess, next_t
 
     # 2) Multi-opening (qty == 2..6): ONE combined batch opening
-    # Ultra-expensive chase threshold: strictly blocked from hooks unless user_budget alone pays for it
     max_hook_total = total_cost + hook_cap
     max_single_hook_val = max(
-        user_budget + c_price,
-        min(max_hook_total, total_cost * 2.4, c_price * 10.0),
+        c_price + hook_cap,
+        min(max_hook_total, total_cost * 2.4),
     )
 
     hook_fired = bool(
         smart_on
         and u_row is not None
         and debt <= 1.0
-        and hook_cap >= max(c_price * 0.45, total_cost * 0.12)
+        and hook_cap >= max(0.5, total_cost * 0.12)
         and eff_bait_chance > 0.0
         and (secrets.randbelow(1000) / 10.0) < eff_bait_chance
     )
@@ -3473,9 +3510,9 @@ def select_case_batch_with_economy(
         mid_pv = [(p, v) for p, v in allowed_pv if v > min_val * 1.05]
         low_pv = [(p, v) for p, v in allowed_pv if v <= profitable_unit_cap] or allowed_pv[:1]
 
-        min_win_sum = max(total_cost * 1.12, total_cost + max(0.5, c_price * 0.45))
-        max_win_sum = max(min_win_sum, min(max_hook_total + c_price * 0.25, total_cost * 2.35))
-        frac = 0.30 + (secrets.randbelow(550) / 1000.0)
+        min_win_sum = max(total_cost * 1.10, total_cost + max(0.5, c_price * 0.35))
+        max_win_sum = max(min_win_sum, min(max_hook_total + c_price * 0.25, total_cost * 1.75))
+        frac = 0.25 + (secrets.randbelow(550) / 1000.0)
         target_sum = min_win_sum + (max_win_sum - min_win_sum) * frac
 
         candidates: list[tuple[float, list[dict[str, Any]], float]] = []
@@ -3488,12 +3525,11 @@ def select_case_batch_with_economy(
             n_good = min(q, max(2, 1 + secrets.randbelow(max(1, target_good_slots)))) if good_pv else 0
             for _g in range(n_good):
                 pool_g = good_pv if good_pv else (mid_pv or allowed_pv)
-                # Keep running sum within max_win_sum + room for min_val in remaining slots
                 rem_after = q - len(pick_items) - 1
                 room = max_win_sum - sum(pick_vals) - rem_after * min_val
                 fit_g = [(p, v) for p, v in pool_g if v <= max(min_val, room)]
                 src_g = fit_g if fit_g else (mid_pv or low_pv)
-                gw = [max(1.0, float(p.get("weight") or 10.0)) ** 0.5 for p, _ in src_g]
+                gw = [max(0.000001, float(p.get("weight") if p.get("weight") is not None else 10.0)) ** 0.5 for p, _ in src_g]
                 cp, cv = _weighted_pick(src_g, gw)
                 pick_items.append(cp)
                 pick_vals.append(cv)
@@ -3514,12 +3550,11 @@ def select_case_batch_with_economy(
 
             s_tot = sum(pick_vals)
             good_cnt = sum(1 for v in pick_vals if v > min_val * 1.08)
-            in_profit = s_tot >= total_cost * 1.06
+            in_profit = s_tot >= total_cost * 1.05
             within_cap = s_tot <= max_hook_total + c_price * 0.40
-            # Score balances true batch profit, multiple good drops, and proximity to target_sum
             score = abs(s_tot - target_sum)
             if not in_profit:
-                score += 10000.0 + (total_cost * 1.06 - s_tot) * 50.0
+                score += 10000.0 + (total_cost * 1.05 - s_tot) * 50.0
             if not within_cap:
                 score += 5000.0 + (s_tot - max_hook_total) * 20.0
             if good_cnt < 2 and len(mid_pv) > 0:
@@ -3529,14 +3564,13 @@ def select_case_batch_with_economy(
         candidates.sort(key=lambda t: t[0])
         valid = [c for c in candidates if c[2] >= total_cost * 1.05 and c[2] <= max_hook_total + c_price * 0.45]
         if not valid:
-            # Relax within affordability if prizes jump in large steps
             valid = [c for c in candidates if c[2] >= total_cost * 1.02]
         if valid:
             top_pool = valid[:min(4, len(valid))]
             chosen_tuple = top_pool[secrets.randbelow(len(top_pool))]
             batch_items = _shuffle_crypto(chosen_tuple[1])
             actual_sum = chosen_tuple[2]
-            hook_cd = round(max(total_cost * 1.35, max(0.0, actual_sum - total_cost) * 2.2), 2)
+            hook_cd = round(max(total_cost * 1.15, max(0.0, actual_sum - total_cost) * (1.25 + eff_margin / 50.0)), 2)
             return batch_items, hook_cd, 0.0
 
     # 3) Normal non-hook multi-open: simulate combined batch under target_rtp
@@ -3552,18 +3586,15 @@ def select_case_batch_with_economy(
         base_rtp = min(base_rtp, 0.62)
 
     target_batch_ev = total_cost * base_rtp
-    # Max single drop in a non-hook batch: cannot blow past total_cost + user_budget
-    # (allows medium drops inside losing batches like 50 + 18 + 15*4 = 128 < 150!)
     batch_allow_profit = max(user_budget, total_cost * 0.15 if debt <= 1.0 else 0.0)
     sc_norm = dict(sys_cfg)
     sc_norm["_batch_qty"] = q
     sc_norm["_batch_big_hits"] = 0
     sc_norm["_batch_budget_allow"] = batch_allow_profit
-    norm_w, _ = _compute_case_weights(prizes, c_price, sc_norm, u_row, apply_bait=False)
+    norm_w, _ = _compute_case_weights(playable, c_price, sc_norm, u_row, apply_bait=False)
     if sum(norm_w) <= 0.0:
         return [min_p] * q, 0.0, saved_target
 
-    # Build a natural batch whose total does not accidentally exceed batch affordability
     max_norm_sum = total_cost + user_budget if smart_on and u_row is not None else total_cost * 1.8
     if debt > 1.0 or net_p > total_cost * 0.5:
         max_norm_sum = min(max_norm_sum, total_cost * 0.96)
@@ -3581,26 +3612,23 @@ def select_case_batch_with_economy(
             room = max(min_val, max_norm_sum - running - rem_after * min_val)
             slot_w = [
                 w if float(p.get("stars_value") or 0.0) <= room + 0.01 else 0.0
-                for p, w in zip(prizes, norm_w)
+                for p, w in zip(playable, norm_w)
             ]
-            # Softly damp consecutive profitable drops inside a non-hook batch
             if running > target_batch_ev * 0.85:
                 slot_w = [
                     (w * 0.15 if float(p.get("stars_value") or 0.0) > profitable_unit_cap else w)
-                    for p, w in zip(prizes, slot_w)
+                    for p, w in zip(playable, slot_w)
                 ]
-            cp = _weighted_pick(prizes, slot_w) if sum(slot_w) > 0.0 else min_p
+            cp = _weighted_pick(playable, slot_w) if sum(slot_w) > 0.0 else min_p
             cand_list.append(cp)
             running += float(cp.get("stars_value") or 0.0)
 
         if running <= max_norm_sum + 0.01:
-            # Prefer batches that stay close to target_batch_ev on average while keeping natural variance
             d = abs(running - target_batch_ev)
             if not best_batch or d < best_dist:
                 best_batch = cand_list
                 best_sum = running
                 best_dist = d
-            # Early accept first natural roll if it's reasonably below cap
             if running <= total_cost * 0.98 and (secrets.randbelow(100) < 60):
                 best_batch = cand_list
                 best_sum = running
@@ -3612,7 +3640,7 @@ def select_case_batch_with_economy(
 
     best_batch = _shuffle_crypto(best_batch)
     bait_ex = (
-        round(max(total_cost * 1.35, (best_sum - total_cost) * 2.0), 2)
+        round(max(total_cost * 1.25, (best_sum - total_cost) * (1.25 + eff_margin / 50.0)), 2)
         if best_sum > total_cost * 1.05
         else 0.0
     )
@@ -3653,26 +3681,47 @@ def grant_premium_days(cur, uid: int, days: int) -> None:
     cur.execute("UPDATE carbonup_profiles SET vip_flag=TRUE, premium_until_ms=%s WHERE rec_uid=%s", (new_until, uid))
 
 
-def credit_referrer_commission(cur, buyer_uid: int, stars_equiv: float, source_label: str) -> None:
+def credit_referrer_commission(cur, buyer_uid: int, stars_equiv: float, source_label: str, rub_amount: float = 0.0) -> None:
     if stars_equiv <= 0:
         return
-    cur.execute("SELECT referred_by_uid, entry_tag FROM carbonup_profiles WHERE rec_uid=%s", (buyer_uid,))
+    cur.execute("SELECT referred_by_uid, entry_tag, ref_reg_bonus_paid FROM carbonup_profiles WHERE rec_uid=%s", (buyer_uid,))
     row = cur.fetchone()
     if not row or not row.get("referred_by_uid"):
         return
     ref_uid = int(row["referred_by_uid"])
-    bonus = floor_quarter(stars_equiv * 0.15)
-    if bonus <= 0:
+    sc = get_sys_config(cur)
+    comm_pct = max(0.0, min(100.0, float(sc.get("referral_commission_pct") if sc.get("referral_commission_pct") is not None else 15.0)))
+    spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
+    est_rub = float(rub_amount or 0.0) if float(rub_amount or 0.0) > 0 else rub_from_stars(stars_equiv, spr)
+    ts = now_ms()
+
+    comm_bonus = floor_quarter(stars_equiv * (comm_pct / 100.0)) if comm_pct > 0 else 0.0
+    reg_bonus = 0.0
+    if not bool(row.get("ref_reg_bonus_paid")) and est_rub >= 10.0:
+        reg_bonus = floor_quarter(stars_from_rub(5.0, spr))
+        cur.execute("UPDATE carbonup_profiles SET ref_reg_bonus_paid=TRUE WHERE rec_uid=%s", (buyer_uid,))
+
+    total_bonus = floor_quarter(comm_bonus + reg_bonus)
+    if total_bonus <= 0:
         return
     cur.execute(
         "UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, wager_locked_stars=wager_locked_stars+%s, referral_earned_stars=referral_earned_stars+%s WHERE rec_uid=%s",
-        (bonus, bonus, bonus, ref_uid),
+        (total_bonus, total_bonus, total_bonus, ref_uid),
     )
-    cur.execute(
-        """INSERT INTO carbonup_referral_ledger (referrer_uid, referred_uid, event_type, stars_earned, note, created_at)
-        VALUES (%s,%s,%s,%s,%s,%s)""",
-        (ref_uid, buyer_uid, "COMMISSION", bonus, f"15% от {source_label} (@{row['entry_tag']})", now_ms()),
-    )
+    if comm_bonus > 0:
+        pct_lbl = f"{comm_pct:g}"
+        cur.execute(
+            """INSERT INTO carbonup_referral_ledger (referrer_uid, referred_uid, event_type, stars_earned, note, created_at)
+            VALUES (%s,%s,%s,%s,%s,%s)""",
+            (ref_uid, buyer_uid, "COMMISSION", comm_bonus, f"{pct_lbl}% от {source_label} (@{row['entry_tag']})", ts),
+        )
+    if reg_bonus > 0:
+        cur.execute(
+            """INSERT INTO carbonup_referral_ledger (referrer_uid, referred_uid, event_type, stars_earned, note, created_at)
+            VALUES (%s,%s,%s,%s,%s,%s)""",
+            (ref_uid, buyer_uid, "REG_TOPUP_BONUS", reg_bonus, f"Бонус 5 ₽ за пополнение ≥10 ₽ (@{row['entry_tag']})", ts),
+        )
+    apply_economy_inflow(cur, float(total_bonus), "REFERRAL", ref_uid, f"Реф. выплата от @{row['entry_tag']}")
 
 
 def fulfill_order_item(
@@ -3697,7 +3746,7 @@ def fulfill_order_item(
         track_user_daily_activity_stat(cur, uid, topup_rub=est_rub)
         apply_economy_inflow(cur, amt, "TOPUP", uid, source_label)
         cache_del("real_cashflow_stars")
-        credit_referrer_commission(cur, uid, amt, source_label)
+        credit_referrer_commission(cur, uid, amt, source_label, est_rub)
         return f"+{fmt_stars(amt)} ⭐ зачислено на баланс!"
     days = -1 if plan_days < 0 else (30 if plan_days >= 30 else 10)
     grant_premium_days(cur, uid, days)
@@ -3706,7 +3755,7 @@ def fulfill_order_item(
     track_user_daily_activity_stat(cur, uid, topup_rub=est_rub)
     apply_economy_inflow(cur, float(est_stars), "TOPUP_PREM", uid, source_label)
     cache_del("real_cashflow_stars")
-    credit_referrer_commission(cur, uid, float(est_stars), source_label)
+    credit_referrer_commission(cur, uid, float(est_stars), source_label, est_rub)
     return "Premium Навсегда активирован!" if days < 0 else f"Premium на {days} дн. активирован!"
 
 
@@ -4298,15 +4347,15 @@ async def cmd_shop(chat_id: int, tg_id: int) -> None:
     spx = float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR)
     kb = {"inline_keyboard": [
         [
-            {"text": f"50 XTR → {stars_from_xtr(50, spx)} ⭐", "callback_data": "buy_stars_xtr50"},
-            {"text": f"150 XTR → {stars_from_xtr(150, spx)} ⭐", "callback_data": "buy_stars_xtr150"},
+            {"text": f"50 stars → {stars_from_xtr(50, spx)} ⭐", "callback_data": "buy_stars_xtr50"},
+            {"text": f"150 stars → {stars_from_xtr(150, spx)} ⭐", "callback_data": "buy_stars_xtr150"},
         ],
         [
-            {"text": f"500 XTR → {stars_from_xtr(500, spx)} ⭐", "callback_data": "buy_stars_xtr500"},
+            {"text": f"500 stars → {stars_from_xtr(500, spx)} ⭐", "callback_data": "buy_stars_xtr500"},
         ],
         [
-            {"text": f"Premium 10д ({int(sc.get('stars_10d_price') or 50)} XTR)", "callback_data": "buy_stars_prem10"},
-            {"text": f"Premium 30д ({int(sc.get('stars_30d_price') or 100)} XTR)", "callback_data": "buy_stars_prem30"},
+            {"text": f"Premium 10д ({int(sc.get('stars_10d_price') or 50)} stars)", "callback_data": "buy_stars_prem10"},
+            {"text": f"Premium 30д ({int(sc.get('stars_30d_price') or 100)} stars)", "callback_data": "buy_stars_prem30"},
         ],
     ]}
     await tg_send_message(chat_id, "<b>Магазин URBAN GIFTS (Звёздами)</b>\nВыберите пакет для мгновенного зачисления:", kb)
@@ -5033,7 +5082,9 @@ async def api_shop_claim_daily(request: web.Request) -> web.Response:
                     WHERE rec_uid=%s RETURNING {PROFILE_COLS}""",
                     (bonus_q, bonus_q, today, uid),
                 )
-                return _json_ok({"credited": bonus_q, "user": serialize_user(cur, cur.fetchone())})
+                u_after = cur.fetchone()
+                apply_economy_inflow(cur, float(bonus_q), "DAILY_BONUS", uid, "Ежедневный бонус +3")
+                return _json_ok({"credited": bonus_q, "user": serialize_user(cur, u_after)})
 
     return await run_db(_work)
 
@@ -5266,7 +5317,8 @@ def _serialize_prize(p: dict[str, Any]) -> dict[str, Any]:
         "rarity": p.get("rarity") or "COMMON",
         "starsValue": floor_quarter(p.get("stars_value") or 0.0),
         "premDays": int(p.get("prem_days") or 0),
-        "weight": int(p.get("weight") or 100),
+        "weight": max(0.000001, float(p.get("weight") if p.get("weight") is not None else 100.0)),
+        "dropDisabled": bool(p.get("drop_disabled", False)),
         "imageUrl": p.get("image_url") or "/api/gift-art/stars_pack",
     }
 
@@ -5321,6 +5373,9 @@ async def api_cases_open(request: web.Request) -> web.Response:
                 prizes = raw_by_case.get(cid) or []
                 if not prizes:
                     return _json_err("В кейсе пока нет предметов")
+                playable_prizes = [p for p in prizes if not p.get("drop_disabled")]
+                if not playable_prizes:
+                    return _json_err("В кейсе нет доступных для выпадения предметов")
                 ser_map = {p["id"]: p for p in (ser_by_case.get(cid) or [])}
                 unit_price = max(0.25, floor_quarter(c["price_stars"] or 0.0))
                 total_cost = floor_quarter(unit_price * qty)
@@ -5344,7 +5399,7 @@ async def api_cases_open(request: web.Request) -> web.Response:
 
                 win_slot = 20
                 reel_len = 26
-                chosen_batch, bait_total, batch_new_target = select_case_batch_with_economy(prizes, unit_price, qty, sc_sim, u_sim)
+                chosen_batch, bait_total, batch_new_target = select_case_batch_with_economy(playable_prizes, unit_price, qty, sc_sim, u_sim)
                 u_sim["smart_target_stars"] = batch_new_target
 
                 won_list: list[dict[str, Any]] = []
@@ -6724,10 +6779,10 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                 debt = float(u.get("bait_debt_stars") or 0.0)
                 bal = float(u.get("stars_balance") or 0.0)
                 user_budget = max(0.0, float(u.get("smart_user_budget_stars") or 0.0))
-                bait_chance = max(0.0, min(80.0, float(sc.get("smart_bait_chance_pct") or 20.0)))
+                auto_bait_chance = max(45.0, min(88.0, 80.0 + lucky_boost * 0.16))
                 bait_trigger = bool(
-                    smart_on and debt <= 1.0 and user_budget >= bet * 1.2
-                    and (secrets.randbelow(1000) / 10.0) < bait_chance
+                    smart_on and debt <= 1.0 and user_budget >= bet * 1.2 and net_p < -bet * 0.5
+                    and (secrets.randbelow(1000) / 10.0) < auto_bait_chance
                 )
                 max_m = max(sectors) or 1.0
                 weights = []
@@ -7048,8 +7103,8 @@ async def api_game_crash_start(request: web.Request) -> web.Response:
                 net_p = float(u.get("net_profit_stars") or 0.0)
                 bal = float(u.get("stars_balance") or 0.0)
                 user_budget = max(0.0, float(u.get("smart_user_budget_stars") or 0.0))
-                bait_chance = max(0.0, min(80.0, float(sc.get("smart_bait_chance_pct") or 20.0)))
-                bait_trigger = bool(smart_on and debt <= 1.0 and user_budget >= bet * 1.25 and (secrets.randbelow(1000) / 10.0) < bait_chance)
+                auto_bait_chance = max(45.0, min(88.0, 80.0 + boost_pct * 0.16))
+                bait_trigger = bool(smart_on and debt <= 1.0 and user_budget >= bet * 1.25 and net_p < -bet * 0.5 and (secrets.randbelow(1000) / 10.0) < auto_bait_chance)
 
                 u_rand = (secrets.randbelow(999_999) + 1) / 1_000_000.0
                 scale = max(0.45, 1.0 + (boost_pct / 100.0) * 0.7)
@@ -7449,7 +7504,7 @@ async def api_calendar_claim(request: web.Request) -> web.Response:
                         "UPDATE carbonup_profiles SET stars_balance=stars_balance+%s, wager_locked_stars=wager_locked_stars+%s WHERE rec_uid=%s",
                         (sval, sval, uid),
                     )
-                    apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
+                    apply_economy_inflow(cur, sval, "CALENDAR_BONUS", uid, f"Календарь День {step['day']}")
 
                 new_prog = {"claimedStep": next_idx + 1, "lastClaimDate": today}
                 cur.execute(
@@ -7581,15 +7636,23 @@ async def api_ma_user_action(request: web.Request) -> web.Response:
                         (new_bal_t, new_locked_t, json.dumps(buckets_t), target_uid),
                     )
                     tu_fresh = cur.fetchone()
-                    if delta != 0:
+                    if delta > 0:
+                        apply_economy_inflow(
+                            cur,
+                            delta,
+                            "ADMIN_ADJUST",
+                            target_uid,
+                            f"Выдача админом @{u['entry_tag']}",
+                        )
+                    elif delta < 0:
                         log_economy_ledger(
                             cur,
                             "ADMIN_ADJUST",
-                            "OUTFLOW" if delta > 0 else "INFLOW",
+                            "OUTFLOW",
                             abs(delta),
                             0.0,
                             target_uid,
-                            f"{'Выдача' if delta > 0 else 'Списание'} админом @{u['entry_tag']}",
+                            f"Списание админом @{u['entry_tag']}",
                         )
                 elif action == "premium":
                     _require_admin_perm(u, "grantPremium")
@@ -7686,12 +7749,13 @@ async def api_ma_case_save(request: web.Request) -> web.Response:
                     manual_val = floor_quarter(max(0.0, float(p.get("starsValue") or 15.0)))
                     psval = floor_quarter(compute_case_prize_stars(pt, gslug, manual_val, price_disc))
                     pprem = int(p.get("premDays") or 0)
-                    pw = max(1, int(p.get("weight") or 100))
+                    pw = max(0.000001, float(p.get("weight") if p.get("weight") is not None else 100.0))
+                    pdd = bool(p.get("dropDisabled", False))
                     pimg = str(p.get("imageUrl") or "").strip() or (f"/api/gift-art/{gslug}" if gslug else "/api/gift-art/stars_pack")
                     cur.execute(
-                        """INSERT INTO carbonup_case_prizes (case_id, prize_type, gift_slug, title, rarity, stars_value, prem_days, weight, image_url)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                        (cid, pt, gslug, ptitle, prarity, psval, pprem, pw, pimg),
+                        """INSERT INTO carbonup_case_prizes (case_id, prize_type, gift_slug, title, rarity, stars_value, prem_days, weight, drop_disabled, image_url)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                        (cid, pt, gslug, ptitle, prarity, psval, pprem, pw, pdd, pimg),
                     )
                 cache_del("cases_bundle")
                 return _json_ok({"caseId": cid})
@@ -8461,8 +8525,8 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                     updates.append("min_withdraw_ton=%s"); vals.append(max(0.00001, min(100_000.0, float(b["minWithdrawTon"]))))
                 if "smartHouseMarginPct" in b:
                     updates.append("smart_house_margin_pct=%s"); vals.append(max(1.0, min(50.0, float(b["smartHouseMarginPct"]))))
-                if "smartBaitChancePct" in b:
-                    updates.append("smart_bait_chance_pct=%s"); vals.append(max(0.0, min(80.0, float(b["smartBaitChancePct"]))))
+                if "referralCommissionPct" in b and b["referralCommissionPct"] is not None:
+                    updates.append("referral_commission_pct=%s"); vals.append(max(0.0, min(100.0, float(b["referralCommissionPct"]))))
                 if "tonWalletAddress" in b:
                     updates.append("ton_wallet_addr=%s"); vals.append(str(b["tonWalletAddress"] or "").strip())
                 if updates:
@@ -9222,7 +9286,7 @@ async function loadPortal(){
         <div class="card"><div style="color:var(--muted)">Резерв экономики</div><div style="font-size:24px;font-weight:900;color:var(--green)">${s.economyReserve} ⭐</div><div style="color:var(--muted)">Вход ${s.economyTotalIn} / Выход ${s.economyTotalOut}</div></div>
         <div class="card"><div style="color:var(--muted)">Касса (Пополнено − Выведено)</div><div style="font-size:24px;font-weight:900;color:${Number(s.realCashflowDiffStars||0)>=0?'var(--green)':'#EF4444'}">${Number(s.realCashflowDiffStars||0)>=0?'+':''}${Number(s.realCashflowDiffStars||0)} ⭐</div><div style="color:var(--muted)">Пополнено ${s.realTopupStars||0} / Выведено ${s.realWithdrawStars||0}</div></div>
         <div class="card"><div style="color:var(--muted)">Кейсы / Игры</div><div style="font-size:24px;font-weight:900">${k.casesOpened} / ${k.gamesPlayed}</div><div style="color:var(--cyan)">Оборот игр: ${k.gamesVolume} ⭐</div></div>
-        <div class="card"><div style="color:var(--muted)">Ожидают вывода</div><div style="font-size:24px;font-weight:900;color:var(--gold)">${k.pendingWithdrawals}</div><div style="color:var(--muted)">Оплат Stars: ${k.starsPaidCount} (${k.xtrTotal} XTR)</div></div>
+        <div class="card"><div style="color:var(--muted)">Ожидают вывода</div><div style="font-size:24px;font-weight:900;color:var(--gold)">${k.pendingWithdrawals}</div><div style="color:var(--muted)">Оплат Stars: ${k.starsPaidCount} (${k.xtrTotal} stars)</div></div>
       </div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
@@ -9369,10 +9433,12 @@ body.light-theme .slime-txt{color:#0E2870}
 @keyframes slimeDropB{0%,100%{transform:translateY(8px) scale(.8);opacity:.4}45%{transform:translateY(-16px) scale(1.15);opacity:.95}}
 @keyframes slimeTextPulse{0%,100%{opacity:.58}50%{opacity:1}}
 
-#appRoot{position:relative;z-index:2;width:100%;height:100%;display:flex;flex-direction:column;overflow-x:hidden}
-#tabStage{flex:1;display:flex;flex-direction:column;overflow:hidden;width:100%;max-width:100%}
-.screen-scroll{flex:1;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;width:100%;max-width:100%;
-  padding:calc(12px + var(--safe-t)) 14px calc(108px + var(--safe-b)) 14px}
+#appRoot{position:relative;z-index:2;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden}
+#tabStage{flex:1 1 0%;min-height:0;display:flex;flex-direction:column;overflow:hidden;width:100%;max-width:100%}
+.screen-scroll{display:block;flex:1 1 0%;min-height:0;height:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;width:100%;max-width:100%;
+  padding:calc(12px + var(--safe-t)) 14px calc(128px + var(--safe-b)) 14px}
+.screen-scroll > * + *{margin-top:var(--scr-gap,12px)}
+.screen-scroll > *,.ad-split-main > *,.col > .gcard,.col > .game-stage{flex-shrink:0}
 .screen-scroll.with-top-banner{padding-top:calc(94px + var(--safe-t))}
 .screen-scroll.with-settings-header{padding-top:calc(86px + var(--safe-t))}
 .tab-enter .screen-anim{animation:screenIn .28s cubic-bezier(.22,1,.36,1)}
@@ -9427,7 +9493,7 @@ body.light-theme.glass-on .floating-user-banner{background:rgba(255,255,255,.92)
   box-shadow:0 20px 54px rgba(185,28,28,.45);display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;animation:popIn .26s cubic-bezier(.34,1.3,.64,1)}
 
 .gcard{position:relative;border-radius:var(--radius);background:var(--card);border:1px solid var(--border);
-  padding:14px;max-width:100%;contain:layout style;
+  padding:14px;max-width:100%;flex-shrink:0;
   transition:transform .2s cubic-bezier(.34,1.5,.64,1),border-color .22s ease,box-shadow .22s ease,background .22s ease}
 body.glass-on .gcard{background:linear-gradient(155deg,rgba(24,28,38,.86),rgba(11,13,18,.93));
   backdrop-filter:blur(10px) saturate(130%);-webkit-backdrop-filter:blur(10px) saturate(130%);
@@ -9534,7 +9600,7 @@ body.light-theme .bottom-bar{background:rgba(255,255,255,.92);border-color:#CBD5
 .float-plus{position:fixed;font-weight:900;font-size:16px;color:#FFD54F;pointer-events:none;z-index:241;text-shadow:0 2px 10px rgba(0,0,0,.75);animation:floatUp .88s ease-out forwards}
 @keyframes floatUp{0%{transform:translateY(0) scale(.85);opacity:1}100%{transform:translateY(-48px) scale(1.18);opacity:0}}
 
-.modal-backdrop{position:fixed;inset:0;z-index:90;background:rgba(3,4,6,.82);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
+.modal-backdrop{position:fixed;inset:0;z-index:145;background:rgba(3,4,6,.82);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
   display:flex;align-items:flex-end;justify-content:center;animation:fadeIn .22s ease forwards}
 .modal-backdrop.closing{animation:fadeOut .2s ease forwards;pointer-events:none}
 .modal-backdrop.closing .modal-sheet{animation:sheetDown .2s cubic-bezier(.4,0,.2,1) forwards}
@@ -9556,7 +9622,7 @@ body.light-theme .bottom-bar{background:rgba(255,255,255,.92);border-color:#CBD5
 @keyframes popOut{from{transform:scale(1);opacity:1}to{transform:scale(.9);opacity:0}}
 
 .admin-subscreen{display:flex;flex-direction:column;flex:1;min-height:0;border-radius:26px 26px 0 0;background:var(--obsidian);border-top:1px solid var(--border);overflow:hidden;animation:sheetUp .26s cubic-bezier(.22,1,.36,1)}
-.support-fs{position:fixed;inset:0;z-index:115;display:flex;flex-direction:column;padding-top:var(--safe-t);padding-bottom:var(--safe-b);overflow:hidden;color:#F8FAFC;animation:sheetUp .26s cubic-bezier(.22,1,.36,1)}
+.support-fs{position:fixed;inset:0;z-index:155;display:flex;flex-direction:column;padding-top:var(--safe-t);padding-bottom:var(--safe-b);overflow:hidden;color:#F8FAFC;animation:sheetUp .26s cubic-bezier(.22,1,.36,1)}
 .support-aurora{display:none;position:absolute;inset:0;pointer-events:none;z-index:0;overflow:hidden}
 body.glass-on .support-aurora{display:block}
 .support-aurora .sup-orb{position:absolute;border-radius:50%;filter:blur(28px);opacity:.48}
@@ -9621,7 +9687,7 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
 .drop-offer-card{animation:dropPopIn .36s cubic-bezier(.34,1.35,.64,1) both}
 
 /* Games Hub Splash & Mini-Games Rich Atmospheric Stages */
-.games-hero{position:relative;overflow:hidden;border-radius:22px;padding:15px 16px;
+.games-hero{position:relative;overflow:hidden;flex:0 0 auto;width:100%;max-width:100%;height:auto;border-radius:22px;padding:15px 16px;
   background:radial-gradient(circle at 86% 18%,rgba(77,124,255,.28),transparent 54%),radial-gradient(circle at 14% 92%,rgba(22,56,150,.38),transparent 56%),linear-gradient(145deg,#0C1224,#07090E 68%);
   border:1px solid rgba(77,124,255,.42);box-shadow:0 12px 30px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08)}
 .games-hero::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.22;
@@ -9630,14 +9696,16 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
 .games-hero::after{content:"";position:absolute;top:-40%;right:-15%;width:160px;height:160px;border-radius:50%;pointer-events:none;
   background:radial-gradient(circle,rgba(77,124,255,.32),transparent 70%);animation:heroOrb 4.8s ease-in-out infinite}
 @keyframes heroOrb{0%,100%{transform:translate(0,0) scale(1);opacity:.72}50%{transform:translate(-18px,14px) scale(1.16);opacity:1}}
-.game-hub-card{position:relative;overflow:hidden;border-radius:20px;
+.game-hub-card{position:relative;overflow:hidden;min-width:0;max-width:100%;height:auto;border-radius:20px;
   background:radial-gradient(circle at 85% 12%,var(--gc-soft,rgba(77,124,255,.16)),transparent 62%),linear-gradient(155deg,#121622,#090B10);
   border:1px solid var(--gc-border,rgba(77,124,255,.34));box-shadow:0 8px 22px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);
   transition:transform .2s cubic-bezier(.34,1.5,.64,1),border-color .2s,box-shadow .2s}
 .game-hub-card:active{transform:scale(.955);box-shadow:0 4px 14px rgba(10,30,86,.45)}
-.game-stage{position:relative;overflow:hidden;border-radius:22px;padding:14px;border:1px solid rgba(77,124,255,.28);
+.game-stage{position:relative;flex:0 0 auto;width:100%;max-width:100%;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;box-sizing:border-box;min-width:0;border-radius:22px;padding:14px;border:1px solid rgba(77,124,255,.28);
   box-shadow:inset 0 0 40px rgba(0,0,0,.62),0 14px 34px rgba(0,0,0,.5)}
-.game-stage>*{position:relative;z-index:2}
+.game-stage>*{position:relative;z-index:2;max-width:100%;flex-shrink:0}
+.game-stage .chip{min-width:0;max-width:100%;flex-shrink:1}
+.game-stage .btn{min-width:0;max-width:100%}
 .game-bg-crash{background:radial-gradient(circle at 50% 18%,rgba(77,124,255,.26),transparent 58%),radial-gradient(circle at 85% 88%,rgba(22,56,150,.28),transparent 52%),linear-gradient(170deg,#091022,#06080D)}
 .game-bg-crash.crashed-flash{animation:crashShake .42s cubic-bezier(.36,.07,.19,.97) both;box-shadow:inset 0 0 46px rgba(239,68,68,.38),0 14px 34px rgba(239,68,68,.24)}
 @keyframes crashShake{0%,100%{transform:translate3d(0,0,0)}18%{transform:translate3d(-5px,3px,0)}36%{transform:translate3d(5px,-3px,0)}54%{transform:translate3d(-4px,-2px,0)}72%{transform:translate3d(3px,2px,0)}}
@@ -9651,7 +9719,7 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
 
 .mines-progress-bar{height:6px;width:100%;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden;border:1px solid rgba(255,255,255,.06)}
 .mines-progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#163896,#00E676);transition:width .28s cubic-bezier(.34,1.2,.64,1)}
-.mines-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;width:100%;max-width:340px;margin:0 auto}
+.mines-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%;max-width:296px;margin:0 auto}
 .mine-cell{aspect-ratio:1/1;border-radius:14px;background:linear-gradient(155deg,#181F34,#0B0E17);border:1px solid rgba(77,124,255,.24);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 4px 10px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-weight:900;
   transition:transform .22s cubic-bezier(.34,1.4,.64,1),background .2s,box-shadow .2s,border-color .2s}
@@ -9662,7 +9730,7 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
 .mine-cell.bomb{background:radial-gradient(circle at 50% 42%,rgba(239,68,68,.4),rgba(127,29,29,.34));border-color:#EF4444;box-shadow:0 0 18px rgba(239,68,68,.38);animation:bombShake .36s ease}
 @keyframes bombShake{0%,100%{transform:scale(1)}25%{transform:scale(1.1) rotate(-6deg)}55%{transform:scale(.95) rotate(6deg)}}
 
-.coin-stage{perspective:840px;width:144px;height:142px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
+.coin-stage{perspective:840px;width:132px;height:126px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
 .coin-toss-wrap{transform-style:preserve-3d;will-change:transform}
 .coin-toss-wrap.tossing{animation:coinTossArc 1.15s cubic-bezier(.33,.02,.2,1) forwards}
 @keyframes coinTossArc{
@@ -9672,18 +9740,18 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
   88%{transform:translateY(3px) scale(.97)}
   100%{transform:translateY(0) scale(1)}
 }
-.coin-3d{width:110px;height:110px;border-radius:50%;position:relative;transform-style:preserve-3d;transition:transform 1.12s cubic-bezier(.16,.84,.24,1)}
+.coin-3d{width:102px;height:102px;border-radius:50%;position:relative;transform-style:preserve-3d;transition:transform 1.12s cubic-bezier(.16,.84,.24,1)}
 .coin-face{position:absolute;inset:0;border-radius:50%;backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;
   background:radial-gradient(circle at 30% 24%,#FFF7C2,#FFC107 48%,#B45309 92%);border:4px solid #FDE68A;color:#1F1300;font-weight:900;
   box-shadow:inset 0 0 0 4px rgba(180,83,9,.28),0 10px 28px rgba(255,193,7,.36)}
 .coin-face.back{transform:rotateY(180deg);background:radial-gradient(circle at 30% 24%,#4D7CFF,#163896 52%,#050E2E 94%);border-color:#7EA6FF;color:#EEF4FF;
   box-shadow:inset 0 0 0 4px rgba(5,14,46,.38),0 10px 28px rgba(77,124,255,.34)}
-.coin-shadow{width:84px;height:14px;border-radius:50%;background:radial-gradient(circle,rgba(0,0,0,.72),transparent 72%);margin-top:6px;transition:transform .25s ease,opacity .25s ease}
+.coin-shadow{width:80px;height:13px;border-radius:50%;background:radial-gradient(circle,rgba(0,0,0,.72),transparent 72%);margin-top:5px;transition:transform .25s ease,opacity .25s ease}
 .coin-shadow.tossing{animation:coinShadowArc 1.15s cubic-bezier(.33,.02,.2,1) forwards}
 @keyframes coinShadowArc{0%,100%{transform:scale(1);opacity:.78}42%{transform:scale(.52);opacity:.26}}
 
-.dice-stage{perspective:720px;width:128px;height:124px;display:flex;flex-direction:column;align-items:center;justify-content:center}
-.dice-cube{width:92px;height:92px;border-radius:22px;background:linear-gradient(155deg,#1A223B,#090D18);border:2px solid rgba(129,140,248,.68);
+.dice-stage{perspective:720px;width:120px;height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.dice-cube{width:86px;height:86px;border-radius:22px;background:linear-gradient(155deg,#1A223B,#090D18);border:2px solid rgba(129,140,248,.68);
   box-shadow:0 12px 30px rgba(77,124,255,.3),inset 0 2px 0 rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center;
   transition:transform .38s cubic-bezier(.34,1.4,.64,1),border-color .22s,box-shadow .22s}
 .dice-cube.rolling{animation:diceTossSpin .52s cubic-bezier(.45,.05,.55,.95) infinite}
@@ -9694,14 +9762,14 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
   85%{transform:translateY(2px) rotate(342deg) scale(.96)}
   100%{transform:translateY(0) rotate(360deg) scale(1)}
 }
-.dice-shadow{width:76px;height:12px;border-radius:50%;background:radial-gradient(circle,rgba(0,0,0,.75),transparent 72%);margin-top:8px}
+.dice-shadow{width:74px;height:12px;border-radius:50%;background:radial-gradient(circle,rgba(0,0,0,.75),transparent 72%);margin-top:6px}
 
-.wheel-wrap{position:relative;width:258px;height:258px;display:flex;align-items:center;justify-content:center}
+.wheel-wrap{position:relative;width:min(230px,100%);max-width:100%;aspect-ratio:1/1;height:auto;display:flex;align-items:center;justify-content:center}
 .wheel-pointer{position:absolute;top:-8px;left:50%;transform:translateX(-50%);transform-origin:50% 3px;z-index:5;width:0;height:0;
   border-left:11px solid transparent;border-right:11px solid transparent;border-top:22px solid #FFD54F;
   filter:drop-shadow(0 4px 8px rgba(0,0,0,.85));transition:transform .09s cubic-bezier(.22,1,.36,1)}
 .wheel-pointer.kick{transform:translateX(-50%) rotate(-26deg)}
-.wheel-rotor{width:244px;height:244px;border-radius:50%;box-shadow:0 0 34px rgba(22,56,150,.48),0 12px 28px rgba(0,0,0,.6);will-change:transform}
+.wheel-rotor{width:94.5%;height:94.5%;aspect-ratio:1/1;border-radius:50%;box-shadow:0 0 34px rgba(22,56,150,.48),0 12px 28px rgba(0,0,0,.6);will-change:transform}
 
 /* Win Celebration Burst Layer */
 .win-burst-layer{position:fixed;inset:0;z-index:235;pointer-events:none}
@@ -9731,7 +9799,8 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
   background:linear-gradient(135deg,rgba(16,42,118,.34),rgba(129,140,248,.16));border:1.5px dashed var(--cyan)}
 .ad-zone-wrap{display:flex;flex-wrap:wrap;align-items:stretch;width:100%;max-width:100%}
 .ad-split-wrap{display:flex;flex-wrap:wrap;align-items:stretch;width:100%;max-width:100%}
-.ad-split-main{flex:1 1 200px;min-width:0;display:flex;flex-direction:column}
+.ad-split-main{display:block;flex:1 1 200px;min-width:0}
+.ad-split-main > * + *{margin-top:var(--scr-gap,10px)}
 .ad-slot-card{position:relative;overflow:hidden;max-width:100%;display:flex;flex-direction:column;justify-content:center;
   transition:transform .2s cubic-bezier(.34,1.5,.64,1),box-shadow .2s,opacity .2s;cursor:pointer}
 .ad-slot-card:active{transform:scale(.975)}
@@ -9748,14 +9817,14 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
   border:1px solid var(--border)}
 
 /* Fullscreen Settings Hub + Droplet Origin Reveal + Calendar + GDZgo Checkout */
-.settings-hub-fs{position:fixed;inset:0;z-index:120;background:var(--void);display:flex;flex-direction:column;
+.settings-hub-fs{position:fixed;inset:0;z-index:80;background:var(--void);display:flex;flex-direction:column;
   padding-top:var(--safe-t);padding-bottom:var(--safe-b);overflow:hidden;animation:fadeIn .22s ease forwards}
 .droplet-stage{animation:dropletExpand .38s cubic-bezier(.22,1,.36,1) both;transform-origin:var(--ox,50%) var(--oy,0%)}
 @keyframes dropletExpand{
   0%{opacity:.2;clip-path:circle(12px at var(--ox,50%) var(--oy,8%));transform:scale(.96)}
   100%{opacity:1;clip-path:circle(150% at var(--ox,50%) var(--oy,8%));transform:scale(1)}
 }
-.checkout-fs{position:fixed;inset:0;z-index:130;background:linear-gradient(165deg,#12151E 0%,#07090D 100%);
+.checkout-fs{position:fixed;inset:0;z-index:165;background:linear-gradient(165deg,#12151E 0%,#07090D 100%);
   color:#F8FAFC;display:flex;flex-direction:column;padding-top:var(--safe-t);padding-bottom:var(--safe-b);
   overflow:hidden;transition:background .55s ease;animation:sheetUp .26s cubic-bezier(.22,1,.36,1) forwards}
 .checkout-fs.paid{background:linear-gradient(165deg,#064E3B 0%,#047857 100%)}
@@ -9786,7 +9855,7 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
   background:var(--obsidian);border:1px solid var(--border);animation:feedSlideIn .38s cubic-bezier(.22,1,.36,1)}
 @keyframes feedSlideIn{from{opacity:0;transform:translateX(-18px) scale(.94)}to{opacity:1;transform:none}}
 
-.upgrader-wheel-wrap{position:relative;width:min(244px,100%);max-width:100%;aspect-ratio:1/1;height:auto;display:flex;align-items:center;justify-content:center}
+.upgrader-wheel-wrap{position:relative;width:min(220px,100%);max-width:100%;aspect-ratio:1/1;height:auto;display:flex;align-items:center;justify-content:center}
 .upgrader-scanner{position:absolute;inset:10px;border-radius:50%;background:conic-gradient(from 0deg,rgba(0,230,118,.18),transparent 26%,transparent 100%);pointer-events:none;animation:radarSpin 4.2s linear infinite}
 @keyframes radarSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 .upgrader-needle{position:absolute;inset:0;pointer-events:none;will-change:transform}
@@ -10752,7 +10821,7 @@ function renderAuthGate(){
         <div class="row" style="gap:8px">${ic('crown',17,'#FFD54F')}<div style="font-size:12px"><b>Первый @admin свободен:</b> зарегистрируйте логин <code>admin</code>, чтобы получить права Главного Администратора.</div></div>
       </div>`
     : '';
-  root.innerHTML = `<div class="screen-scroll" style="display:flex;flex-direction:column;justify-content:center;align-items:center">
+  root.innerHTML = `<div class="screen-scroll"><div style="min-height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center">
     <div class="gcard col" style="width:100%;max-width:400px;gap:12px">
       <div class="row" style="gap:12px">${heroArt('logo')}<div><div class="h1">URBAN GIFTS</div><div class="muted">Кейсы, Telegram-подарки и мини-игры</div></div></div>
       ${admHint}
@@ -10768,7 +10837,7 @@ function renderAuthGate(){
       </div>
       ${!disTg ? `<button class="btn btn-ghost" onclick="startTgTwoCodeAuth('LOGIN')">${ic('telegram',17,'#4D7CFF')}<span>Войти через Telegram (по коду)</span></button>` : ''}
     </div>
-  </div>`;
+  </div></div>`;
   applyFloatingMode();
 }
 function switchAuthMode(m, btn){
@@ -10837,14 +10906,14 @@ function renderBlockedGate(kind){
     applyFloatingMode();
     return;
   }
-  root.innerHTML = `<div class="screen-scroll" style="display:flex;align-items:center;justify-content:center">
+  root.innerHTML = `<div class="screen-scroll"><div style="min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center">
     <div class="gcard col" style="max-width:390px;align-items:center;text-align:center;gap:12px">
       ${heroArt('wrench')}
       <div class="h2">Технические работы</div>
       <div class="muted">Сервер обновляется. Попробуйте чуть позже.</div>
       <button class="btn btn-ghost" onclick="bootstrapApp()">Обновить</button>
     </div>
-  </div>`;
+  </div></div>`;
   applyFloatingMode();
 }
 
@@ -11004,7 +11073,7 @@ function renderAdAwareBody(pageKey, mainHtml){
   const scaleCss = meta.scale !== 1 ? `font-size:${Math.round(meta.scale*100)}%;` : '';
   return `<div class="ad-split-wrap" style="gap:${meta.gap}px">
     ${left ? `<div class="col" style="gap:${meta.gap}px;flex:0 1 168px;min-width:142px;max-width:100%">${left}</div>` : ''}
-    <div class="ad-split-main" style="gap:${meta.gap}px;${scaleCss}">${mainHtml}</div>
+    <div class="ad-split-main" style="--scr-gap:${meta.gap}px;${scaleCss}">${mainHtml}</div>
     ${right ? `<div class="col" style="gap:${meta.gap}px;flex:0 1 168px;min-width:142px;max-width:100%">${right}</div>` : ''}
   </div>`;
 }
@@ -11365,6 +11434,38 @@ function _renderFakeFeedCardHtml(it){
     </div>
   </div>`;
 }
+function catchUpFakeFeed(){
+  const cfg = (S.settings && S.settings.fakeFeed) || {};
+  if (cfg.enabled === false) return;
+  const sec = Math.max(2, Math.min(30, Number(cfg.intervalSec ?? 4)));
+  const now = Date.now();
+  if (!Array.isArray(S._fakeFeedItems) || !S._fakeFeedItems.length){
+    S._fakeFeedItems = Array.from({length:6}, ()=>_pickFakeWinItem());
+    S._ffLastTickAt = now;
+    return;
+  }
+  if (!S._ffLastTickAt){ S._ffLastTickAt = now; return; }
+  const missed = Math.floor((now - S._ffLastTickAt) / (sec * 1000));
+  if (missed <= 0) return;
+  const steps = Math.min(12, missed);
+  const added = [];
+  for (let i=0; i<steps; i++){
+    const it = _pickFakeWinItem();
+    added.push(it);
+    S._fakeFeedItems = [it, ...(S._fakeFeedItems || [])].slice(0, 12);
+  }
+  S._ffLastTickAt = now;
+  const tr = document.getElementById('fakeFeedTrack');
+  if (tr && added.length){
+    for (let i=0; i<added.length; i++){
+      const wrap = document.createElement('div');
+      wrap.innerHTML = _renderFakeFeedCardHtml(added[i]);
+      const card = wrap.firstElementChild;
+      if (card) tr.prepend(card);
+    }
+    while (tr.children.length > 12) tr.removeChild(tr.lastElementChild);
+  }
+}
 function ensureFakeFeedTimer(){
   const cfg = (S.settings && S.settings.fakeFeed) || {};
   if (cfg.enabled === false){
@@ -11373,17 +11474,18 @@ function ensureFakeFeedTimer(){
   }
   if (!Array.isArray(S._fakeFeedItems) || !S._fakeFeedItems.length){
     S._fakeFeedItems = Array.from({length:6}, ()=>_pickFakeWinItem());
+    S._ffLastTickAt = Date.now();
   }
   const sec = Math.max(2, Math.min(30, Number(cfg.intervalSec ?? 4)));
   if (S._ffTimer && S._ffIntervalSec === sec) return;
   if (S._ffTimer) clearInterval(S._ffTimer);
   S._ffIntervalSec = sec;
   S._ffTimer = setInterval(()=>{
-    if (S.tab !== 'cases' || S.activeCaseId) return;
-    const tr = document.getElementById('fakeFeedTrack');
-    if (!tr) return;
     const item = _pickFakeWinItem();
     S._fakeFeedItems = [item, ...(S._fakeFeedItems || [])].slice(0, 12);
+    S._ffLastTickAt = Date.now();
+    const tr = document.getElementById('fakeFeedTrack');
+    if (!tr) return;
     const wrap = document.createElement('div');
     wrap.innerHTML = _renderFakeFeedCardHtml(item);
     const card = wrap.firstElementChild;
@@ -11397,6 +11499,7 @@ function renderFakeFeedStripHtml(){
   const cfg = (S.settings && S.settings.fakeFeed) || {};
   if (cfg.enabled === false) return '';
   ensureFakeFeedTimer();
+  catchUpFakeFeed();
   const list = S._fakeFeedItems || [];
   return `<div class="live-feed-strip col" style="gap:5px">
     <div class="between" style="font-size:11px"><span class="row" style="gap:5px;font-weight:800;color:#00E676"><span style="width:7px;height:7px;border-radius:50%;background:#00E676;display:inline-block"></span><span>Последние выигрыши</span></span><span class="muted" style="font-size:10.5px">Live</span></div>
@@ -11426,7 +11529,7 @@ function renderCasesScreen(stage){
       </div>`;
     }).join('')}
   </div>`;
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim" style="--scr-gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('cases')}
     ${renderFakeFeedStripHtml()}
     <div class="between" style="gap:6px;flex-wrap:wrap">
@@ -11485,7 +11588,7 @@ function renderCaseDetailView(stage){
         <span>${S.caseOpening?'Открытие...':`Открыть ${S.caseQty}x за ${fmtStars(totalCost)} зв.`}</span>
       </button>
     </div>`;
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim" style="--scr-gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('case_detail')}
     ${renderAdZone('case_detail','TOP')}
     <div class="between">
@@ -12200,7 +12303,7 @@ function _wheelSvgHtml(risk='MEDIUM'){
     const pegX = 122 + 113*Math.cos(a1), pegY = 122 + 113*Math.sin(a1);
     pegs += `<circle cx="${pegX.toFixed(1)}" cy="${pegY.toFixed(1)}" r="2.8" fill="#FFD54F" stroke="#06080D" stroke-width="1"/>`;
   }
-  return `<svg viewBox="0 0 244 244" width="244" height="244">
+  return `<svg viewBox="0 0 244 244" style="width:100%;height:100%;display:block">
     <circle cx="122" cy="122" r="120" fill="#070B14" stroke="#3B68E8" stroke-width="3"/>
     ${segs}
     <circle cx="122" cy="122" r="113" fill="none" stroke="rgba(255,213,79,.32)" stroke-width="1.2"/>
@@ -12226,11 +12329,11 @@ function _betPresetsHtml(g){
     inp.value = fmtStars(cur);
     if (window._onUpBetChange) window._onUpBetChange();
   };
-  return `<div class="row" style="gap:6px;width:100%">
-    <button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._adjBet('min')">Min</button>
-    <button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._adjBet('half')">1/2</button>
-    <button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._adjBet('dbl')">x2</button>
-    <button type="button" class="chip" style="flex:1;justify-content:center" onclick="window._adjBet('max')">Max</button>
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(54px,1fr));gap:6px;width:100%">
+    <button type="button" class="chip" style="min-width:0;padding:7px 4px;justify-content:center" onclick="window._adjBet('min')">Min</button>
+    <button type="button" class="chip" style="min-width:0;padding:7px 4px;justify-content:center" onclick="window._adjBet('half')">1/2</button>
+    <button type="button" class="chip" style="min-width:0;padding:7px 4px;justify-content:center" onclick="window._adjBet('dbl')">x2</button>
+    <button type="button" class="chip" style="min-width:0;padding:7px 4px;justify-content:center" onclick="window._adjBet('max')">Max</button>
   </div>`;
 }
 function _upgraderMath(chanceRaw){
@@ -12252,7 +12355,7 @@ function _upgraderWheelSvg(chance){
     const x2 = 122 + 114*Math.cos(a), y2 = 122 + 114*Math.sin(a);
     ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${i%3===0?'#4D7CFF':'#1E293B'}" stroke-width="${i%3===0?'1.8':'1'}"/>`;
   }
-  return `<svg viewBox="0 0 244 244" width="244" height="244">
+  return `<svg viewBox="0 0 244 244" style="width:100%;height:100%;display:block">
     <circle cx="122" cy="122" r="117" fill="#070B14" stroke="rgba(77,124,255,.35)" stroke-width="2"/>
     ${ticks}
     <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.26)" stroke-width="22"/>
@@ -12322,7 +12425,7 @@ function renderGamesScreen(stage){
       </div>`;
     }).join('')}
   </div>`;
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim" style="--scr-gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('games')}
     <div class="games-hero col" style="gap:7px">
       <div class="between">
@@ -12366,13 +12469,13 @@ function renderActiveGameView(stage){
   let bodyHtml = '';
   if (g.gameKey === 'crash'){
     bodyHtml = `<div id="crashStageBox" class="game-stage game-bg-crash col" style="gap:10px;align-items:center">
-      <div class="between" style="width:100%">
+      <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('rocket',12,'#4D7CFF')}<span>Космос • Ракетка</span></span>
         <span class="stage-top-pill" style="color:#FFD54F">до x100+</span>
       </div>
       <div id="crashDisplay" style="font-size:42px;font-weight:900;color:#4D7CFF;font-family:monospace;text-shadow:0 0 22px rgba(77,124,255,.45)">1.00x</div>
-      <div id="crashStatus" class="muted">Готово к запуску ракеты</div>
-      <svg id="crashSvg" viewBox="0 0 300 132" style="width:100%;max-width:360px;background:radial-gradient(circle at 80% 25%,rgba(22,56,150,.28),#05070C 74%);border-radius:16px;border:1px solid rgba(77,124,255,.32);box-shadow:inset 0 0 24px rgba(0,0,0,.75)">
+      <div id="crashStatus" class="muted" style="text-align:center">Готово к запуску ракеты</div>
+      <svg id="crashSvg" viewBox="0 0 300 132" style="width:100%;height:auto;max-width:360px;display:block;background:radial-gradient(circle at 80% 25%,rgba(22,56,150,.28),#05070C 74%);border-radius:16px;border:1px solid rgba(77,124,255,.32);box-shadow:inset 0 0 24px rgba(0,0,0,.75)">
         <defs>
           <linearGradient id="crashFillG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3B68E8" stop-opacity=".55"/><stop offset="100%" stop-color="#091D54" stop-opacity="0"/></linearGradient>
         </defs>
@@ -12395,9 +12498,9 @@ function renderActiveGameView(stage){
         </g>
         <circle id="crashBoom" cx="14" cy="106" r="0" fill="#EF4444" fill-opacity="0" stroke="#FCA5A5" stroke-width="2" opacity="0"/>
       </svg>
-      <div class="row" style="width:100%;gap:8px">
-        <div class="col" style="flex:1;gap:3px"><span class="muted" style="font-size:11px">Ставка</span><input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}" min="${g.minBet}" max="${g.maxBet}"/></div>
-        <div class="col" style="width:116px;gap:3px"><span class="muted" style="font-size:11px">Авто-стоп (x)</span><input id="crashAutoStop" type="number" step="0.01" min="1.01" class="inp" placeholder="Напр. 2.0" value="${esc(S._crashAutoStop||'')}" oninput="S._crashAutoStop=this.value"/></div>
+      <div class="wrap" style="width:100%;gap:8px">
+        <div class="col" style="flex:1 1 120px;min-width:0;gap:3px"><span class="muted" style="font-size:11px">Ставка</span><input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}" min="${g.minBet}" max="${g.maxBet}"/></div>
+        <div class="col" style="flex:1 1 104px;min-width:0;gap:3px"><span class="muted" style="font-size:11px">Авто-стоп (x)</span><input id="crashAutoStop" type="number" step="0.01" min="1.01" class="inp" placeholder="Напр. 2.0" value="${esc(S._crashAutoStop||'')}" oninput="S._crashAutoStop=this.value"/></div>
       </div>
       ${_betPresetsHtml(g)}
       <button id="crashBtn" class="btn btn-cyan" style="width:100%" onclick="playCrashToggle()">Старт полёта</button>
@@ -12409,11 +12512,11 @@ function renderActiveGameView(stage){
     const revCnt = mr && mr.revealed ? mr.revealed.length : 0;
     const pctDone = Math.min(100, Math.round((revCnt / safeTotal) * 100));
     bodyHtml = `<div class="game-stage game-bg-mines col" style="gap:10px">
-      <div class="between" style="width:100%">
+      <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('gem',12,'#00E676')}<span>Кибер-сейф 5×5</span></span>
         <span class="stage-top-pill" style="color:#6EE7B7">${mr ? `Кристаллы: ${revCnt}/${safeTotal}` : `Мин: ${mc}`}</span>
       </div>
-      ${mr ? `<div class="col" style="gap:5px">
+      ${mr ? `<div class="col" style="gap:5px;width:100%">
         <div class="between"><span>Текущий: <b style="color:var(--emerald)">x${mr.currentMult}</b></span><span>Следующий: <b style="color:#8CB3FF">x${mr.nextMult}</b></span></div>
         <div class="mines-progress-bar"><div class="mines-progress-fill" style="width:${pctDone}%"></div></div>
       </div>` : ''}
@@ -12425,23 +12528,23 @@ function renderActiveGameView(stage){
         }).join('')}
       </div>
       ${mr && !mr.finished
-        ? `<button class="btn btn-emerald" onclick="minesCashout()">Забрать ${fmtStars(mr.bet * mr.currentMult)} зв. (x${mr.currentMult})</button>`
-        : `<div class="col" style="gap:8px">
-            <div class="between"><span class="muted">Количество мин (1–15): <b id="minesCntLbl">${mc}</b></span>
+        ? `<button class="btn btn-emerald" style="width:100%" onclick="minesCashout()">Забрать ${fmtStars(mr.bet * mr.currentMult)} зв. (x${mr.currentMult})</button>`
+        : `<div class="col" style="gap:8px;width:100%">
+            <div class="between" style="flex-wrap:wrap;gap:6px"><span class="muted">Количество мин (1–15): <b id="minesCntLbl">${mc}</b></span>
               <div class="row" style="gap:6px">
                 <button type="button" class="chip" onclick="S._minesCount=Math.max(1,(S._minesCount||5)-1);render()">-</button>
                 <button type="button" class="chip" onclick="S._minesCount=Math.min(15,(S._minesCount||5)+1);render()">+</button>
               </div>
             </div>
-            <input id="minesCnt" type="range" min="1" max="15" value="${mc}" oninput="S._minesCount=Number(this.value);document.getElementById('minesCntLbl').textContent=this.value"/>
-            <div class="field-col">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
+            <input id="minesCnt" type="range" min="1" max="15" value="${mc}" style="width:100%" oninput="S._minesCount=Number(this.value);document.getElementById('minesCntLbl').textContent=this.value"/>
+            <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
             ${_betPresetsHtml(g)}
-            <button class="btn btn-cyan" onclick="minesStart()">Начать игру</button>
+            <button class="btn btn-cyan" style="width:100%" onclick="minesStart()">Начать игру</button>
           </div>`}
     </div>`;
   } else if (g.gameKey === 'coinflip'){
     bodyHtml = `<div class="game-stage game-bg-coinflip col" style="gap:12px;align-items:center">
-      <div class="between" style="width:100%">
+      <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('star',12,'#FFD54F')}<span>Арена • Дуэль монеты</span></span>
         <span class="stage-top-pill" style="color:#FFD54F">x1.90</span>
       </div>
@@ -12454,19 +12557,19 @@ function renderActiveGameView(stage){
         </div>
         <div id="coinShadow" class="coin-shadow"></div>
       </div>
-      <div id="coinRes" class="muted">Выберите сторону и подбросьте монету</div>
+      <div id="coinRes" class="muted" style="text-align:center">Выберите сторону и подбросьте монету</div>
       <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
       ${_betPresetsHtml(g)}
-      <div class="row" style="width:100%">
-        <button class="btn btn-gold" style="flex:1" onclick="playCoinflip('HEADS')">Орёл (x1.90)</button>
-        <button class="btn btn-cyan" style="flex:1" onclick="playCoinflip('TAILS')">Решка (x1.90)</button>
+      <div class="wrap" style="width:100%;gap:8px">
+        <button class="btn btn-gold" style="flex:1 1 124px;min-width:0;padding:0 10px" onclick="playCoinflip('HEADS')">Орёл (x1.90)</button>
+        <button class="btn btn-cyan" style="flex:1 1 124px;min-width:0;padding:0 10px" onclick="playCoinflip('TAILS')">Решка (x1.90)</button>
       </div>
     </div>`;
   } else if (g.gameKey === 'dice'){
     const dm = S._diceMode || 'HIGH';
     const ex = S._diceExact || 6;
     bodyHtml = `<div class="game-stage game-bg-dice col" style="gap:10px;align-items:center">
-      <div class="between" style="width:100%">
+      <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('sparkles',12,'#818CF8')}<span>Стол • Кости 1–6</span></span>
         <span class="stage-top-pill" style="color:#C7D2FE">до x5.64</span>
       </div>
@@ -12474,11 +12577,11 @@ function renderActiveGameView(stage){
         <div id="diceCube" class="dice-cube">${_dicePipsSvg(S._lastDiceRoll||6, '#818CF8')}</div>
         <div class="dice-shadow"></div>
       </div>
-      <div id="diceResInfo" class="muted">Выберите исход кубика (1–6)</div>
+      <div id="diceResInfo" class="muted" style="text-align:center">Выберите исход кубика (1–6)</div>
       <div class="wrap" style="justify-content:center;width:100%">
         ${[['LOW','1–3 (x1.88)'],['HIGH','4–6 (x1.88)'],['EVEN','Чёт (x1.88)'],['ODD','Нечет (x1.88)'],['EXACT','Точное (x5.64)']].map(([k,lbl])=>`<button type="button" class="chip ${dm===k?'active':''}" onclick="S._diceMode='${k}';render()">${lbl}</button>`).join('')}
       </div>
-      ${dm==='EXACT' ? `<div class="row" style="gap:6px;width:100%">${[1,2,3,4,5,6].map(n=>`<button type="button" class="chip ${ex===n?'active':''}" style="flex:1;justify-content:center" onclick="S._diceExact=${n};render()">${n}</button>`).join('')}</div>` : ''}
+      ${dm==='EXACT' ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(38px,1fr));gap:6px;width:100%">${[1,2,3,4,5,6].map(n=>`<button type="button" class="chip ${ex===n?'active':''}" style="min-width:0;padding:7px 4px;justify-content:center" onclick="S._diceExact=${n};render()">${n}</button>`).join('')}</div>` : ''}
       <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
       ${_betPresetsHtml(g)}
       <button class="btn btn-cyan" style="width:100%" onclick="playDiceMode()">Бросить кубик</button>
@@ -12518,7 +12621,7 @@ function renderActiveGameView(stage){
       if (pEl) pEl.textContent = fmtStars(floorQuarter(b * m.mult)) + ' зв.';
     };
     bodyHtml = `<div class="game-stage game-bg-upgrader col" style="gap:11px;align-items:center">
-      <div class="between" style="width:100%">
+      <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('sparkles',12,'#00E676')}<span>Реактор • Апгрейд</span></span>
         <span class="stage-top-pill" style="color:#6EE7B7">до x85</span>
       </div>
@@ -12526,7 +12629,7 @@ function renderActiveGameView(stage){
         <div class="upgrader-scanner"></div>
         ${_upgraderWheelSvg(um.chance)}
         <div id="upgraderNeedle" class="upgrader-needle" style="transform:rotate(${S.upgraderAngle||0}deg)">
-          <svg viewBox="0 0 244 244" width="244" height="244">
+          <svg viewBox="0 0 244 244" style="width:100%;height:100%;display:block">
             <polygon points="122,4 114,22 130,22" fill="#FFD54F" stroke="#06080D" stroke-width="1.6"/>
             <circle cx="122" cy="14" r="2.2" fill="#FFFBEB"/>
           </svg>
@@ -12538,10 +12641,10 @@ function renderActiveGameView(stage){
       </div>
       <div id="upResInfo" class="muted" style="text-align:center">Остановите стрелку в зелёном секторе</div>
       <div class="col" style="width:100%;gap:7px">
-        <div class="between"><span class="muted">Шанс (1% – ${um.maxChance}%)</span><b id="upWinPreview" style="color:var(--emerald)">${fmtStars(estWin)} зв.</b></div>
+        <div class="between" style="flex-wrap:wrap;gap:6px"><span class="muted">Шанс (1% – ${um.maxChance}%)</span><b id="upWinPreview" style="color:var(--emerald)">${fmtStars(estWin)} зв.</b></div>
         <input id="upChanceRange" type="range" min="1" max="${um.maxChance}" step="0.5" value="${um.chance}" style="width:100%" oninput="window._setUpChance(this.value)"/>
-        <div class="row" style="gap:6px;width:100%">
-          ${[1.5, 2, 3, 5, 10, 20].map(m=>`<button type="button" data-up-mult="${m}" class="chip ${Math.abs(um.mult-m)<0.08?'active':''}" style="flex:1;justify-content:center;padding:6px 4px" onclick="window._setUpMultPreset(${m})">x${m}</button>`).join('')}
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:6px;width:100%">
+          ${[1.5, 2, 3, 5, 10, 20].map(m=>`<button type="button" data-up-mult="${m}" class="chip ${Math.abs(um.mult-m)<0.08?'active':''}" style="min-width:0;justify-content:center;padding:6px 4px" onclick="window._setUpMultPreset(${m})">x${m}</button>`).join('')}
         </div>
       </div>
       <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(defBet)}" oninput="window._onUpBetChange()"/></div>
@@ -12551,7 +12654,7 @@ function renderActiveGameView(stage){
   } else {
     const wr = S._wheelRisk || 'MEDIUM';
     bodyHtml = `<div class="game-stage game-bg-wheel col" style="gap:12px;align-items:center">
-      <div class="between" style="width:100%">
+      <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('trophy',12,'#F472B6')}<span>Шоу-сцена • Колесо</span></span>
         <span class="stage-top-pill" style="color:#F9A8D4">до x10</span>
       </div>
@@ -12559,9 +12662,9 @@ function renderActiveGameView(stage){
         <div id="wheelPointer" class="wheel-pointer"></div>
         <div id="wheelRotor" class="wheel-rotor" style="transform:rotate(${S.wheelAngle||0}deg)">${_wheelSvgHtml(wr)}</div>
       </div>
-      <div id="wheelResInfo" class="muted">Выберите риск и вращайте колесо (до x10)</div>
-      <div class="row" style="width:100%;gap:6px">
-        ${[['LOW','Низкий'],['MEDIUM','Средний'],['HIGH','Высокий']].map(([k,lbl])=>`<button type="button" class="chip ${wr===k?'active':''}" style="flex:1;justify-content:center" onclick="S._wheelRisk='${k}';render()">${lbl}</button>`).join('')}
+      <div id="wheelResInfo" class="muted" style="text-align:center">Выберите риск и вращайте колесо (до x10)</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:6px;width:100%">
+        ${[['LOW','Низкий'],['MEDIUM','Средний'],['HIGH','Высокий']].map(([k,lbl])=>`<button type="button" class="chip ${wr===k?'active':''}" style="min-width:0;justify-content:center;padding:7px 6px" onclick="S._wheelRisk='${k}';render()">${lbl}</button>`).join('')}
       </div>
       <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(Math.max(10, g.minBet))}"/></div>
       ${_betPresetsHtml(g)}
@@ -12569,7 +12672,7 @@ function renderActiveGameView(stage){
     </div>`;
   }
   const sm = getPageSurroundMeta('game_play');
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim" style="--scr-gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('game_play')}
     ${renderAdZone('game_play','TOP')}
     <div class="between">
@@ -13043,6 +13146,14 @@ function renderSettingsScreen(stage){
       </div>
     ` : `
       <div class="col" style="gap:10px">
+        <div class="gcard pressable between" style="border-color:rgba(77,124,255,.5)" onclick="openShopStarsWindow()">
+          <div class="row" style="gap:10px">
+            ${ic('star',22,'#FFD54F')}
+            <div><b>Пополнение звёзд</b><div class="muted">Оплата звёздами Telegram и TON / GRAM</div></div>
+          </div>
+          ${ic('arrowR',16,'#4D7CFF')}
+        </div>
+
         ${u.isPremium ? `<div class="gcard between" style="border-color:rgba(255,193,7,.5)">
           <div><b class="row" style="gap:6px">${ic('gift',15,'#FFD54F')}<span>Ежедневный бонус Premium</span></b><div class="muted">Забирайте +3 зв. каждый день!</div></div>
           <button class="btn btn-gold btn-sm" onclick="claimDailyStarsBanner(this)">+3 зв.</button>
@@ -13061,14 +13172,6 @@ function renderSettingsScreen(stage){
             <button class="btn btn-gold btn-sm" style="flex:1" onclick="buyPremByStars(10)">10 дн. (${s10} зв.)</button>
             <button class="btn btn-gold btn-sm" style="flex:1" onclick="buyPremByStars(30)">30 дн. (${s30} зв.)</button>
           </div>
-        </div>
-
-        <div class="gcard pressable between" style="border-color:rgba(77,124,255,.5)" onclick="openShopStarsWindow()">
-          <div class="row" style="gap:10px">
-            ${ic('star',22,'#FFD54F')}
-            <div><b>Пополнение звёзд</b><div class="muted">Оплата звёздами Telegram и TON / GRAM</div></div>
-          </div>
-          ${ic('arrowR',16,'#4D7CFF')}
         </div>
 
         <div class="gcard col" style="gap:9px;border-color:rgba(77,124,255,.4)">
@@ -13091,11 +13194,11 @@ function renderSettingsScreen(stage){
     ${renderAdZone('settings','BETWEEN')}
   </div>`;
 
-  stage.innerHTML = `<div class="screen-scroll with-settings-header screen-anim col" style="gap:${sm.gap}px">
+  stage.innerHTML = `<div class="screen-scroll with-settings-header screen-anim" style="--scr-gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('settings')}
     ${renderAdZone('settings','TOP')}
 
-    <div class="gcard col" style="overflow:hidden;padding:15px;gap:12px">
+    <div class="gcard col" style="padding:15px;gap:12px">
       <div class="row" style="gap:12px;align-items:center">
         ${renderAvatarHtml(u, 62, false)}
         <div class="col" style="flex:1;min-width:0;gap:3px">
@@ -13306,28 +13409,34 @@ async function changeMyPassword(){
 }
 
 async function openMyWarningsModal(){
+  openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
+    <div class="modal-hdr"><b class="row" style="gap:6px">${ic('alert',15,'#FCA5A5')}<span>Мои предупреждения</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
+    <div id="warningsModalBody" class="modal-body col" style="gap:8px"><div class="muted" style="text-align:center;padding:24px">Загрузка предупреждений...</div></div></div>`);
   try{
     const r = await api('/api/warnings');
     const list = r.warnings || [];
-    openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
-      <div class="modal-hdr"><b class="row" style="gap:6px">${ic('alert',15,'#FCA5A5')}<span>Мои предупреждения (${list.length}/3)</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-      <div class="modal-body col" style="gap:8px">
-        ${!list.length ? '<div class="muted" style="text-align:center;padding:20px">У вас нет активных предупреждений</div>' : list.map(w=>`
-          <div class="gcard col" style="gap:4px;border-color:rgba(239,68,68,.38)">
-            <div class="between"><b>${esc(w.issuer||'Администратор')}</b><span class="muted">${fmtDateTime(w.createdAt)}</span></div>
-            <div>${esc(w.reason)}</div>
-          </div>
-        `).join('')}
-      </div></div>`);
-  }catch(e){ toast(e.message,'err'); }
+    const body = document.getElementById('warningsModalBody');
+    if (body){
+      body.innerHTML = !list.length ? '<div class="muted" style="text-align:center;padding:20px">У вас нет активных предупреждений</div>' : list.map(w=>`
+        <div class="gcard col" style="gap:4px;border-color:rgba(239,68,68,.38)">
+          <div class="between"><b>${esc(w.issuer||'Администратор')}</b><span class="muted">${fmtDateTime(w.createdAt)}</span></div>
+          <div>${esc(w.reason)}</div>
+        </div>
+      `).join('');
+    }
+  }catch(e){
+    const body = document.getElementById('warningsModalBody');
+    if (body) body.innerHTML = `<div class="muted" style="color:#FCA5A5;text-align:center;padding:20px">${esc(e.message||'Ошибка загрузки')}</div>`;
+  }
 }
 
 function openReferralHelpModal(){
+  const pct = Number((S.settings && S.settings.referralCommissionPct) ?? 15);
   openModal(`<div class="modal-dialog">
     <div class="modal-hdr"><b class="row" style="gap:6px">${ic('users',15,'#4D7CFF')}<span>Реферальная программа</span></b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
     <div class="modal-body col" style="gap:9px;line-height:1.45">
-      <div class="gcard col" style="gap:4px"><b>1. 7-значный код друга</b><div class="muted">Друзья указывают код при регистрации или во вкладке Магазин.</div></div>
-      <div class="gcard col" style="gap:4px"><b>2. Кешбэк +15% с пополнений</b><div class="muted">Вы получаете +15% звёздами с каждого пополнения приглашённых друзей.</div></div>
+      <div class="gcard col" style="gap:4px"><b>1. Бонус 5 ₽ за друга</b><div class="muted">Друг указывает ваш 7-значный код при регистрации или в Магазине. Когда он пополнит баланс на сумму от <b>10 ₽</b>, вы разово получите <b>5 ₽ звёздами</b>.</div></div>
+      <div class="gcard col" style="gap:4px"><b>2. Кешбэк +${pct}% с пополнений</b><div class="muted">Вы также получаете <b>+${pct}%</b> звёздами с каждого пополнения приглашённых друзей.</div></div>
     </div></div>`);
 }
 function openPremiumHelpModal(){
@@ -13376,8 +13485,8 @@ function openShopStarsWindow(){
     <div class="modal-body col" style="gap:12px">
       ${!disStars?`<div class="gcard col" style="gap:8px;border-color:rgba(255,193,7,.45)">
         <b class="row" style="gap:7px">${ic('star',18,'#FFD54F')}<span>Звёздами</span></b>
-        <div class="field-col">${renderFieldLabel('Сумма (XTR)')}<div class="row"><input id="xtrAmtInp" type="number" class="inp" value="100" min="5"/><button class="btn btn-gold" onclick="payByTgStars()">Оплатить</button></div></div>
-        <div class="wrap">${[50,150,500,1000].map(v=>`<button class="chip" onclick="document.getElementById('xtrAmtInp').value=${v}">${v} XTR</button>`).join('')}</div>
+        <div class="field-col">${renderFieldLabel('Сумма (stars)')}<div class="row"><input id="xtrAmtInp" type="number" class="inp" value="100" min="5"/><button class="btn btn-gold" onclick="payByTgStars()">Оплатить</button></div></div>
+        <div class="wrap">${[50,150,500,1000].map(v=>`<button class="chip" onclick="document.getElementById('xtrAmtInp').value=${v}">${v} stars</button>`).join('')}</div>
       </div>`:''}
       ${!disTon?`<div class="gcard col" style="gap:8px;border-color:rgba(77,124,255,.5)">
         <b class="row" style="gap:7px">${ic('wallet',18,'#4D7CFF')}<span>TON / GRAM</span></b>
@@ -13440,14 +13549,14 @@ function openCheckoutOverlay(mode, r){
           </div>
           <div class="checkout-card col" style="gap:4px">
             <span class="muted">Платишь</span>
-            <b style="font-size:21px;color:#F8FAFC">${xtrAmt} XTR</b>
+            <b style="font-size:21px;color:#F8FAFC">${xtrAmt} stars</b>
           </div>
         </div>
         <div class="checkout-card col" style="gap:8px">
           <div style="font-weight:800">Безопасная оплата в Telegram</div>
           <div class="muted">Нажмите кнопку ниже для подтверждения платежа. Зачисление происходит мгновенно после оплаты.</div>
         </div>
-        <button class="btn btn-cyan" style="font-weight:900" onclick="triggerStarsCheckoutPay()">${ic('star',17,'#EEF4FF')}<span>Оплатить ${xtrAmt} XTR</span></button>
+        <button class="btn btn-cyan" style="font-weight:900" onclick="triggerStarsCheckoutPay()">${ic('star',17,'#EEF4FF')}<span>Оплатить ${xtrAmt} stars</span></button>
         <button class="btn btn-ghost" onclick="refreshStarsCheckoutBalance()">Проверить баланс</button>
       </div>`;
     window.triggerStarsCheckoutPay = ()=>{
@@ -13593,22 +13702,31 @@ function openNotificationDetailSheet(nid){
       <button class="btn btn-cyan" onclick="closeModal()">Понятно</button>
     </div></div>`);
 }
+function _renderNoticesListHtml(list){
+  if (!list.length) return `<div class="muted" style="text-align:center;padding:24px">Уведомлений пока нет</div>`;
+  return list.map(n=>{
+    const km = noticeKindMeta(n.kind);
+    return `<div class="gcard pressable col" style="gap:4px;border-color:${km.border}" onclick="openNotificationDetailSheet(${n.id})">
+      <div class="between"><b>${esc(n.title)}</b><span class="badge" style="background:${km.col}26;color:${km.col}">${km.tag}</span></div>
+      <div class="muted">${esc(n.body)}</div>
+    </div>`;
+  }).join('');
+}
 async function openNoticesModal(){
-  const r = await api('/api/notices/my');
-  S.noticesCache = r.notices || [];
-  S.unseenNoticeCount = 0;
-  await api('/api/notices/mark-seen', { method:'POST' }).catch(()=>{});
+  const cached = Array.isArray(S.noticesCache) ? S.noticesCache : null;
   openModal(`<div class="modal-sheet half-notice"><div class="sheet-handle"></div>
     <div class="modal-hdr"><b>Уведомления</b><button class="icon-circle" onclick="closeModal()">${ic('close',16)}</button></div>
-    <div class="modal-body col" style="gap:8px">
-      ${!S.noticesCache.length?`<div class="muted" style="text-align:center;padding:24px">Уведомлений пока нет</div>`:S.noticesCache.map(n=>{
-        const km = noticeKindMeta(n.kind);
-        return `<div class="gcard pressable col" style="gap:4px;border-color:${km.border}" onclick="openNotificationDetailSheet(${n.id})">
-          <div class="between"><b>${esc(n.title)}</b><span class="badge" style="background:${km.col}26;color:${km.col}">${km.tag}</span></div>
-          <div class="muted">${esc(n.body)}</div>
-        </div>`;
-      }).join('')}
+    <div id="noticesModalBody" class="modal-body col" style="gap:8px">
+      ${cached && cached.length ? _renderNoticesListHtml(cached) : `<div class="muted" style="text-align:center;padding:24px">${cached ? 'Уведомлений пока нет' : 'Загрузка уведомлений...'}</div>`}
     </div></div>`);
+  S.unseenNoticeCount = 0;
+  try{
+    const r = await api('/api/notices/my');
+    S.noticesCache = r.notices || [];
+    const body = document.getElementById('noticesModalBody');
+    if (body) body.innerHTML = _renderNoticesListHtml(S.noticesCache);
+    api('/api/notices/mark-seen', { method:'POST' }).catch(()=>{});
+  }catch(_){}
 }
 
 function ticketStatusMeta(st){
@@ -13781,7 +13899,7 @@ function renderAdminHubScreen(stage){
       ${ic('arrowR',16)}
     </div>`).join('')}
   </div>`;
-  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim col" style="gap:${sm.gap}px">
+  stage.innerHTML = `<div class="screen-scroll with-top-banner screen-anim" style="--scr-gap:${sm.gap}px">
     ${renderEditModeHeaderBanner('admin')}
     <div style="text-align:center">
       <div class="h2">Админ-панель</div>
@@ -13827,7 +13945,7 @@ function renderAdminSubscreen(stage){
 }
 
 function adminSubShell(title, innerHtml){
-  return `<div class="screen-scroll screen-anim col" style="gap:10px">
+  return `<div class="screen-scroll screen-anim" style="--scr-gap:10px">
     <div class="between"><button class="btn btn-ghost btn-sm" onclick="S.adminSection='menu';render()">${ic('arrowL',15)}<span>Меню</span></button><b>${esc(title)}</b><span></span></div>
     ${innerHtml}
   </div>`;
@@ -13884,7 +14002,7 @@ function renderAdminUsersSub(stage){
       const n = ad.network||{};
       tb = `<div class="gcard col"><div>Модель: ${esc(n.deviceModel||'-')}</div><div>ОС: ${esc(n.deviceOs||'-')}</div><div>Wi-Fi: ${esc(n.lastWifi||'-')}</div></div>`;
     } else {
-      tb = [...(ad.starsOrders||[]).map(o=>`<div class="gcard between"><div><b>Stars ${esc(o.payCode)}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.starsAmount} XTR (${esc(ruStatus(o.status))})</span></div>`),
+      tb = [...(ad.starsOrders||[]).map(o=>`<div class="gcard between"><div><b>Stars ${esc(o.payCode)}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.starsAmount} stars (${esc(ruStatus(o.status))})</span></div>`),
             ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><div><b>TON #${o.id}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.gramAmount} TON (${esc(ruStatus(o.status))})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>';
     }
     stage.innerHTML = adminSubShell(`Аудит @${au.login}`, `
@@ -13943,13 +14061,22 @@ function openAdmCaseEditor(cid){
     });
   };
   _syncGiftPrices();
+  const _fmtWeightPct = (pct)=>{
+    if (pct >= 1) return pct.toFixed(1) + '%';
+    if (pct >= 0.01) return pct.toFixed(3) + '%';
+    if (pct >= 0.0001) return pct.toFixed(5) + '%';
+    return pct.toFixed(7) + '%';
+  };
+  const _parsePrizeWeight = (p)=> Math.max(0.000001, Number(p && p.weight != null ? String(p.weight).replace(',', '.') : 100) || 0.000001);
   const _calcCaseStats = (ec)=>{
     const cp = Math.max(0.25, Number(ec.priceStars || 0.25));
     const ps = ec.prizes || [];
-    let tw = 0, wv = 0, workW = 0, workWV = 0, jackW = 0, minV = ps.length ? Infinity : 0;
+    let tw = 0, wv = 0, workW = 0, workWV = 0, jackW = 0, minV = Infinity, playableCount = 0;
     const jackThresh = cp * 6;
     ps.forEach(p=>{
-      const w = Math.max(1, Number(p.weight || 0));
+      if (p.dropDisabled) return;
+      playableCount++;
+      const w = _parsePrizeWeight(p);
       const v = Math.max(0, Number(p.starsValue || 0));
       tw += w;
       wv += w * v;
@@ -13961,16 +14088,18 @@ function openAdmCaseEditor(cid){
       }
       if (v < minV) minV = v;
     });
+    if (!playableCount) minV = 0;
     const ev = tw > 0 ? (wv / tw) : 0;
     const rtp = cp > 0 ? (ev / cp) * 100 : 0;
     const workEv = workW > 0 ? (workWV / workW) : 0;
     const workRtp = cp > 0 ? (workEv / cp) * 100 : 0;
     const jackpotPct = tw > 0 ? (jackW / tw) * 100 : 0;
-    return { cp, tw, ev, rtp, workEv, workRtp, jackpotPct, hasJackpot: jackW > 0, minV, count: ps.length };
+    return { cp, tw, ev, rtp, workEv, workRtp, jackpotPct, hasJackpot: jackW > 0, minV, count: ps.length, playableCount };
   };
   const _renderRtpBannerInner = (ec)=>{
     const st = _calcCaseStats(ec);
     if (!st.count) return `<span class="muted">Добавьте призы для расчёта отдачи кейса.</span>`;
+    if (!st.playableCount) return `<div style="padding:8px 10px;border-radius:11px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.38);font-size:11.5px;color:#FCA5A5">У всех призов отключён дроп — включите выпадение хотя бы для одного приза.</div>`;
     let col = '#00E676', bg = 'rgba(0,230,118,.10)', bd = 'rgba(0,230,118,.32)', note = 'Норма для прибыли площадки.';
     if (st.minV >= st.cp){
       col = '#EF4444'; bg = 'rgba(239,68,68,.12)'; bd = 'rgba(239,68,68,.38)';
@@ -13980,7 +14109,7 @@ function openAdmCaseEditor(cid){
       note = 'По базовым весам отдача завышена. Нажмите «Авто-веса (82%)» или снизьте веса дорогих дропов.';
     }
     const subRow = st.hasJackpot
-      ? `<div class="muted" style="font-size:11px;margin-top:2px">Рабочий RTP (без джекпотов >6x): <b>${st.workRtp.toFixed(1)}%</b> • Шанс джекпота: <b>${st.jackpotPct >= 0.1 ? st.jackpotPct.toFixed(2) : st.jackpotPct.toFixed(3)}%</b></div>`
+      ? `<div class="muted" style="font-size:11px;margin-top:2px">Рабочий RTP (без джекпотов >6x): <b>${st.workRtp.toFixed(1)}%</b> • Шанс джекпота: <b>${_fmtWeightPct(st.jackpotPct)}</b></div>`
       : '';
     return `<div style="padding:8px 10px;border-radius:11px;background:${bg};border:1px solid ${bd};font-size:11.5px;line-height:1.38">
       <div class="between"><span>Базовый RTP (по весам):</span><b style="color:${col}">${st.rtp.toFixed(1)}% (~${fmtStars(st.ev)} зв.)</b></div>
@@ -13995,9 +14124,14 @@ function openAdmCaseEditor(cid){
     if (box) box.innerHTML = _renderRtpBannerInner(ec);
     (ec.prizes||[]).forEach((p, idx)=>{
       const el = document.getElementById('admPrizePct_' + idx);
-      if (el && st.tw > 0){
-        const pct = (Math.max(1, Number(p.weight || 0)) / st.tw) * 100;
-        el.textContent = pct >= 1 ? pct.toFixed(1) + '%' : pct.toFixed(3) + '%';
+      if (!el) return;
+      if (p.dropDisabled){
+        el.textContent = 'Выкл.';
+        el.style.color = '#FCA5A5';
+      } else if (st.tw > 0){
+        const pct = (_parsePrizeWeight(p) / st.tw) * 100;
+        el.textContent = _fmtWeightPct(pct);
+        el.style.color = 'var(--cyan)';
       }
     });
   };
@@ -14005,12 +14139,15 @@ function openAdmCaseEditor(cid){
     const ec = window._editCase;
     const ps = ec.prizes || [];
     if (!ps.length) return;
+    const playIdx = [];
+    ps.forEach((p, i)=>{ if (!p.dropDisabled) playIdx.push(i); });
+    if (!playIdx.length){ toast('Нет активных призов для балансировки','err'); return; }
     const cp = Math.max(0.25, Number(ec.priceStars || 25));
     const targetEv = cp * 0.82;
     const vals = ps.map(p=>Math.max(0.25, Number(p.starsValue || 0)));
-    const minV = Math.min(...vals);
+    const minV = Math.min(...playIdx.map(i=>vals[i]));
     if (minV >= targetEv){
-      ps.forEach((p, i)=>{ p.weight = vals[i] <= minV * 1.05 ? 1000 : 1; });
+      playIdx.forEach(i=>{ ps[i].weight = vals[i] <= minV * 1.05 ? 1000 : 1; });
       draw();
       toast('Минимальный приз дороже 82% кейса — вес отдан самому дешёвому призу', 'warn');
       return;
@@ -14018,14 +14155,14 @@ function openAdmCaseEditor(cid){
     const jackThresh = cp * 6.0;
     const normIdx = [];
     const jackIdx = [];
-    vals.forEach((v, i)=>{ if (v > jackThresh) jackIdx.push(i); else normIdx.push(i); });
+    playIdx.forEach(i=>{ if (vals[i] > jackThresh) jackIdx.push(i); else normIdx.push(i); });
     if (!normIdx.length){
-      ps.forEach((p, i)=>{ p.weight = vals[i] <= minV * 1.05 ? 10000 : 1; });
+      playIdx.forEach(i=>{ ps[i].weight = vals[i] <= minV * 1.05 ? 10000 : 1; });
       draw();
       toast('Все призы намного дороже кейса — вес отдан минимальному призу', 'warn');
       return;
     }
-    // 1) Keep ultra-rare chase jackpots (>6x case price) at tiny integer weights (1..3)
+    // 1) Keep ultra-rare chase jackpots (>6x case price) at tiny weights
     // and scale total pool high enough so jackpot EV <= 4% of case price without starving mid drops
     let jSumW = 0, jSumWV = 0;
     const jWeights = {};
@@ -14108,9 +14245,10 @@ function openAdmCaseEditor(cid){
         <div class="muted" style="font-size:11px">Цены подарков берутся с TG / Fragment / MRKT с учётом скидки кейса (-${ec.priceDiscountPct??15}%) и блокируются от ручного искажения.</div>
         ${ec.prizes.map((p,i)=>{
           const isGift = p.prizeType === 'NFT_GIFT' || p.prizeType === 'REGULAR_GIFT';
-          const pct = st.tw > 0 ? (Math.max(1, Number(p.weight || 0)) / st.tw) * 100 : 0;
-          const pctTxt = pct >= 1 ? pct.toFixed(1) + '%' : pct.toFixed(3) + '%';
-          return `<div class="gcard col" style="gap:5px;padding:8px">
+          const isOff = !!p.dropDisabled;
+          const pct = (!isOff && st.tw > 0) ? (_parsePrizeWeight(p) / st.tw) * 100 : 0;
+          const pctTxt = isOff ? 'Выкл.' : _fmtWeightPct(pct);
+          return `<div class="gcard col" style="gap:5px;padding:8px;${isOff?'border-color:rgba(239,68,68,.38);opacity:.82':''}">
           <div class="row">
             <div class="field-col" style="flex:1">${renderFieldLabel('Тип')}<select class="sel" onchange="window._setPrizeType(${i},this.value)">
               <option value="NFT_GIFT" ${p.prizeType==='NFT_GIFT'?'selected':''}>NFT подарок</option>
@@ -14126,9 +14264,10 @@ function openAdmCaseEditor(cid){
           <div class="row" style="align-items:flex-end">
             <div class="field-col" style="flex:1">${renderFieldLabel('Название')}<input class="inp" placeholder="Название" value="${esc(p.title)}" oninput="window._editCase.prizes[${i}].title=this.value"/></div>
             <div class="field-col" style="max-width:86px">${renderFieldLabel('Цена')}<input type="number" class="inp" style="${isGift?'opacity:.65':''}" title="${isGift?'Авто-цена TG/MRKT':'Звёзд'}" value="${p.starsValue}" ${isGift?'disabled':''} oninput="window._editCase.prizes[${i}].starsValue=Number(this.value);window._refreshCaseRtpLive()"/></div>
-            <div class="field-col" style="max-width:84px"><span class="field-lbl" style="display:flex;justify-content:space-between;gap:4px"><span>Вес</span><span id="admPrizePct_${i}" style="color:var(--cyan)">${pctTxt}</span></span><input type="number" min="1" class="inp" title="Вес" value="${p.weight}" oninput="window._editCase.prizes[${i}].weight=Number(this.value);window._refreshCaseRtpLive()"/></div>
+            <div class="field-col" style="max-width:96px"><span class="field-lbl" style="display:flex;justify-content:space-between;gap:4px"><span>Вес</span><span id="admPrizePct_${i}" style="color:${isOff?'#FCA5A5':'var(--cyan)'}">${pctTxt}</span></span><input type="number" min="0.000001" step="any" class="inp" title="Вес (от 0.000001)" value="${p.weight}" oninput="window._editCase.prizes[${i}].weight=Math.max(0.000001, Number(String(this.value).replace(',','.'))||0.000001);window._refreshCaseRtpLive()"/></div>
             <button class="btn btn-danger btn-sm" onclick="window._editCase.prizes.splice(${i},1);window._redrawCaseModal()">X</button>
           </div>
+          <label class="between" style="padding-top:4px;border-top:1px dashed var(--border)"><span style="font-size:11.5px;color:${isOff?'#FCA5A5':'var(--txt2)'}">Запретить дроп (только витрина)</span>${renderToggleHtml(`onchange="window._editCase.prizes[${i}].dropDisabled=this.checked;window._redrawCaseModal()"`, isOff)}</label>
         </div>`;
         }).join('')}
         <button class="btn btn-emerald" onclick="window._saveEditCase()">Сохранить кейс</button>
@@ -14140,7 +14279,7 @@ function openAdmCaseEditor(cid){
   window._redrawCaseModal = draw;
   window._addCasePrize = ()=>{
     const d = window._editCase.priceDiscountPct ?? defDisc;
-    window._editCase.prizes.push({prizeType:'REGULAR_GIFT',giftSlug:'reg_bear',title:'Мишка',rarity:'COMMON',starsValue:_mktStars('reg_bear',15,d),premDays:0,weight:100,imageUrl:'/api/gift-art/reg_bear'});
+    window._editCase.prizes.push({prizeType:'REGULAR_GIFT',giftSlug:'reg_bear',title:'Мишка',rarity:'COMMON',starsValue:_mktStars('reg_bear',15,d),premDays:0,weight:100,dropDisabled:false,imageUrl:'/api/gift-art/reg_bear'});
     draw();
   };
   window._applyPreset = (idx, slug)=>{
@@ -14740,11 +14879,8 @@ function renderAdminEconomySub(stage){
         <b>Умная система (Smart Economy)</b>
         ${renderToggleHtml(`id="ecSmartOn"`, st.smartEconomyEnabled !== false)}
       </label>
-      <div class="muted" style="font-size:11.5px">Автоматически держит заданную маржу дома, управляет пулом возврата и подкручивает мягкий зацеп новичкам/убыточным.</div>
-      <div class="row" style="gap:8px">
-        <label class="field-col" style="flex:1">${renderFieldLabel('Маржа дома (1–50%)')}<input id="ecSmartMargin" type="number" min="1" max="50" step="1" class="inp" value="${st.smartHouseMarginPct??25}"/></label>
-        <label class="field-col" style="flex:1">${renderFieldLabel('Шанс зацепа % (0–80%)')}<input id="ecSmartBait" type="number" min="0" max="80" step="1" class="inp" value="${st.smartBaitChancePct??20}"/></label>
-      </div>
+      <div class="muted" style="font-size:11.5px">Работает исключительно от маржи дома: автоматически держит заданную прибыль площадки и даёт ~80% зацепов за счёт пула возврата без ручного процента зацепа.</div>
+      <label class="field-col">${renderFieldLabel('Маржа дома (1–50%)')}<input id="ecSmartMargin" type="number" min="1" max="50" step="1" class="inp" value="${st.smartHouseMarginPct??25}"/></label>
     </div>
 
     <div class="gcard col" style="gap:9px;border-color:rgba(16,185,129,.35)">
@@ -14764,7 +14900,7 @@ function renderAdminEconomySub(stage){
         <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 ₽ (от 0.0001)')}<input id="ecSpr" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerRub??0.98}"/></label>
       </div>
       <div class="row" style="gap:8px">
-        <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 XTR (от 0.0001)')}<input id="ecSpx" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerXtr??1.0}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Звёзд сайта за 1 star (от 0.0001)')}<input id="ecSpx" type="number" min="0.0001" step="0.0001" class="inp" value="${st.starsPerXtr??1.0}"/></label>
         <label class="field-col" style="flex:1">${renderFieldLabel('Мин. вывод Stars (от 0.25)')}<input id="ecMinWd" type="number" min="0.25" step="0.25" class="inp" value="${Number(st.minWithdrawStars??100)}"/></label>
       </div>
       <div class="row" style="gap:8px;align-items:flex-end">
@@ -14787,8 +14923,8 @@ function renderAdminEconomySub(stage){
         <label class="field-col" style="flex:1">${renderFieldLabel('Premium 30д (₽)')}<input id="ecPremRub30" type="number" class="inp" value="${st.prem30dRub||179}"/></label>
       </div>
       <div class="row" style="gap:8px">
-        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 10д (TG XTR)')}<input id="ecPremXtr10" type="number" class="inp" value="${st.stars10dPrice||99}"/></label>
-        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 30д (TG XTR)')}<input id="ecPremXtr30" type="number" class="inp" value="${st.stars30dPrice||199}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 10д (TG stars)')}<input id="ecPremXtr10" type="number" class="inp" value="${st.stars10dPrice||99}"/></label>
+        <label class="field-col" style="flex:1">${renderFieldLabel('Premium 30д (TG stars)')}<input id="ecPremXtr30" type="number" class="inp" value="${st.stars30dPrice||199}"/></label>
       </div>
       <label class="field-col">${renderFieldLabel('Скидка Premium (%)')}<input id="ecPremDisc" type="number" class="inp" value="${st.premDiscountPct||0}"/></label>
     </div>
@@ -14841,7 +14977,6 @@ async function saveAdmEconomy(){
       economyReserve: Number(document.getElementById('ecReserve').value),
       smartEconomyEnabled: !!document.getElementById('ecSmartOn')?.checked,
       smartHouseMarginPct: Number(document.getElementById('ecSmartMargin').value),
-      smartBaitChancePct: Number(document.getElementById('ecSmartBait').value),
       gramAutoRate: !!document.getElementById('ecGramAuto')?.checked,
       tonRubRate: Number(document.getElementById('ecTonRub').value),
       starsPerRub: Number(document.getElementById('ecSpr').value),
@@ -15105,6 +15240,12 @@ function renderAdminSpecialSub(stage){
       <div class="field-col">${renderFieldLabel('TON кошелёк приёма оплат')}<input id="spTonAddr" class="inp" placeholder="UQ..." value="${esc(st.tonWalletAddress||'')}"/></div>
       <button class="btn btn-cyan btn-sm" onclick="updSys({tonWalletAddress:document.getElementById('spTonAddr').value})">Сохранить кошелёк</button>
     </div>
+    <div class="gcard col" style="gap:8px">
+      <b>Реферальная программа</b>
+      <div class="muted" style="font-size:11.5px">При первом пополнении друга от 10 ₽ пригласивший также получает разовый бонус 5 ₽ звёздами.</div>
+      <div class="field-col">${renderFieldLabel('Процент реферальных выплат (0–100%)')}<input id="spRefPct" type="number" min="0" max="100" step="0.5" class="inp" value="${st.referralCommissionPct??15}"/></div>
+      <button class="btn btn-cyan btn-sm" onclick="updSys({referralCommissionPct:Number(document.getElementById('spRefPct').value)})">Сохранить реферальный %</button>
+    </div>
   `);
 }
 async function updSys(patch){ const r=await api('/api/mini-admin/settings',{method:'POST',body:JSON.stringify(patch)}); S.settings=r.settings; applyThemeAndGlass(); startSeasonalRenderer(); toast('Сохранено'); }
@@ -15256,6 +15397,12 @@ async function bootstrapApp(){
   finally{ hideSplashLoader(); }
 }
 
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) catchUpFakeFeed(); });
+window.addEventListener('focus', ()=>{ catchUpFakeFeed(); });
+window.addEventListener('pageshow', ()=>{ catchUpFakeFeed(); });
+if (tgApp && tgApp.onEvent){
+  try{ tgApp.onEvent('activated', ()=>{ catchUpFakeFeed(); }); }catch(_){}
+}
 bootstrapApp();
 </script>
 </body>
