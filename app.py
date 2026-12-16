@@ -7701,7 +7701,7 @@ async def api_ma_users(request: web.Request) -> web.Response:
                 bu_by_uid: dict[int, dict[str, Any]] = {}
                 if tg_ids or uids:
                     cur.execute(
-                        "SELECT tg_user_id, linked_uid, username, first_seen_at, last_seen_at, messages_count FROM carbonup_bot_users WHERE linked_uid = ANY(%s) OR tg_user_id = ANY(%s)",
+                        "SELECT tg_user_id, linked_uid, username, first_seen_at, last_seen_at FROM carbonup_bot_users WHERE linked_uid = ANY(%s) OR tg_user_id = ANY(%s)",
                         (uids, tg_ids or [-1]),
                     )
                     for br in cur.fetchall():
@@ -7709,6 +7709,16 @@ async def api_ma_users(request: web.Request) -> web.Response:
                             bu_by_tg[int(br["tg_user_id"])] = br
                         if br.get("linked_uid"):
                             bu_by_uid[int(br["linked_uid"])] = br
+
+                all_tg_ids = sorted({int(x) for x in tg_ids if x} | set(bu_by_tg.keys()))
+                msg_cnt_map: dict[int, int] = {}
+                if all_tg_ids:
+                    cur.execute(
+                        "SELECT tg_user_id, COUNT(*) AS cnt FROM carbonup_bot_messages WHERE tg_user_id = ANY(%s) GROUP BY tg_user_id",
+                        (all_tg_ids,),
+                    )
+                    for mr in cur.fetchall():
+                        msg_cnt_map[int(mr["tg_user_id"])] = int(mr["cnt"] or 0)
 
                 sc = get_sys_config(cur)
                 spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
@@ -7729,7 +7739,7 @@ async def api_ma_users(request: web.Request) -> web.Response:
                 out_users: list[dict[str, Any]] = []
                 for r in rows:
                     uid_r = int(r["rec_uid"])
-                    br = bu_by_tg.get(int(r["tg_user_id"])) if r.get("tg_user_id") else bu_by_uid.get(uid_r)
+                    br = (bu_by_tg.get(int(r["tg_user_id"])) if r.get("tg_user_id") else None) or bu_by_uid.get(uid_r)
                     if br:
                         if int(br.get("last_seen_at") or 0) > int(r.get("tg_last_seen_at") or 0):
                             r["tg_last_seen_at"] = int(br["last_seen_at"])
@@ -7737,6 +7747,7 @@ async def api_ma_users(request: web.Request) -> web.Response:
                             r["tg_first_seen_at"] = int(br["first_seen_at"])
                         if not str(r.get("tg_username") or "").strip() and str(br.get("username") or "").strip():
                             r["tg_username"] = str(br["username"]).strip()
+                    tg_id_eff = int(r["tg_user_id"]) if r.get("tg_user_id") else int((br or {}).get("tg_user_id") or 0)
                     su = serialize_user(cur, r, include_admin_meta=can_wifi)
                     pm = pmap.get(uid_r, {"topupRub": 0.0, "topupStars": 0.0, "approvedWdStars": 0.0, "profitScoreStars": 0.0, "profitScoreRub": 0.0})
                     su["stats"] = {
@@ -7746,7 +7757,7 @@ async def api_ma_users(request: web.Request) -> web.Response:
                         "profitScoreStars": pm["profitScoreStars"],
                         "casesOpened": cases_cnt_map.get(uid_r, 0),
                         "gamesCount": games_cnt_map.get(uid_r, 0),
-                        "tgMessagesCount": int((br or {}).get("messages_count") or 0),
+                        "tgMessagesCount": msg_cnt_map.get(tg_id_eff, 0) if tg_id_eff else 0,
                     }
                     out_users.append(su)
                 return _json_ok({"users": out_users})
@@ -7773,15 +7784,20 @@ async def api_ma_user_audit(request: web.Request) -> web.Response:
                 tg_uid_val = tu.get("tg_user_id")
                 if tg_uid_val:
                     cur.execute(
-                        "SELECT tg_user_id, username, first_name, last_name, first_seen_at, last_seen_at, messages_count FROM carbonup_bot_users WHERE tg_user_id=%s OR linked_uid=%s ORDER BY last_seen_at DESC LIMIT 1",
+                        "SELECT tg_user_id, username, first_name, last_name, first_seen_at, last_seen_at FROM carbonup_bot_users WHERE tg_user_id=%s OR linked_uid=%s ORDER BY last_seen_at DESC LIMIT 1",
                         (int(tg_uid_val), target_uid),
                     )
                 else:
                     cur.execute(
-                        "SELECT tg_user_id, username, first_name, last_name, first_seen_at, last_seen_at, messages_count FROM carbonup_bot_users WHERE linked_uid=%s ORDER BY last_seen_at DESC LIMIT 1",
+                        "SELECT tg_user_id, username, first_name, last_name, first_seen_at, last_seen_at FROM carbonup_bot_users WHERE linked_uid=%s ORDER BY last_seen_at DESC LIMIT 1",
                         (target_uid,),
                     )
                 bu = cur.fetchone() or {}
+                eff_tg_uid = int(tu.get("tg_user_id") or bu.get("tg_user_id") or 0)
+                tg_msg_cnt = 0
+                if eff_tg_uid:
+                    cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_bot_messages WHERE tg_user_id=%s", (eff_tg_uid,))
+                    tg_msg_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
                 if int(bu.get("last_seen_at") or 0) > int(tu.get("tg_last_seen_at") or 0):
                     tu["tg_last_seen_at"] = int(bu["last_seen_at"])
                 if not int(tu.get("tg_first_seen_at") or 0) and int(bu.get("first_seen_at") or 0):
@@ -7818,7 +7834,7 @@ async def api_ma_user_audit(request: web.Request) -> web.Response:
                     rb = cur.fetchone()
                     if rb:
                         ref_by_info = {"id": int(rb["rec_uid"]), "login": rb["entry_tag"], "firstName": rb.get("title_first") or ""}
-                cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_sessions WHERE user_id=%s AND expires_at > %s", (target_uid, now_ms()))
+                cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_user_sessions WHERE user_id=%s AND expires_at > %s", (target_uid, now_ms()))
                 sess_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
 
                 if can_logs:
@@ -7889,7 +7905,7 @@ async def api_ma_user_audit(request: web.Request) -> web.Response:
                         "tgLastName": str(bu.get("last_name") or "").strip(),
                         "tgFirstSeenAt": int(tu.get("tg_first_seen_at") or bu.get("first_seen_at") or 0),
                         "tgLastSeenAt": int(tu.get("tg_last_seen_at") or bu.get("last_seen_at") or 0),
-                        "messagesCount": int(bu.get("messages_count") or 0),
+                        "messagesCount": tg_msg_cnt,
                     },
                     "inventory": inv,
                     "games": games,
@@ -9404,7 +9420,8 @@ async def api_web_adm_dashboard(request: web.Request) -> web.Response:
                 cur.execute("SELECT w.id, w.kind, w.gift_title, w.stars_amount, w.target_address, w.status, w.created_at, p.entry_tag FROM carbonup_withdrawals w LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY CASE WHEN w.status='PENDING' THEN 0 ELSE 1 END, w.created_at DESC LIMIT 30")
                 wds = [{"id": w["id"], "login": w.get("entry_tag") or "", "kind": w["kind"], "giftTitle": w["gift_title"], "starsAmount": float(w["stars_amount"]), "targetAddress": w["target_address"], "status": w["status"], "createdAt": w["created_at"]} for w in cur.fetchall()]
                 cur.execute(
-                    """SELECT b.tg_user_id, b.username, b.first_name, b.linked_uid, b.first_seen_at AS tg_first_seen_at, b.last_seen_at AS tg_last_seen_at, b.messages_count,
+                    """SELECT b.tg_user_id, b.username, b.first_name, b.linked_uid, b.first_seen_at AS tg_first_seen_at, b.last_seen_at AS tg_last_seen_at,
+                           COALESCE((SELECT COUNT(*) FROM carbonup_bot_messages m WHERE m.tg_user_id=b.tg_user_id), 0) AS messages_count,
                            p.entry_tag AS app_login, p.last_seen_at AS app_last_seen_at, p.online_flag AS app_online_flag
                     FROM carbonup_bot_users b
                     LEFT JOIN carbonup_profiles p ON (p.rec_uid=b.linked_uid OR (b.linked_uid IS NULL AND p.tg_user_id=b.tg_user_id))
@@ -14701,14 +14718,16 @@ function renderAdminUsersSub(stage){
     }).join('')}
   `);
 }
-async function searchAdmUsers(){ const q=document.getElementById('admUserQ').value; const r=await api('/api/mini-admin/users?q='+encodeURIComponent(q)); S.adminUsers=r.users||[]; render(); }
+async function searchAdmUsers(){ try{ const q=document.getElementById('admUserQ').value; const r=await api('/api/mini-admin/users?q='+encodeURIComponent(q)); S.adminUsers=r.users||[]; render(); }catch(e){ toast((e&&e.message)||'Ошибка поиска','err'); } }
 async function openAdmAudit(uid){
-  const r=await api(`/api/mini-admin/users/${uid}/audit`);
-  S.adminSelectedUser=r.user; S.adminAuditData=r;
-  window._admPermDraftUid = r.user ? r.user.id : 0;
-  window._admPermDraft = JSON.parse(JSON.stringify((r.user && r.user.permissions) || {}));
-  if (!S.adminAuditTab || !['info','perms','inv','openings','games','wds','warns','chg','net','pay'].includes(S.adminAuditTab)) S.adminAuditTab='info';
-  render();
+  try{
+    const r=await api(`/api/mini-admin/users/${uid}/audit`);
+    S.adminSelectedUser=r.user; S.adminAuditData=r;
+    window._admPermDraftUid = r.user ? r.user.id : 0;
+    window._admPermDraft = JSON.parse(JSON.stringify((r.user && r.user.permissions) || {}));
+    if (!S.adminAuditTab || !['info','perms','inv','openings','games','wds','warns','chg','net','pay'].includes(S.adminAuditTab)) S.adminAuditTab='info';
+    render();
+  }catch(e){ toast((e&&e.message)||'Ошибка загрузки пользователя','err'); }
 }
 async function admUserAct(uid, body){ try{ const r=await api(`/api/mini-admin/users/${uid}/action`,{method:'POST',body:JSON.stringify(body)}); S.adminSelectedUser=r.user; toast('Выполнено'); openAdmAudit(uid); }catch(e){ toast(e.message,'err'); } }
 function admWarnPrompt(uid){ const r=prompt('Причина предупреждения:'); if(r) admUserAct(uid,{action:'warn',reason:r}); }
