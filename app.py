@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*
 """
 URBAN GIFTS — Full-Stack Single-File Telegram Bot + Mini App + /admin Server (Python 3)
 Cases, Telegram Gifts (NFT & Regular), 5 Mini-Games, Stars (⭐) Economy,
