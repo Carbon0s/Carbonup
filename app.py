@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*
+# -*- coding: utf-8 -*-
 """
 URBAN GIFTS — Full-Stack Single-File Telegram Bot + Mini App + /admin Server (Python 3)
 Cases, Telegram Gifts (NFT & Regular), 5 Mini-Games, Stars (⭐) Economy,
@@ -1739,6 +1739,24 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_cu_crypto_ord_u ON carbonup_crypto_orders(user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_cu_sup_u ON carbonup_support_tickets(user_id, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_cu_notices_u_c ON carbonup_user_notices(user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_cu_bot_msg_uid ON carbonup_bot_messages(tg_user_id, created_at ASC, id ASC);
+
+            INSERT INTO carbonup_bot_users (tg_user_id, username, first_name, last_name, linked_uid, first_seen_at, last_seen_at)
+            SELECT m.tg_user_id, COALESCE(MAX(p.tg_username), ''), COALESCE(MAX(p.title_first), ''), '', MAX(p.rec_uid),
+                   MIN(m.created_at), MAX(m.created_at)
+            FROM carbonup_bot_messages m
+            LEFT JOIN carbonup_profiles p ON p.tg_user_id = m.tg_user_id
+            WHERE m.tg_user_id IS NOT NULL AND m.tg_user_id > 0
+            GROUP BY m.tg_user_id
+            ON CONFLICT (tg_user_id) DO NOTHING;
+
+            INSERT INTO carbonup_bot_users (tg_user_id, username, first_name, last_name, linked_uid, first_seen_at, last_seen_at)
+            SELECT p.tg_user_id, COALESCE(p.tg_username, ''), COALESCE(p.title_first, ''), '', p.rec_uid,
+                   COALESCE(NULLIF(p.tg_first_seen_at, 0), p.joined_stamp),
+                   COALESCE(NULLIF(p.tg_last_seen_at, 0), p.last_seen_at)
+            FROM carbonup_profiles p
+            WHERE p.tg_user_id IS NOT NULL AND p.tg_user_id > 0
+            ON CONFLICT (tg_user_id) DO NOTHING;
             """)
 
             cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='xtr_rate_1to1_v1'")
@@ -4038,14 +4056,23 @@ def log_bot_msg(tg_uid: int, direction: str, text: str, msg_type: str = "text") 
         pass
 
 
-async def tg_send_message(chat_id: int, text: str, reply_markup: Optional[dict[str, Any]] = None, parse_mode: str = "HTML") -> dict[str, Any]:
+async def tg_send_message(
+    chat_id: int,
+    text: str,
+    reply_markup: Optional[dict[str, Any]] = None,
+    parse_mode: str = "HTML",
+    log_out: bool = True,
+) -> dict[str, Any]:
     payload: dict[str, Any] = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
     if parse_mode:
         payload["parse_mode"] = parse_mode
     if reply_markup:
         payload["reply_markup"] = reply_markup
     res = await tg_api("sendMessage", payload)
-    if res.get("ok"):
+    if not res.get("ok") and parse_mode and "parse entities" in str(res.get("description") or "").lower():
+        payload.pop("parse_mode", None)
+        res = await tg_api("sendMessage", payload)
+    if res.get("ok") and log_out:
         log_bot_msg(chat_id, "OUT", text, "text")
     return res
 
@@ -4065,7 +4092,7 @@ async def tg_create_stars_invoice_link(title: str, description: str, payload_str
 
 
 async def tg_send_stars_invoice(chat_id: int, title: str, description: str, payload_str: str, amount_xtr: int) -> dict[str, Any]:
-    return await tg_api("sendInvoice", {
+    res = await tg_api("sendInvoice", {
         "chat_id": chat_id,
         "title": title[:32],
         "description": description[:255],
@@ -4074,6 +4101,9 @@ async def tg_send_stars_invoice(chat_id: int, title: str, description: str, payl
         "currency": "XTR",
         "prices": [{"label": title[:32], "amount": max(1, int(amount_xtr))}],
     })
+    if res.get("ok"):
+        log_bot_msg(chat_id, "OUT", f"[Счёт Stars] {title} ({amount_xtr} XTR)", "invoice")
+    return res
 
 
 async def upsert_bot_user(tg_user: dict[str, Any]) -> Optional[int]:
@@ -4150,6 +4180,8 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         chat_id = int((cb.get("message") or {}).get("chat", {}).get("id") or tg_id)
         data = str(cb.get("data") or "")
         linked_uid = await upsert_bot_user(from_u)
+        if tg_id and data:
+            log_bot_msg(tg_id, "IN", f"[Кнопка] {data}", "callback")
         await tg_api("answerCallbackQuery", {"callback_query_id": cb_id})
 
         if data == "menu_shop":
@@ -4302,6 +4334,7 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
         sp = msg["successful_payment"]
         pl = str(sp.get("invoice_payload") or "")
         charge_id = str(sp.get("telegram_payment_charge_id") or "")
+        log_bot_msg(tg_id, "IN", f"[Оплата Telegram Stars] {sp.get('total_amount') or 0} XTR ({pl})", "payment")
         if (pl.startswith("carbonup_stars_") or pl.startswith("ug_stars_")) and DATABASE_URL:
             pcode = pl.split("_stars_", 1)[1]
 
@@ -4334,6 +4367,36 @@ async def handle_tg_update(upd: dict[str, Any]) -> None:
     text = str(msg.get("text") or "").strip()
     if text:
         log_bot_msg(tg_id, "IN", text, "text")
+    elif tg_id:
+        cap = str(msg.get("caption") or "").strip()
+        m_kind = "media"
+        m_lbl = "[Сообщение]"
+        if msg.get("photo"):
+            m_kind, m_lbl = "photo", "[Фото]"
+        elif msg.get("sticker"):
+            em = str((msg["sticker"] or {}).get("emoji") or "")
+            m_kind, m_lbl = "sticker", f"[Стикер {em}]".strip()
+        elif msg.get("voice"):
+            m_kind, m_lbl = "voice", "[Голосовое сообщение]"
+        elif msg.get("video_note"):
+            m_kind, m_lbl = "video_note", "[Видеосообщение]"
+        elif msg.get("video"):
+            m_kind, m_lbl = "video", "[Видео]"
+        elif msg.get("animation"):
+            m_kind, m_lbl = "animation", "[GIF / Анимация]"
+        elif msg.get("document"):
+            fn_doc = str((msg["document"] or {}).get("file_name") or "").strip()
+            m_kind, m_lbl = "document", f"[Файл {fn_doc}]".strip()
+        elif msg.get("audio"):
+            m_kind, m_lbl = "audio", "[Аудио]"
+        elif msg.get("gift"):
+            m_kind, m_lbl = "gift", "[Подарок Telegram]"
+        elif msg.get("contact"):
+            m_kind, m_lbl = "contact", "[Контакт]"
+        elif msg.get("location"):
+            m_kind, m_lbl = "location", "[Геолокация]"
+        full_in = f"{m_lbl} {cap}".strip() if cap else m_lbl
+        log_bot_msg(tg_id, "IN", full_in, m_kind)
 
     if text.startswith("/start"):
         parts = text.split(maxsplit=1)
@@ -7673,6 +7736,14 @@ async def api_calendar_claim(request: web.Request) -> web.Response:
 
 
 # ---- In-App Mini-Admin Handlers ----
+_MINI_USERS_COLS = (
+    "rec_uid, entry_tag, title_first, rank_badge, hide_role_prefix, perms_json, "
+    "vip_flag, premium_until_ms, stars_balance, has_avatar_flag, avatar_accent, "
+    "nick_color_1, nick_color_2, tg_username, ban_flag, ban_until_ms, "
+    "online_flag, last_seen_at, tg_last_seen_at"
+)
+
+
 async def api_ma_users(request: web.Request) -> web.Response:
     q = str(request.query.get("q") or "").strip().lower()
 
@@ -7683,83 +7754,64 @@ async def api_ma_users(request: web.Request) -> web.Response:
                 _require_admin_perm(u, "manageUsers")
                 if q:
                     cur.execute(
-                        f"""SELECT {PROFILE_COLS} FROM carbonup_profiles
+                        f"""SELECT {_MINI_USERS_COLS} FROM carbonup_profiles
                         WHERE LOWER(entry_tag) LIKE %s OR LOWER(title_first) LIKE %s
                            OR LOWER(COALESCE(tg_username,'')) LIKE %s OR CAST(rec_uid AS TEXT)=%s OR UPPER(guard_code)=%s
-                        ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 80""",
+                        ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 60""",
                         (f"%{q}%", f"%{q}%", f"%{q.lstrip('@')}%", q, q.upper()),
                     )
                 else:
-                    cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 80")
-                rows = [dict(r) for r in cur.fetchall()]
+                    cur.execute(f"SELECT {_MINI_USERS_COLS} FROM carbonup_profiles ORDER BY online_flag DESC, last_seen_at DESC, rec_uid DESC LIMIT 60")
+                rows = cur.fetchall()
                 if not rows:
                     return _json_ok({"users": []})
 
-                uids = [int(r["rec_uid"]) for r in rows]
-                tg_ids = [int(r["tg_user_id"]) for r in rows if r.get("tg_user_id")]
-                bu_by_tg: dict[int, dict[str, Any]] = {}
-                bu_by_uid: dict[int, dict[str, Any]] = {}
-                if tg_ids or uids:
-                    cur.execute(
-                        "SELECT tg_user_id, linked_uid, username, first_seen_at, last_seen_at FROM carbonup_bot_users WHERE linked_uid = ANY(%s) OR tg_user_id = ANY(%s)",
-                        (uids, tg_ids or [-1]),
-                    )
-                    for br in cur.fetchall():
-                        if br.get("tg_user_id"):
-                            bu_by_tg[int(br["tg_user_id"])] = br
-                        if br.get("linked_uid"):
-                            bu_by_uid[int(br["linked_uid"])] = br
-
-                all_tg_ids = sorted({int(x) for x in tg_ids if x} | set(bu_by_tg.keys()))
-                msg_cnt_map: dict[int, int] = {}
-                if all_tg_ids:
-                    cur.execute(
-                        "SELECT tg_user_id, COUNT(*) AS cnt FROM carbonup_bot_messages WHERE tg_user_id = ANY(%s) GROUP BY tg_user_id",
-                        (all_tg_ids,),
-                    )
-                    for mr in cur.fetchall():
-                        msg_cnt_map[int(mr["tg_user_id"])] = int(mr["cnt"] or 0)
-
-                sc = get_sys_config(cur)
-                spr = max(0.0001, float(sc.get("stars_per_rub") or DEFAULT_STARS_PER_RUB))
-                s_xtr = max(0.0001, float(sc.get("stars_per_xtr") or DEFAULT_STARS_PER_XTR))
-                pmap = _compute_users_profit_map(cur, uids, spr, s_xtr)
-
-                cases_cnt_map: dict[int, int] = {}
-                cur.execute("SELECT user_id, COALESCE(SUM(qty),0) AS cnt FROM carbonup_case_openings WHERE user_id = ANY(%s) GROUP BY user_id", (uids,))
-                for cr in cur.fetchall():
-                    cases_cnt_map[int(cr["user_id"])] = int(cr["cnt"] or 0)
-
-                games_cnt_map: dict[int, int] = {}
-                cur.execute("SELECT user_id, COUNT(*) AS cnt FROM carbonup_game_rounds WHERE user_id = ANY(%s) AND status='FINISHED' GROUP BY user_id", (uids,))
-                for gr in cur.fetchall():
-                    games_cnt_map[int(gr["user_id"])] = int(gr["cnt"] or 0)
-
-                can_wifi = has_admin_perm(u, "viewWifiLogs")
+                ts_now = now_ms()
                 out_users: list[dict[str, Any]] = []
                 for r in rows:
                     uid_r = int(r["rec_uid"])
-                    br = (bu_by_tg.get(int(r["tg_user_id"])) if r.get("tg_user_id") else None) or bu_by_uid.get(uid_r)
-                    if br:
-                        if int(br.get("last_seen_at") or 0) > int(r.get("tg_last_seen_at") or 0):
-                            r["tg_last_seen_at"] = int(br["last_seen_at"])
-                        if not int(r.get("tg_first_seen_at") or 0) and int(br.get("first_seen_at") or 0):
-                            r["tg_first_seen_at"] = int(br["first_seen_at"])
-                        if not str(r.get("tg_username") or "").strip() and str(br.get("username") or "").strip():
-                            r["tg_username"] = str(br["username"]).strip()
-                    tg_id_eff = int(r["tg_user_id"]) if r.get("tg_user_id") else int((br or {}).get("tg_user_id") or 0)
-                    su = serialize_user(cur, r, include_admin_meta=can_wifi)
-                    pm = pmap.get(uid_r, {"topupRub": 0.0, "topupStars": 0.0, "approvedWdStars": 0.0, "profitScoreStars": 0.0, "profitScoreRub": 0.0})
-                    su["stats"] = {
-                        "topupRub": pm["topupRub"],
-                        "topupStars": pm["topupStars"],
-                        "approvedWdStars": pm["approvedWdStars"],
-                        "profitScoreStars": pm["profitScoreStars"],
-                        "casesOpened": cases_cnt_map.get(uid_r, 0),
-                        "gamesCount": games_cnt_map.get(uid_r, 0),
-                        "tgMessagesCount": msg_cnt_map.get(tg_id_eff, 0) if tg_id_eff else 0,
-                    }
-                    out_users.append(su)
+                    role = str(r.get("rank_badge") or "USER").upper()
+                    is_adm = role == "ADMIN"
+                    is_mod = role == "MODERATOR"
+                    perms = parse_user_perms(r)
+                    fn = str(r.get("title_first") or "").strip()
+                    ban_until = r.get("ban_until_ms")
+                    is_banned = bool(r.get("ban_flag")) and (not ban_until or int(ban_until) > ts_now)
+                    has_av = bool(r.get("has_avatar_flag"))
+                    last_seen = int(r.get("last_seen_at") or 0)
+                    cp_cnt = (
+                        len([k for k in DEFAULT_PERMS if isinstance(DEFAULT_PERMS.get(k), bool) and k not in ("canBypassMaintenance", "muteUsers")])
+                        if is_adm
+                        else sum(1 for k, v in perms.items() if isinstance(DEFAULT_PERMS.get(k), bool) and k not in ("canBypassMaintenance", "muteUsers") and bool(v))
+                    )
+                    out_users.append({
+                        "id": uid_r,
+                        "login": r["entry_tag"],
+                        "firstName": fn,
+                        "fullName": fn or r["entry_tag"],
+                        "role": role,
+                        "isAdmin": is_adm,
+                        "isModerator": is_mod,
+                        "hideRolePrefix": bool(r.get("hide_role_prefix")),
+                        "permissions": {
+                            "fastConnect": bool(perms.get("fastConnect")),
+                            "canBypassMaintenance": bool(perms.get("canBypassMaintenance")),
+                        },
+                        "customPermsCount": cp_cnt,
+                        "isPremium": is_user_premium_active(r),
+                        "isPremiumLifetime": is_user_prem_lifetime(r),
+                        "stars": floor_quarter(r.get("stars_balance") or 0.0),
+                        "avatarUrl": f"/api/media/avatar/{uid_r}" if has_av else "",
+                        "hasAvatar": has_av,
+                        "avatarAccent": r.get("avatar_accent") or "cyan",
+                        "nickColor1": r.get("nick_color_1") or "",
+                        "nickColor2": r.get("nick_color_2") or "",
+                        "tgUsername": str(r.get("tg_username") or "").strip(),
+                        "tgLastSeenAt": int(r.get("tg_last_seen_at") or 0),
+                        "isBanned": is_banned,
+                        "online": bool(r.get("online_flag")) and (ts_now - last_seen < 90_000),
+                        "lastSeenAt": last_seen,
+                    })
                 return _json_ok({"users": out_users})
 
     return await run_db(_work)
@@ -9399,6 +9451,132 @@ async def api_web_adm_login(request: web.Request) -> web.Response:
     return await run_db(_work)
 
 
+async def api_web_adm_logout(request: web.Request) -> web.Response:
+    tok = request.cookies.get("carbonup_adm_tok", "").strip() or request.headers.get("X-Admin-Token", "").strip()
+
+    def _work() -> web.Response:
+        if tok:
+            with db_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM carbonup_bot_web_sessions WHERE token=%s", (tok,))
+        resp = _json_ok({"ok": True})
+        resp.del_cookie("carbonup_adm_tok")
+        return resp
+
+    return await run_db(_work)
+
+
+async def api_web_adm_update_account(request: web.Request) -> web.Response:
+    tok = request.cookies.get("carbonup_adm_tok", "").strip() or request.headers.get("X-Admin-Token", "").strip()
+    b = safe_json_loads(await request.text(), {})
+    cur_pw = str(b.get("currentPassword") or "")
+    new_uname = str(b.get("newUsername") or "").strip()[:40]
+    new_pw = str(b.get("newPassword") or "")
+    if not cur_pw:
+        return _json_err("Введите текущий пароль")
+    if new_uname and len(new_uname) < 3:
+        return _json_err("Логин должен быть от 3 символов")
+    if new_pw and len(new_pw) < 4:
+        return _json_err("Новый пароль должен быть от 4 символов")
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401)
+                if not verify_password(cur_pw, adm["password_hash"]):
+                    return _json_err("Текущий пароль указан неверно", 403)
+                aid = int(adm["id"])
+                target_uname = new_uname or str(adm["username"])
+                if target_uname.lower() != str(adm["username"]).lower():
+                    cur.execute(
+                        "SELECT id FROM carbonup_bot_web_admins WHERE LOWER(username)=LOWER(%s) AND id<>%s",
+                        (target_uname, aid),
+                    )
+                    if cur.fetchone():
+                        return _json_err("Такой логин уже занят")
+                if not new_pw and target_uname == str(adm["username"]):
+                    return _json_err("Укажите новый логин или новый пароль")
+                if new_pw:
+                    cur.execute(
+                        "UPDATE carbonup_bot_web_admins SET username=%s, password_hash=%s WHERE id=%s RETURNING id, username, role",
+                        (target_uname, hash_password(new_pw), aid),
+                    )
+                    if tok:
+                        cur.execute("DELETE FROM carbonup_bot_web_sessions WHERE admin_id=%s AND token<>%s", (aid, tok))
+                else:
+                    cur.execute(
+                        "UPDATE carbonup_bot_web_admins SET username=%s WHERE id=%s RETURNING id, username, role",
+                        (target_uname, aid),
+                    )
+                fresh = cur.fetchone() or {}
+                return _json_ok({
+                    "ok": True,
+                    "admin": {"id": fresh.get("id", aid), "username": fresh.get("username", target_uname), "role": fresh.get("role", adm["role"])},
+                })
+
+    return await run_db(_work)
+
+
+def _fetch_web_adm_bot_users(cur: Any, q: str = "", limit: int = 80) -> list[dict[str, Any]]:
+    q_clean = str(q or "").strip().lower()
+    q_tag = q_clean.lstrip("@")
+    lim = max(1, min(200, int(limit or 80)))
+    where_sql = ""
+    params: list[Any] = []
+    if q_clean:
+        where_sql = """WHERE CAST(b.tg_user_id AS TEXT)=%s
+            OR LOWER(COALESCE(b.username,'')) LIKE %s
+            OR LOWER(COALESCE(b.first_name,'')) LIKE %s
+            OR LOWER(COALESCE(p.entry_tag,'')) LIKE %s
+            OR LOWER(COALESCE(p.title_first,'')) LIKE %s
+            OR CAST(COALESCE(b.linked_uid, p.rec_uid, 0) AS TEXT)=%s"""
+        params.extend([q_clean, f"%{q_tag}%", f"%{q_clean}%", f"%{q_tag}%", f"%{q_clean}%", q_clean])
+    params.append(lim)
+    cur.execute(
+        f"""SELECT b.tg_user_id, b.username, b.first_name, b.last_name,
+               COALESCE(b.linked_uid, p.rec_uid) AS linked_uid,
+               b.first_seen_at AS tg_first_seen_at, b.last_seen_at AS tg_last_seen_at,
+               COALESCE((SELECT COUNT(*) FROM carbonup_bot_messages m WHERE m.tg_user_id=b.tg_user_id), 0) AS messages_count,
+               lm.text AS last_msg_text, lm.direction AS last_msg_dir, lm.created_at AS last_msg_at,
+               p.entry_tag AS app_login, p.stars_balance AS app_stars,
+               p.last_seen_at AS app_last_seen_at, p.online_flag AS app_online_flag
+        FROM carbonup_bot_users b
+        LEFT JOIN carbonup_profiles p ON (p.rec_uid=b.linked_uid OR (b.linked_uid IS NULL AND p.tg_user_id=b.tg_user_id))
+        LEFT JOIN LATERAL (
+            SELECT text, direction, created_at FROM carbonup_bot_messages m2
+            WHERE m2.tg_user_id=b.tg_user_id ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1
+        ) lm ON TRUE
+        {where_sql}
+        ORDER BY GREATEST(COALESCE(lm.created_at,0), COALESCE(b.last_seen_at,0), COALESCE(p.last_seen_at,0)) DESC
+        LIMIT %s""",
+        tuple(params),
+    )
+    now_t = now_ms()
+    return [
+        {
+            "tgUserId": r.get("tg_user_id"),
+            "username": r.get("username") or "",
+            "firstName": r.get("first_name") or "",
+            "lastName": r.get("last_name") or "",
+            "linkedUid": r.get("linked_uid"),
+            "appLogin": r.get("app_login") or "",
+            "appStars": floor_quarter(r.get("app_stars") or 0.0) if r.get("app_login") else None,
+            "tgFirstSeenAt": int(r.get("tg_first_seen_at") or 0),
+            "tgLastSeenAt": int(r.get("tg_last_seen_at") or 0),
+            "last_seen_at": int(r.get("tg_last_seen_at") or 0),
+            "miniAppLastSeenAt": int(r.get("app_last_seen_at") or 0),
+            "miniAppOnline": bool(r.get("app_online_flag")) and (now_t - int(r.get("app_last_seen_at") or 0) < 90_000),
+            "messagesCount": int(r.get("messages_count") or 0),
+            "lastMsgText": str(r.get("last_msg_text") or ""),
+            "lastMsgDir": str(r.get("last_msg_dir") or ""),
+            "lastMsgAt": int(r.get("last_msg_at") or 0),
+        }
+        for r in cur.fetchall()
+    ]
+
+
 async def api_web_adm_dashboard(request: web.Request) -> web.Response:
     def _work() -> web.Response:
         with db_conn() as conn:
@@ -9419,31 +9597,7 @@ async def api_web_adm_dashboard(request: web.Request) -> web.Response:
                 sc = get_sys_config(cur)
                 cur.execute("SELECT w.id, w.kind, w.gift_title, w.stars_amount, w.target_address, w.status, w.created_at, p.entry_tag FROM carbonup_withdrawals w LEFT JOIN carbonup_profiles p ON p.rec_uid=w.user_id ORDER BY CASE WHEN w.status='PENDING' THEN 0 ELSE 1 END, w.created_at DESC LIMIT 30")
                 wds = [{"id": w["id"], "login": w.get("entry_tag") or "", "kind": w["kind"], "giftTitle": w["gift_title"], "starsAmount": float(w["stars_amount"]), "targetAddress": w["target_address"], "status": w["status"], "createdAt": w["created_at"]} for w in cur.fetchall()]
-                cur.execute(
-                    """SELECT b.tg_user_id, b.username, b.first_name, b.linked_uid, b.first_seen_at AS tg_first_seen_at, b.last_seen_at AS tg_last_seen_at,
-                           COALESCE((SELECT COUNT(*) FROM carbonup_bot_messages m WHERE m.tg_user_id=b.tg_user_id), 0) AS messages_count,
-                           p.entry_tag AS app_login, p.last_seen_at AS app_last_seen_at, p.online_flag AS app_online_flag
-                    FROM carbonup_bot_users b
-                    LEFT JOIN carbonup_profiles p ON (p.rec_uid=b.linked_uid OR (b.linked_uid IS NULL AND p.tg_user_id=b.tg_user_id))
-                    ORDER BY GREATEST(COALESCE(b.last_seen_at,0), COALESCE(p.last_seen_at,0)) DESC LIMIT 40"""
-                )
-                now_t = now_ms()
-                bu = [
-                    {
-                        "tgUserId": r.get("tg_user_id"),
-                        "username": r.get("username") or "",
-                        "firstName": r.get("first_name") or "",
-                        "linkedUid": r.get("linked_uid"),
-                        "appLogin": r.get("app_login") or "",
-                        "tgFirstSeenAt": int(r.get("tg_first_seen_at") or 0),
-                        "tgLastSeenAt": int(r.get("tg_last_seen_at") or 0),
-                        "last_seen_at": int(r.get("tg_last_seen_at") or 0),
-                        "miniAppLastSeenAt": int(r.get("app_last_seen_at") or 0),
-                        "miniAppOnline": bool(r.get("app_online_flag")) and (now_t - int(r.get("app_last_seen_at") or 0) < 90_000),
-                        "messagesCount": int(r.get("messages_count") or 0),
-                    }
-                    for r in cur.fetchall()
-                ]
+                bu = _fetch_web_adm_bot_users(cur, "", 80)
                 return _json_ok({
                     "admin": {"id": adm["id"], "username": adm["username"], "role": adm["role"]},
                     "kpis": {
@@ -9462,6 +9616,157 @@ async def api_web_adm_dashboard(request: web.Request) -> web.Response:
                 })
 
     return await run_db(_work)
+
+
+async def api_web_adm_bot_users(request: web.Request) -> web.Response:
+    q = str(request.query.get("q") or "").strip()
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401)
+                return _json_ok({"botUsers": _fetch_web_adm_bot_users(cur, q, 150)})
+
+    return await run_db(_work)
+
+
+async def api_web_adm_bot_messages(request: web.Request) -> web.Response:
+    try:
+        tg_uid = int(request.match_info.get("tg_uid", 0))
+    except Exception:
+        tg_uid = 0
+    if tg_uid <= 0:
+        return _json_err("Неверный Telegram ID")
+
+    def _work() -> web.Response:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401)
+                cur.execute(
+                    """SELECT b.tg_user_id, b.username, b.first_name, b.last_name,
+                           COALESCE(b.linked_uid, p.rec_uid) AS linked_uid,
+                           b.first_seen_at AS tg_first_seen_at, b.last_seen_at AS tg_last_seen_at,
+                           p.entry_tag AS app_login, p.title_first AS app_first_name,
+                           p.stars_balance AS app_stars, p.rank_badge AS app_role,
+                           p.ban_flag AS app_ban_flag, p.ban_until_ms AS app_ban_until,
+                           p.last_seen_at AS app_last_seen_at, p.online_flag AS app_online_flag
+                    FROM carbonup_bot_users b
+                    LEFT JOIN carbonup_profiles p ON (p.rec_uid=b.linked_uid OR (b.linked_uid IS NULL AND p.tg_user_id=b.tg_user_id))
+                    WHERE b.tg_user_id=%s
+                    LIMIT 1""",
+                    (tg_uid,),
+                )
+                u_row = cur.fetchone()
+                if not u_row:
+                    cur.execute(
+                        """SELECT rec_uid AS linked_uid, tg_user_id, tg_username AS username, title_first AS first_name, '' AS last_name,
+                               tg_first_seen_at, tg_last_seen_at, entry_tag AS app_login, title_first AS app_first_name,
+                               stars_balance AS app_stars, rank_badge AS app_role, ban_flag AS app_ban_flag, ban_until_ms AS app_ban_until,
+                               last_seen_at AS app_last_seen_at, online_flag AS app_online_flag
+                        FROM carbonup_profiles WHERE tg_user_id=%s LIMIT 1""",
+                        (tg_uid,),
+                    )
+                    u_row = cur.fetchone()
+                cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_bot_messages WHERE tg_user_id=%s", (tg_uid,))
+                total_cnt = int((cur.fetchone() or {}).get("cnt") or 0)
+                cur.execute(
+                    """SELECT id, direction, text, msg_type, created_at FROM (
+                        SELECT id, direction, text, msg_type, created_at
+                        FROM carbonup_bot_messages
+                        WHERE tg_user_id=%s
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1000
+                    ) sub ORDER BY created_at ASC, id ASC""",
+                    (tg_uid,),
+                )
+                msgs = [
+                    {
+                        "id": int(m["id"]),
+                        "direction": str(m.get("direction") or "IN"),
+                        "text": str(m.get("text") or ""),
+                        "msgType": str(m.get("msg_type") or "text"),
+                        "createdAt": int(m.get("created_at") or 0),
+                    }
+                    for m in cur.fetchall()
+                ]
+                now_t = now_ms()
+                u_info = {
+                    "tgUserId": tg_uid,
+                    "username": str((u_row or {}).get("username") or ""),
+                    "firstName": str((u_row or {}).get("first_name") or ""),
+                    "lastName": str((u_row or {}).get("last_name") or ""),
+                    "linkedUid": (u_row or {}).get("linked_uid"),
+                    "appLogin": str((u_row or {}).get("app_login") or ""),
+                    "appFirstName": str((u_row or {}).get("app_first_name") or ""),
+                    "appStars": floor_quarter((u_row or {}).get("app_stars") or 0.0) if (u_row and u_row.get("app_login")) else None,
+                    "appRole": str((u_row or {}).get("app_role") or ""),
+                    "tgFirstSeenAt": int((u_row or {}).get("tg_first_seen_at") or 0),
+                    "tgLastSeenAt": int((u_row or {}).get("tg_last_seen_at") or 0),
+                    "miniAppLastSeenAt": int((u_row or {}).get("app_last_seen_at") or 0),
+                    "miniAppOnline": bool((u_row or {}).get("app_online_flag")) and (now_t - int((u_row or {}).get("app_last_seen_at") or 0) < 90_000),
+                    "messagesCount": total_cnt,
+                }
+                return _json_ok({"user": u_info, "messages": msgs, "totalCount": total_cnt})
+
+    return await run_db(_work)
+
+
+async def api_web_adm_bot_send(request: web.Request) -> web.Response:
+    try:
+        tg_uid = int(request.match_info.get("tg_uid", 0))
+    except Exception:
+        tg_uid = 0
+    if tg_uid <= 0:
+        return _json_err("Неверный Telegram ID")
+    b = safe_json_loads(await request.text(), {})
+    txt = str(b.get("text") or "").strip()[:4000]
+    if not txt:
+        return _json_err("Введите текст сообщения")
+
+    def _auth_only() -> Optional[web.Response]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                adm = get_web_admin(request, cur)
+                if not adm:
+                    return _json_err("Не авторизован", 401)
+                return None
+
+    err = await run_db(_auth_only)
+    if err is not None:
+        return err
+
+    res = await tg_send_message(tg_uid, txt, log_out=False)
+    if not res.get("ok"):
+        return _json_err(str(res.get("description") or "Не удалось отправить сообщение в Telegram"))
+
+    ts = now_ms()
+
+    def _save_msg() -> dict[str, Any]:
+        with db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO carbonup_bot_messages (tg_user_id, direction, text, msg_type, created_at) VALUES (%s,'OUT',%s,'admin_dm',%s) RETURNING id, direction, text, msg_type, created_at",
+                    (tg_uid, txt, ts),
+                )
+                row = cur.fetchone() or {}
+                cur.execute(
+                    "INSERT INTO carbonup_bot_users (tg_user_id, username, first_name, last_name, first_seen_at, last_seen_at) VALUES (%s,'','','',%s,0) ON CONFLICT (tg_user_id) DO NOTHING",
+                    (tg_uid, ts),
+                )
+                return {
+                    "id": int(row.get("id") or 0),
+                    "direction": "OUT",
+                    "text": txt,
+                    "msgType": "admin_dm",
+                    "createdAt": int(row.get("created_at") or ts),
+                }
+
+    saved = await run_db(_save_msg)
+    return _json_ok({"ok": True, "message": saved})
 
 
 async def api_web_adm_wd_resolve(request: web.Request) -> web.Response:
@@ -9612,30 +9917,57 @@ ADMIN_PORTAL_HTML = r"""<!DOCTYPE html>
 :root{--bg:#050608;--card:#141720;--border:#262B38;--cyan:#4D7CFF;--gold:#FFC107;--green:#00E676;--red:#EF4444;--txt:#F8FAFC;--muted:#94A3B8}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px}
-.wrap{max-width:1120px;margin:0 auto;padding:18px}
+.wrap{max-width:1160px;margin:0 auto;padding:18px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.btn{padding:9px 15px;border-radius:12px;border:none;cursor:pointer;font-weight:700;font-size:13px;transition:transform .16s cubic-bezier(.34,1.5,.64,1),filter .16s ease,box-shadow .18s ease}
+.btn{padding:9px 14px;border-radius:12px;border:none;cursor:pointer;font-weight:700;font-size:13px;transition:transform .16s cubic-bezier(.34,1.5,.64,1),filter .16s ease,box-shadow .18s ease}
 .btn:active{transform:scale(.94)}
+.btn-sm{padding:6px 11px;font-size:12px;border-radius:10px}
 .btn-cyan{background:linear-gradient(135deg,#091D54,#163896);color:#EEF4FF;border:1px solid rgba(91,135,255,.45);box-shadow:0 4px 14px rgba(9,29,84,.5)}
+.btn-ghost{background:#1B2030;color:#CBD5E1;border:1px solid var(--border)}
 .btn-ok{background:#00E676;color:#04150A}.btn-no{background:#EF4444;color:#fff}
-.inp{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:#0B0D12;color:var(--txt);margin-bottom:8px;transition:border-color .18s ease,box-shadow .18s ease}
+.inp{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:#0B0D12;color:var(--txt);margin-bottom:8px;transition:border-color .18s ease,box-shadow .18s ease;font-family:inherit;font-size:13.5px}
 .inp:focus{outline:none;border-color:#3B68E8;box-shadow:0 0 0 3px rgba(22,56,150,.32)}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{padding:8px 10px;border-bottom:1px solid rgba(148,163,184,.16);text-align:left}
+th,td{padding:8px 10px;border-bottom:1px solid rgba(148,163,184,.16);text-align:left;vertical-align:middle}
 th{color:#8CB0FF}
 .pill{display:inline-block;padding:2px 8px;border-radius:8px;font-size:11px;font-weight:800;background:rgba(16,42,118,.52);color:#C7DCFF;border:1px solid rgba(62,108,232,.42)}
+.modal-bg{position:fixed;inset:0;background:rgba(3,5,10,.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px;z-index:1000}
+.modal-box{width:100%;max-width:680px;max-height:90vh;display:flex;flex-direction:column;background:#111520;border:1px solid #2A3550;border-radius:20px;box-shadow:0 20px 50px rgba(0,0,0,.7);overflow:hidden}
+.modal-hd{padding:14px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;background:#0C101A}
+.modal-bd{padding:14px 16px;overflow-y:auto;flex:1}
+.chat-feed{display:flex;flex-direction:column;gap:8px;min-height:260px;max-height:48vh;overflow-y:auto;padding:12px;background:#07090F;border:1px solid var(--border);border-radius:14px}
+.msg-row{display:flex;flex-direction:column;max-width:84%}
+.msg-row.in{align-self:flex-start;align-items:flex-start}
+.msg-row.out{align-self:flex-end;align-items:flex-end}
+.msg-bub{padding:9px 12px;border-radius:14px;white-space:pre-wrap;word-break:break-word;line-height:1.4;font-size:13px}
+.msg-row.in .msg-bub{background:#192033;border:1px solid rgba(148,163,184,.22);color:#F1F5F9;border-bottom-left-radius:4px}
+.msg-row.out .msg-bub{background:linear-gradient(135deg,#0B2466,#163B9E);border:1px solid rgba(91,135,255,.45);color:#EEF4FF;border-bottom-right-radius:4px}
+.msg-meta{font-size:11px;color:var(--muted);margin-top:3px;display:flex;gap:6px;align-items:center}
+.msg-preview{max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#CBD5E1;font-size:12px}
 </style>
 </head>
 <body>
 <div class="wrap" id="admRoot"></div>
+<div id="admModalRoot"></div>
 <script>
 const root = document.getElementById('admRoot');
+const modalRoot = document.getElementById('admModalRoot');
 const STATUS_RU = {
   PENDING:'В обработке', APPROVED:'Одобрено', REJECTED:'Отклонено', PAID:'Оплачено',
   HELD:'В инвентаре', SOLD:'Продано', WITHDRAWN:'Выведено', WITHDRAW_PENDING:'На выводе',
   NFT_GIFT:'NFT-подарок', REGULAR_GIFT:'Подарок', STARS:'Звёзды', TON:'TON / GRAM', GRAM:'TON / GRAM'
 };
+const MSG_TYPE_RU = {
+  text:'Текст', callback:'Кнопка', payment:'Оплата', invoice:'Счёт Stars', admin_dm:'Личное от админа',
+  photo:'Фото', sticker:'Стикер', voice:'Голосовое', video_note:'Кружок', video:'Видео',
+  animation:'GIF', document:'Файл', audio:'Аудио', gift:'Подарок', contact:'Контакт', location:'Гео', media:'Медиа'
+};
+let CURRENT_ADMIN = null;
+let BOT_USERS_CACHE = [];
+let BOT_QUERY = '';
+let ACTIVE_CHAT_TG_ID = 0;
+
 function ruStatus(v){ return STATUS_RU[String(v||'').toUpperCase()] || String(v||''); }
 async function admApi(p, o={}){
   const r = await fetch(p, Object.assign({headers:{'Content-Type':'application/json'}, credentials:'include'}, o));
@@ -9643,15 +9975,45 @@ async function admApi(p, o={}){
   if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
   return d;
 }
-function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function fmtTs(ms){ const n=Number(ms||0); return n ? new Date(n).toLocaleString('ru-RU') : '—'; }
+
+function renderBotUsersRows(list){
+  const tb = document.getElementById('botUsersTbody');
+  if(!tb) return;
+  if(!list || !list.length){
+    tb.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">Пользователи не найдены</td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map(u=>{
+    const dirLbl = u.lastMsgDir === 'OUT' ? 'Бот: ' : (u.lastMsgDir === 'IN' ? 'Юзер: ' : '');
+    const preview = u.lastMsgText ? (dirLbl + u.lastMsgText) : '—';
+    return `<tr>
+      <td>${u.appLogin ? '<b>@'+esc(u.appLogin)+'</b>' : '<span style="color:var(--muted)">Не привязан</span>'}${u.appStars!=null?`<div style="color:var(--gold);font-size:11.5px">${u.appStars} ⭐</div>`:''}</td>
+      <td><div>${esc(u.firstName||'Пользователь')}${u.username ? ' (@'+esc(u.username)+')' : ''}</div><div style="color:var(--muted);font-size:11px">TG ID: <code>${u.tgUserId}</code></div></td>
+      <td><div class="msg-preview" title="${esc(preview)}">${esc(preview)}</div><div style="color:var(--muted);font-size:11px">${u.lastMsgAt ? fmtTs(u.lastMsgAt) : ''}</div></td>
+      <td>${fmtTs(u.tgLastSeenAt)}</td>
+      <td>${u.miniAppOnline ? '<span class="pill" style="background:rgba(0,230,118,.18);color:#6EE7B7;border-color:rgba(0,230,118,.4)">В сети сейчас</span>' : fmtTs(u.miniAppLastSeenAt)}</td>
+      <td><b>${Number(u.messagesCount||0)}</b></td>
+      <td><button class="btn btn-cyan btn-sm" onclick="openBotChat(${u.tgUserId})">Чат / Написать</button></td>
+    </tr>`;
+  }).join('');
+}
+
 async function loadPortal(){
   try{
     const d = await admApi('/api/web-admin/dashboard');
+    CURRENT_ADMIN = d.admin;
+    BOT_USERS_CACHE = d.botUsers || [];
     const k = d.kpis, s = d.settings;
     root.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-        <div><h2 style="margin:0">URBAN GIFTS — Веб-консоль</h2><div style="color:var(--muted)">Оператор: ${esc(d.admin.username)} (${esc(d.admin.role)})</div></div>
-        <button class="btn btn-cyan" onclick="loadPortal()">Обновить</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div><h2 style="margin:0">URBAN GIFTS — Веб-консоль</h2><div style="color:var(--muted)">Оператор: <b id="admOpName">${esc(d.admin.username)}</b> (${esc(d.admin.role)})</div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost" onclick="openCredsModal()">Сменить ник / пароль</button>
+          <button class="btn btn-cyan" onclick="loadPortal()">Обновить</button>
+          <button class="btn btn-no" onclick="doAdmLogout()">Выйти</button>
+        </div>
       </div>
       <div class="grid">
         <div class="card"><div style="color:var(--muted)">Игроков</div><div style="font-size:24px;font-weight:900">${k.usersCount}</div><div style="color:var(--gold)">Балансы: ${k.usersStarsSum} ⭐</div></div>
@@ -9679,28 +10041,31 @@ async function loadPortal(){
               <td>${w.starsAmount} ⭐</td>
               <td><code>${esc(w.targetAddress)}</code></td>
               <td><span class="pill">${esc(ruStatus(w.status))}</span></td>
-              <td>${w.status==='PENDING'?`<button class="btn btn-ok" onclick="resWd(${w.id},'APPROVED')">Одобрить</button> <button class="btn btn-no" onclick="resWd(${w.id},'REJECTED')">Отклонить</button>`:'—'}</td>
+              <td>${w.status==='PENDING'?`<button class="btn btn-ok btn-sm" onclick="resWd(${w.id},'APPROVED')">Одобрить</button> <button class="btn btn-no btn-sm" onclick="resWd(${w.id},'REJECTED')">Отклонить</button>`:'—'}</td>
             </tr>`).join('')}
           </tbody>
         </table></div>
       </div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-          <h3 style="margin:0">Активность пользователей (TG Бот и Mini App)</h3>
-          <span style="color:var(--muted);font-size:12px">Раздельный учёт последнего входа</span>
+          <div>
+            <h3 style="margin:0">Диалоги с пользователями (TG Бот и Mini App)</h3>
+            <div style="color:var(--muted);font-size:12px">Просмотр полной переписки с ботом (включая старые сообщения) и отправка личных сообщений</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="directTgIdInp" class="inp" style="width:170px;margin:0;padding:7px 10px" placeholder="TG ID для чата"/>
+            <button class="btn btn-ghost btn-sm" onclick="openChatByInput()">Открыть по ID</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <input id="botSearchInp" class="inp" style="flex:1;min-width:220px;margin:0" placeholder="Поиск: @tg_username, имя, @логин, TG ID..." value="${esc(BOT_QUERY)}" onkeydown="if(event.key==='Enter')searchBotUsers()"/>
+          <button class="btn btn-cyan" onclick="searchBotUsers()">Найти</button>
+          <button class="btn btn-ghost" onclick="resetBotSearch()">Сбросить</button>
         </div>
         <div style="overflow-x:auto">
         <table>
-          <thead><tr><th>Игрок</th><th>Telegram</th><th>Был в TG боте</th><th>Был в Mini App</th><th>Сообщений</th></tr></thead>
-          <tbody>
-            ${(d.botUsers||[]).map(u=>`<tr>
-              <td>${u.appLogin ? '@'+esc(u.appLogin) : '—'}</td>
-              <td>${esc(u.firstName||'')}${u.username ? ' (@'+esc(u.username)+')' : ''}</td>
-              <td>${u.tgLastSeenAt ? new Date(Number(u.tgLastSeenAt)).toLocaleString('ru-RU') : '—'}</td>
-              <td>${u.miniAppOnline ? '<span class="pill" style="background:rgba(0,230,118,.18);color:#6EE7B7;border-color:rgba(0,230,118,.4)">В сети сейчас</span>' : (u.miniAppLastSeenAt ? new Date(Number(u.miniAppLastSeenAt)).toLocaleString('ru-RU') : '—')}</td>
-              <td>${Number(u.messagesCount||0)}</td>
-            </tr>`).join('') || '<tr><td colspan="5" style="color:var(--muted)">Нет данных</td></tr>'}
-          </tbody>
+          <thead><tr><th>Mini App</th><th>Telegram / ID</th><th>Последнее сообщение</th><th>Был в TG боте</th><th>Был в Mini App</th><th>Сообщений</th><th>Действие</th></tr></thead>
+          <tbody id="botUsersTbody"></tbody>
         </table></div>
       </div>
       <div class="card">
@@ -9709,16 +10074,167 @@ async function loadPortal(){
         <button class="btn btn-cyan" onclick="sendBc()">Отправить рассылку</button>
       </div>
     `;
+    renderBotUsersRows(BOT_USERS_CACHE);
   }catch(_){
     root.innerHTML = `<div class="card" style="max-width:400px;margin:60px auto">
       <h2 style="margin-top:0">Вход в URBAN GIFTS /admin</h2>
       <input id="al" class="inp" placeholder="Логин" value="admin"/>
-      <input id="ap" type="password" class="inp" placeholder="Пароль"/>
+      <input id="ap" type="password" class="inp" placeholder="Пароль" onkeydown="if(event.key==='Enter')doAdmLogin()"/>
       <button class="btn btn-cyan" style="width:100%" onclick="doAdmLogin()">Войти</button>
       <div id="aerr" style="color:var(--red);margin-top:8px"></div>
     </div>`;
   }
 }
+
+async function searchBotUsers(){
+  BOT_QUERY = (document.getElementById('botSearchInp')?.value || '').trim();
+  const r = await admApi('/api/web-admin/bot-users?q=' + encodeURIComponent(BOT_QUERY));
+  BOT_USERS_CACHE = r.botUsers || [];
+  renderBotUsersRows(BOT_USERS_CACHE);
+}
+async function resetBotSearch(){
+  BOT_QUERY = '';
+  const el = document.getElementById('botSearchInp');
+  if(el) el.value = '';
+  await searchBotUsers();
+}
+function openChatByInput(){
+  const val = Number((document.getElementById('directTgIdInp')?.value || '').trim());
+  if(!val || val <= 0){ alert('Укажите корректный числовой Telegram ID'); return; }
+  openBotChat(val);
+}
+
+function closeAdmModal(){
+  ACTIVE_CHAT_TG_ID = 0;
+  modalRoot.innerHTML = '';
+}
+
+function renderChatMessagesHtml(msgs){
+  if(!msgs || !msgs.length){
+    return '<div style="color:var(--muted);text-align:center;padding:30px">Сообщений в базе пока нет. Вы можете написать пользователю первым ниже.</div>';
+  }
+  return msgs.map(m=>{
+    const isOut = String(m.direction||'IN').toUpperCase() === 'OUT';
+    const who = isOut ? (m.msgType==='admin_dm' ? 'Админ (вы)' : 'Бот') : 'Пользователь';
+    const tLbl = MSG_TYPE_RU[m.msgType] || m.msgType || '';
+    return `<div class="msg-row ${isOut?'out':'in'}">
+      <div class="msg-bub">${esc(m.text)}</div>
+      <div class="msg-meta"><span>${who}</span>${tLbl?`<span>• ${esc(tLbl)}</span>`:''}<span>• ${fmtTs(m.createdAt)}</span></div>
+    </div>`;
+  }).join('');
+}
+
+async function openBotChat(tgUid){
+  ACTIVE_CHAT_TG_ID = Number(tgUid);
+  modalRoot.innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeAdmModal()">
+    <div class="modal-box"><div class="modal-hd"><b>Загрузка переписки...</b><button class="btn btn-ghost btn-sm" onclick="closeAdmModal()">Закрыть</button></div><div class="modal-bd" style="color:var(--muted);padding:30px;text-align:center">Загружаем историю сообщений...</div></div>
+  </div>`;
+  try{
+    const d = await admApi(`/api/web-admin/bot-users/${tgUid}/messages`);
+    if(ACTIVE_CHAT_TG_ID !== Number(tgUid)) return;
+    const u = d.user || {};
+    const titleName = `${u.firstName||'Пользователь'}${u.username?' (@'+u.username+')':''}`;
+    modalRoot.innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeAdmModal()">
+      <div class="modal-box">
+        <div class="modal-hd">
+          <div style="min-width:0">
+            <div style="font-weight:800;font-size:15px">${esc(titleName)}</div>
+            <div style="color:var(--muted);font-size:12px">TG ID: <code>${u.tgUserId}</code> • ${u.appLogin ? 'Mini App: <b>@'+esc(u.appLogin)+'</b> ('+(u.appStars??0)+' ⭐)' : 'Mini App не привязан'} • Сообщений: <b>${d.totalCount||0}</b></div>
+            <div style="color:var(--muted);font-size:11.5px;margin-top:2px">TG бот: ${fmtTs(u.tgLastSeenAt)} • Mini App: ${u.miniAppOnline?'<span style="color:#6EE7B7">В сети сейчас</span>':fmtTs(u.miniAppLastSeenAt)}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button class="btn btn-ghost btn-sm" onclick="openBotChat(${tgUid})">Обновить</button>
+            <button class="btn btn-ghost btn-sm" onclick="closeAdmModal()">Закрыть</button>
+          </div>
+        </div>
+        <div class="modal-bd" style="display:flex;flex-direction:column;gap:10px">
+          <div class="chat-feed" id="admChatFeed">${renderChatMessagesHtml(d.messages||[])}</div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <textarea id="dmMsgTxt" class="inp" rows="3" style="margin:0" placeholder="Написать сообщение лично этому пользователю в Telegram (поддерживается HTML, Ctrl+Enter для отправки)..." onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter')sendDirectMsg(${tgUid})"></textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span id="dmErr" style="color:var(--red);font-size:12px"></span>
+              <button id="dmSendBtn" class="btn btn-cyan" onclick="sendDirectMsg(${tgUid})">Отправить пользователю</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+    const feed = document.getElementById('admChatFeed');
+    if(feed) feed.scrollTop = feed.scrollHeight;
+  }catch(e){
+    modalRoot.innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeAdmModal()">
+      <div class="modal-box"><div class="modal-hd"><b>Ошибка</b><button class="btn btn-ghost btn-sm" onclick="closeAdmModal()">Закрыть</button></div><div class="modal-bd" style="color:var(--red)">${esc(e.message)}</div></div>
+    </div>`;
+  }
+}
+
+async function sendDirectMsg(tgUid){
+  const ta = document.getElementById('dmMsgTxt');
+  const errEl = document.getElementById('dmErr');
+  const btn = document.getElementById('dmSendBtn');
+  const txt = (ta?.value || '').trim();
+  if(!txt){ if(errEl) errEl.textContent='Введите сообщение'; return; }
+  if(errEl) errEl.textContent = '';
+  if(btn) btn.disabled = true;
+  try{
+    await admApi(`/api/web-admin/bot-users/${tgUid}/send`, {method:'POST', body:JSON.stringify({text:txt})});
+    if(ta) ta.value = '';
+    await openBotChat(tgUid);
+    if(BOT_QUERY) await searchBotUsers(); else loadPortal();
+  }catch(e){
+    if(errEl) errEl.textContent = e.message;
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
+
+function openCredsModal(){
+  const curName = (CURRENT_ADMIN && CURRENT_ADMIN.username) || 'admin';
+  modalRoot.innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeAdmModal()">
+    <div class="modal-box" style="max-width:440px">
+      <div class="modal-hd"><b>Смена ника и пароля админки</b><button class="btn btn-ghost btn-sm" onclick="closeAdmModal()">Закрыть</button></div>
+      <div class="modal-bd">
+        <div style="color:var(--muted);font-size:12px;margin-bottom:10px">Оставьте поле «Новый пароль» пустым, если хотите изменить только логин (ник).</div>
+        <label style="font-size:12px;color:var(--muted)">Текущий пароль *</label>
+        <input id="credCurPw" type="password" class="inp" placeholder="Введите текущий пароль"/>
+        <label style="font-size:12px;color:var(--muted)">Новый логин (ник)</label>
+        <input id="credNewU" class="inp" value="${esc(curName)}" placeholder="От 3 символов"/>
+        <label style="font-size:12px;color:var(--muted)">Новый пароль (необязательно)</label>
+        <input id="credNewPw" type="password" class="inp" placeholder="От 4 символов"/>
+        <label style="font-size:12px;color:var(--muted)">Повторите новый пароль</label>
+        <input id="credNewPw2" type="password" class="inp" placeholder="Повторите новый пароль"/>
+        <div id="credErr" style="color:var(--red);font-size:12.5px;margin-bottom:8px"></div>
+        <button class="btn btn-ok" style="width:100%" onclick="saveAdminCreds()">Сохранить изменения</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function saveAdminCreds(){
+  const curPw = document.getElementById('credCurPw')?.value || '';
+  const newU = (document.getElementById('credNewU')?.value || '').trim();
+  const newPw = document.getElementById('credNewPw')?.value || '';
+  const newPw2 = document.getElementById('credNewPw2')?.value || '';
+  const errEl = document.getElementById('credErr');
+  if(newPw && newPw !== newPw2){ errEl.textContent = 'Новые пароли не совпадают'; return; }
+  errEl.textContent = '';
+  try{
+    const r = await admApi('/api/web-admin/account', {method:'POST', body:JSON.stringify({currentPassword:curPw, newUsername:newU, newPassword:newPw})});
+    CURRENT_ADMIN = r.admin;
+    closeAdmModal();
+    alert('Данные входа обновлены! Текущий логин: ' + (r.admin?.username || newU));
+    loadPortal();
+  }catch(e){
+    errEl.textContent = e.message;
+  }
+}
+
+async function doAdmLogout(){
+  await admApi('/api/web-admin/logout', {method:'POST'}).catch(()=>{});
+  closeAdmModal();
+  loadPortal();
+}
+
 async function doAdmLogin(){
   try{
     await admApi('/api/web-admin/login',{method:'POST',body:JSON.stringify({username:document.getElementById('al').value,password:document.getElementById('ap').value})});
@@ -14465,6 +14981,17 @@ function renderAdminUsersSub(stage){
   const canDo = k => !!(S.user && (S.user.isAdmin || myPerms[k]));
   if (S.adminSelectedUser){
     const au = S.adminSelectedUser, ad = S.adminAuditData || {};
+    if (S._admAuditLoading && !S.adminAuditData){
+      stage.innerHTML = adminSubShell(`Аудит @${au.login}`, `
+        <button class="btn btn-ghost btn-sm" onclick="S._admAuditLoading=false;S.adminSelectedUser=null;S.adminAuditData=null;S.adminAuditTab='info';render()">Назад к списку</button>
+        <div class="gcard row" style="gap:10px;align-items:center">
+          ${renderAvatarHtml(au, 42, true)}
+          <div style="flex:1;min-width:0"><b>@${esc(au.login)}</b> ${renderRoleBadgeHtml(au, true)}<div class="muted" style="font-size:12px">#${au.id} • ${fmtStars(au.stars)} ⭐</div></div>
+        </div>
+        <div class="gcard muted" style="text-align:center;padding:24px">Загрузка подробной информации о пользователе...</div>
+      `);
+      return;
+    }
     const st = ad.stats || {};
     const tg = ad.telegram || {};
     const n = ad.network || {};
@@ -14675,7 +15202,7 @@ function renderAdminUsersSub(stage){
             ...(ad.gramOrders||[]).map(o=>`<div class="gcard between"><div><b>TON #${o.id}</b><div class="muted">${fmtDateTime(o.createdAt)}</div></div><span>${o.gramAmount} TON (${esc(ruStatus(o.status))})</span></div>`)].join('') || '<div class="muted">Нет платежей</div>');
     }
     stage.innerHTML = adminSubShell(`Аудит @${au.login}`, `
-      <button class="btn btn-ghost btn-sm" onclick="S.adminSelectedUser=null;S.adminAuditTab='info';render()">Назад к списку</button>
+      <button class="btn btn-ghost btn-sm" onclick="S._admAuditLoading=false;S.adminSelectedUser=null;S.adminAuditData=null;S.adminAuditTab='info';render()">Назад к списку</button>
       ${summaryCard}
       <div class="wrap">${tabs.map(t=>`<button class="chip ${S.adminAuditTab===t[0]?'active':''}" onclick="S.adminAuditTab='${t[0]}';render()">${t[1]}</button>`).join('')}</div>
       ${tb}
@@ -14686,7 +15213,6 @@ function renderAdminUsersSub(stage){
     <div class="field-col">${renderFieldLabel('Поиск пользователя')}<div class="row"><input id="admUserQ" class="inp" placeholder="Логин, имя, @tg, ID или код" onkeydown="if(event.key==='Enter')searchAdmUsers()"/><button class="btn btn-cyan btn-sm" onclick="searchAdmUsers()">Найти</button></div></div>
     ${S._admLoading && !(S.adminUsers||[]).length ? '<div class="gcard muted" style="text-align:center;padding:24px">Загрузка списка пользователей...</div>' :
     (S.adminUsers||[]).map(u=>{
-      const ust = u.stats || {};
       const hasFc = !!(u.permissions && (u.permissions.fastConnect || u.permissions.canBypassMaintenance));
       const cpCnt = Number(u.customPermsCount || 0);
       return `<div class="gcard pressable col" style="gap:6px" onclick="openAdmAudit(${u.id})">
@@ -14712,7 +15238,6 @@ function renderAdminUsersSub(stage){
         <div class="between" style="font-size:11px;padding-top:5px;border-top:1px dashed var(--border);gap:8px;flex-wrap:wrap">
           <span style="color:${u.online?'#00E676':'var(--txt2)'}">Mini App: <b>${u.online?'В сети':esc(fmtRelTime(u.lastSeenAt))}</b></span>
           <span class="muted">TG бот: <b>${u.tgLastSeenAt ? esc(fmtRelTime(u.tgLastSeenAt)) : '—'}</b></span>
-          <span class="muted">Пополн: ${fmtDec(ust.topupRub||0, 0)} ₽ • Игр: ${Number(ust.gamesCount||0)}</span>
         </div>
       </div>`;
     }).join('')}
@@ -14720,14 +15245,21 @@ function renderAdminUsersSub(stage){
 }
 async function searchAdmUsers(){ try{ const q=document.getElementById('admUserQ').value; const r=await api('/api/mini-admin/users?q='+encodeURIComponent(q)); S.adminUsers=r.users||[]; render(); }catch(e){ toast((e&&e.message)||'Ошибка поиска','err'); } }
 async function openAdmAudit(uid){
+  const prev = (S.adminUsers||[]).find(x=>Number(x.id)===Number(uid));
+  if (prev && (!S.adminSelectedUser || Number(S.adminSelectedUser.id)!==Number(uid))){
+    S.adminSelectedUser = prev;
+    S.adminAuditData = null;
+    S._admAuditLoading = true;
+    render();
+  }
   try{
     const r=await api(`/api/mini-admin/users/${uid}/audit`);
-    S.adminSelectedUser=r.user; S.adminAuditData=r;
+    S.adminSelectedUser=r.user; S.adminAuditData=r; S._admAuditLoading=false;
     window._admPermDraftUid = r.user ? r.user.id : 0;
     window._admPermDraft = JSON.parse(JSON.stringify((r.user && r.user.permissions) || {}));
     if (!S.adminAuditTab || !['info','perms','inv','openings','games','wds','warns','chg','net','pay'].includes(S.adminAuditTab)) S.adminAuditTab='info';
     render();
-  }catch(e){ toast((e&&e.message)||'Ошибка загрузки пользователя','err'); }
+  }catch(e){ S._admAuditLoading=false; toast((e&&e.message)||'Ошибка загрузки пользователя','err'); }
 }
 async function admUserAct(uid, body){ try{ const r=await api(`/api/mini-admin/users/${uid}/action`,{method:'POST',body:JSON.stringify(body)}); S.adminSelectedUser=r.user; toast('Выполнено'); openAdmAudit(uid); }catch(e){ toast(e.message,'err'); } }
 function admWarnPrompt(uid){ const r=prompt('Причина предупреждения:'); if(r) admUserAct(uid,{action:'warn',reason:r}); }
@@ -16394,7 +16926,12 @@ def create_app() -> web.Application:
     app.router.add_delete("/api/mini-admin/ads/{ad_id}", api_ma_ad_delete)
 
     app.router.add_post("/api/web-admin/login", api_web_adm_login)
+    app.router.add_post("/api/web-admin/logout", api_web_adm_logout)
+    app.router.add_post("/api/web-admin/account", api_web_adm_update_account)
     app.router.add_get("/api/web-admin/dashboard", api_web_adm_dashboard)
+    app.router.add_get("/api/web-admin/bot-users", api_web_adm_bot_users)
+    app.router.add_get("/api/web-admin/bot-users/{tg_uid}/messages", api_web_adm_bot_messages)
+    app.router.add_post("/api/web-admin/bot-users/{tg_uid}/send", api_web_adm_bot_send)
     app.router.add_post("/api/web-admin/withdrawals/bulk-resolve", api_web_adm_wd_bulk_resolve)
     app.router.add_post("/api/web-admin/withdrawals/{wid}/resolve", api_web_adm_wd_resolve)
     app.router.add_post("/api/web-admin/broadcast", api_web_adm_broadcast)
