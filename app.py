@@ -143,6 +143,7 @@ DEFAULT_CALENDAR_CONFIG: dict[str, Any] = {
 STATUS_RU_MAP: dict[str, str] = {
     "HELD": "В инвентаре",
     "SOLD": "Продано",
+    "WAGERED": "Использовано в игре",
     "CLAIMED": "Зачислено",
     "WITHDRAW_PENDING": "На выводе",
     "WITHDRAWN": "Выведено",
@@ -246,134 +247,220 @@ PERM_LIMIT_DEFAULTS: dict[str, tuple[int, int, int]] = {
     "maxBanHours": (168, 1, 999_999),
 }
 
-# All 125 Official Telegram NFT Collectible Gifts sorted by live market value (Fragment / TG Store)
+# Official Telegram NFT Collectible Gifts with realistic Fragment / TG Store market floors & theme families
 TG_NFT_GIFTS = [
-    {"slug": "b_day_candle", "frag_slug": "bdaycandle", "title": "B-Day Candle", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "big_year", "frag_slug": "bigyear", "title": "Big Year", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "candy_cane", "frag_slug": "candycane", "title": "Candy Cane", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "chill_flame", "frag_slug": "chillflame", "title": "Chill Flame", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "easter_egg", "frag_slug": "easteregg", "title": "Easter Egg", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "happy_brownie", "frag_slug": "happybrownie", "title": "Happy Brownie", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "hex_pot", "frag_slug": "hexpot", "title": "Hex Pot", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "holiday_drink", "frag_slug": "holidaydrink", "title": "Holiday Drink", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "hypno_lollipop", "frag_slug": "hypnolollipop", "title": "Hypno Lollipop", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "ice_cream", "frag_slug": "icecream", "title": "Ice Cream", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "instant_ramen", "frag_slug": "instantramen", "title": "Instant Ramen", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "jack_in_the_box", "frag_slug": "jackinthebox", "title": "Jack-in-the-Box", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "lol_pop", "frag_slug": "lolpop", "title": "Lol Pop", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "lunar_snake", "frag_slug": "lunarsnake", "title": "Lunar Snake", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "mirage_lamp", "frag_slug": "miragelamp", "title": "Mirage Lamp", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "money_pot", "frag_slug": "moneypot", "title": "Money Pot", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "mood_pack", "frag_slug": "moodpack", "title": "Mood Pack", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "pet_snake", "frag_slug": "petsnake", "title": "Pet Snake", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "pool_float", "frag_slug": "poolfloat", "title": "Pool Float", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "snake_box", "frag_slug": "snakebox", "title": "Snake Box", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "spiced_wine", "frag_slug": "spicedwine", "title": "Spiced Wine", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "star_notepad", "frag_slug": "starnotepad", "title": "Star Notepad", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "stellar_rocket", "frag_slug": "stellarrocket", "title": "Stellar Rocket", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "tama_gadget", "frag_slug": "tamagadget", "title": "Tama Gadget", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "timeless_book", "frag_slug": "timelessbook", "title": "Timeless Book", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "vice_cream", "frag_slug": "vicecream", "title": "Vice Cream", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "victory_medal", "frag_slug": "victorymedal", "title": "Victory Medal", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "whip_cupcake", "frag_slug": "whipcupcake", "title": "Whip Cupcake", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "xmas_stocking", "frag_slug": "xmasstocking", "title": "Xmas Stocking", "rarity": "UNCOMMON", "stars": 501, "ton": 8.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "clover_pin", "frag_slug": "cloverpin", "title": "Clover Pin", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "cookie_heart", "frag_slug": "cookieheart", "title": "Cookie Heart", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "desk_calendar", "frag_slug": "deskcalendar", "title": "Desk Calendar", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "fresh_socks", "frag_slug": "freshsocks", "title": "Fresh Socks", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "ginger_cookie", "frag_slug": "gingercookie", "title": "Ginger Cookie", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "homemade_cake", "frag_slug": "homemadecake", "title": "Homemade Cake", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "jester_hat", "frag_slug": "jesterhat", "title": "Jester Hat", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "mousse_cake", "frag_slug": "moussecake", "title": "Mousse Cake", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "party_sparkler", "frag_slug": "partysparkler", "title": "Party Sparkler", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "pretty_posy", "frag_slug": "prettyposy", "title": "Pretty Posy", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "restless_jar", "frag_slug": "restlessjar", "title": "Restless Jar", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "swag_bag", "frag_slug": "swagbag", "title": "Swag Bag", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "witch_hat", "frag_slug": "witchhat", "title": "Witch Hat", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "bow_tie", "frag_slug": "bowtie", "title": "Bow Tie", "rarity": "UNCOMMON", "stars": 626.25, "ton": 10.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "eternal_candle", "frag_slug": "eternalcandle", "title": "Eternal Candle", "rarity": "UNCOMMON", "stars": 626.25, "ton": 10.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "faith_amulet", "frag_slug": "faithamulet", "title": "Faith Amulet", "rarity": "UNCOMMON", "stars": 626.25, "ton": 10.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "moon_pendant", "frag_slug": "moonpendant", "title": "Moon Pendant", "rarity": "UNCOMMON", "stars": 626.25, "ton": 10.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "snoop_dogg", "frag_slug": "snoopdogg", "title": "Snoop Dogg", "rarity": "UNCOMMON", "stars": 626.25, "ton": 10.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "spring_basket", "frag_slug": "springbasket", "title": "Spring Basket", "rarity": "UNCOMMON", "stars": 626.25, "ton": 10.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "winter_wreath", "frag_slug": "winterwreath", "title": "Winter Wreath", "rarity": "UNCOMMON", "stars": 626.25, "ton": 10.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "input_key", "frag_slug": "inputkey", "title": "Input Key", "rarity": "UNCOMMON", "stars": 689, "ton": 11.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "liberty_figure", "frag_slug": "libertyfigure", "title": "Liberty Figure", "rarity": "UNCOMMON", "stars": 689, "ton": 11.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "light_sword", "frag_slug": "lightsword", "title": "Light Sword", "rarity": "UNCOMMON", "stars": 689, "ton": 11.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "spy_agaric", "frag_slug": "spyagaric", "title": "Spy Agaric", "rarity": "UNCOMMON", "stars": 689, "ton": 11.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "surge_board", "frag_slug": "surgeboard", "title": "Surge Board", "rarity": "UNCOMMON", "stars": 689, "ton": 11.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "jolly_chimp", "frag_slug": "jollychimp", "title": "Jolly Chimp", "rarity": "RARE", "stars": 751.5, "ton": 12.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "santa_hat", "frag_slug": "santahat", "title": "Santa Hat", "rarity": "RARE", "stars": 751.5, "ton": 12.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "snow_mittens", "frag_slug": "snowmittens", "title": "Snow Mittens", "rarity": "RARE", "stars": 751.5, "ton": 12.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "fine_pen", "frag_slug": "finepen", "title": "Fine Pen", "rarity": "RARE", "stars": 814.25, "ton": 13.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "lush_bouquet", "frag_slug": "lushbouquet", "title": "Lush Bouquet", "rarity": "RARE", "stars": 814.25, "ton": 13.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "snow_globe", "frag_slug": "snowglobe", "title": "Snow Globe", "rarity": "RARE", "stars": 814.25, "ton": 13.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "evil_eye", "frag_slug": "evileye", "title": "Evil Eye", "rarity": "RARE", "stars": 877, "ton": 14.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "hanging_star", "frag_slug": "hangingstar", "title": "Hanging Star", "rarity": "RARE", "stars": 877, "ton": 14.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "joyful_bundle", "frag_slug": "joyfulbundle", "title": "Joyful Bundle", "rarity": "RARE", "stars": 877, "ton": 14.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "myth_mask", "frag_slug": "mythmask", "title": "Myth Mask", "rarity": "RARE", "stars": 877, "ton": 14.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "berry_box", "frag_slug": "berrybox", "title": "Berry Box", "rarity": "RARE", "stars": 939.5, "ton": 15.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "bunny_muffin", "frag_slug": "bunnymuffin", "title": "Bunny Muffin", "rarity": "RARE", "stars": 939.5, "ton": 15.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "jelly_bunny", "frag_slug": "jellybunny", "title": "Jelly Bunny", "rarity": "RARE", "stars": 939.5, "ton": 15.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "jingle_bells", "frag_slug": "jinglebells", "title": "Jingle Bells", "rarity": "RARE", "stars": 939.5, "ton": 15.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "sakura_flower", "frag_slug": "sakuraflower", "title": "Sakura Flower", "rarity": "RARE", "stars": 939.5, "ton": 15.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "sleigh_bell", "frag_slug": "sleighbell", "title": "Sleigh Bell", "rarity": "RARE", "stars": 1002.25, "ton": 16.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "top_hat", "frag_slug": "tophat", "title": "Top Hat", "rarity": "RARE", "stars": 1002.25, "ton": 16.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "skull_flower", "frag_slug": "skullflower", "title": "Skull Flower", "rarity": "RARE", "stars": 1064.75, "ton": 17.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "love_candle", "frag_slug": "lovecandle", "title": "Love Candle", "rarity": "RARE", "stars": 1127.5, "ton": 18.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "flying_broom", "frag_slug": "flyingbroom", "title": "Flying Broom", "rarity": "RARE", "stars": 1190, "ton": 19.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "mad_pumpkin", "frag_slug": "madpumpkin", "title": "Mad Pumpkin", "rarity": "RARE", "stars": 1190, "ton": 19.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "lucky_locket", "frag_slug": "luckylocket", "title": "Lucky Locket", "rarity": "RARE", "stars": 1252.75, "ton": 20.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "record_player", "frag_slug": "recordplayer", "title": "Record Player", "rarity": "RARE", "stars": 1252.75, "ton": 20.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "valentine_box", "frag_slug": "valentinebox", "title": "Valentine Box", "rarity": "RARE", "stars": 1315.25, "ton": 21.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "crystal_ball", "frag_slug": "crystalball", "title": "Crystal Ball", "rarity": "EPIC", "stars": 1503.25, "ton": 24.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "ionic_dryer", "frag_slug": "ionicdryer", "title": "Ionic Dryer", "rarity": "EPIC", "stars": 1565.75, "ton": 25.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "love_potion", "frag_slug": "lovepotion", "title": "Love Potion", "rarity": "EPIC", "stars": 1565.75, "ton": 25.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "snoop_cigar", "frag_slug": "snoopcigar", "title": "Snoop Cigar", "rarity": "EPIC", "stars": 1565.75, "ton": 25.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "trapped_heart", "frag_slug": "trappedheart", "title": "Trapped Heart", "rarity": "EPIC", "stars": 1753.75, "ton": 28.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "ufc_strike", "frag_slug": "ufcstrike", "title": "UFC Strike", "rarity": "EPIC", "stars": 1816.5, "ton": 29.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "cupid_charm", "frag_slug": "cupidcharm", "title": "Cupid Charm", "rarity": "EPIC", "stars": 2192.25, "ton": 35.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "sky_stilettos", "frag_slug": "skystilettos", "title": "Sky Stilettos", "rarity": "EPIC", "stars": 2192.25, "ton": 35.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "bling_binky", "frag_slug": "blingbinky", "title": "Bling Binky", "rarity": "EPIC", "stars": 2442.75, "ton": 39.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "rare_bird", "frag_slug": "rarebird", "title": "Rare Bird", "rarity": "EPIC", "stars": 2505.5, "ton": 40.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "khabibs_papakha", "frag_slug": "khabibspapakha", "title": "Khabib's Papakha", "rarity": "EPIC", "stars": 2818.5, "ton": 45.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "electric_skull", "frag_slug": "electricskull", "title": "Electric Skull", "rarity": "EPIC", "stars": 3069, "ton": 49.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "toy_bear", "frag_slug": "toybear", "title": "Toy Bear", "rarity": "EPIC", "stars": 3131.75, "ton": 50.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "signet_ring", "frag_slug": "signetring", "title": "Signet Ring", "rarity": "EPIC", "stars": 3319.75, "ton": 53.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "eternal_rose", "frag_slug": "eternalrose", "title": "Eternal Rose", "rarity": "EPIC", "stars": 3445, "ton": 55.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "genie_lamp", "frag_slug": "genielamp", "title": "Genie Lamp", "rarity": "EPIC", "stars": 3632.75, "ton": 58.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "neko_helmet", "frag_slug": "nekohelmet", "title": "Neko Helmet", "rarity": "EPIC", "stars": 3632.75, "ton": 58.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "diamond_ring", "frag_slug": "diamondring", "title": "Diamond Ring", "rarity": "EPIC", "stars": 3758, "ton": 60.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "bonded_ring", "frag_slug": "bondedring", "title": "Bonded Ring", "rarity": "EPIC", "stars": 3946, "ton": 63.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "voodoo_doll", "frag_slug": "voodoodoll", "title": "Voodoo Doll", "rarity": "EPIC", "stars": 3946, "ton": 63.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "vintage_cigar", "frag_slug": "vintagecigar", "title": "Vintage Cigar", "rarity": "EPIC", "stars": 4321.75, "ton": 69.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "sharp_tongue", "frag_slug": "sharptongue", "title": "Sharp Tongue", "rarity": "EPIC", "stars": 4384.5, "ton": 70.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "swiss_watch", "frag_slug": "swisswatch", "title": "Swiss Watch", "rarity": "LEGENDARY", "stars": 5324, "ton": 85.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "kissed_frog", "frag_slug": "kissedfrog", "title": "Kissed Frog", "rarity": "LEGENDARY", "stars": 5950.25, "ton": 95.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "magic_potion", "frag_slug": "magicpotion", "title": "Magic Potion", "rarity": "LEGENDARY", "stars": 6200.75, "ton": 99.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "artisan_brick", "frag_slug": "artisanbrick", "title": "Artisan Brick", "rarity": "LEGENDARY", "stars": 6263.5, "ton": 100.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "gem_signet", "frag_slug": "gemsignet", "title": "Gem Signet", "rarity": "LEGENDARY", "stars": 6576.75, "ton": 105.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "perfumed_bottle", "frag_slug": "perfumebottle", "title": "Perfume Bottle", "rarity": "LEGENDARY", "stars": 6702, "ton": 107.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "low_rider", "frag_slug": "lowrider", "title": "Low Rider", "rarity": "LEGENDARY", "stars": 6827.25, "ton": 109.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "ion_gem", "frag_slug": "iongem", "title": "Ion Gem", "rarity": "LEGENDARY", "stars": 6952.5, "ton": 111.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "mini_oscar", "frag_slug": "minioscar", "title": "Mini Oscar", "rarity": "LEGENDARY", "stars": 7578.75, "ton": 121.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "hoarse_horse", "frag_slug": "hoarsehorse", "title": "Hoarse Horse", "rarity": "LEGENDARY", "stars": 9332.5, "ton": 149.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "westside_sign", "frag_slug": "westsidesign", "title": "Westside Sign", "rarity": "LEGENDARY", "stars": 10522.75, "ton": 168.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "nail_bracelet", "frag_slug": "nailbracelet", "title": "Nail Bracelet", "rarity": "LEGENDARY", "stars": 11274.25, "ton": 180.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "mighty_arm", "frag_slug": "mightyarm", "title": "Mighty Arm", "rarity": "LEGENDARY", "stars": 11775.5, "ton": 188.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "astral_shard", "frag_slug": "astralshard", "title": "Astral Shard", "rarity": "LEGENDARY", "stars": 11838, "ton": 189.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "loot_bag", "frag_slug": "lootbag", "title": "Loot Bag", "rarity": "LEGENDARY", "stars": 11900.75, "ton": 190.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "heroic_helmet", "frag_slug": "heroichelmet", "title": "Heroic Helmet", "rarity": "MYTHIC", "stars": 16285, "ton": 260.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "durovs_glasses", "frag_slug": "durovsglasses", "title": "Durov's Glasses", "rarity": "MYTHIC", "stars": 18790.5, "ton": 300.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "scared_cat", "frag_slug": "scaredcat", "title": "Scared Cat", "rarity": "MYTHIC", "stars": 20231, "ton": 323.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
-    {"slug": "precious_peach", "frag_slug": "preciouspeach", "title": "Precious Peach", "rarity": "MYTHIC", "stars": 27810, "ton": 444.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb"},
-    {"slug": "resistance_dog", "frag_slug": "resistancedog", "title": "Resistance Dog", "rarity": "MYTHIC", "stars": 36641.5, "ton": 585.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb"},
-    {"slug": "durovs_cap", "frag_slug": "durovscap", "title": "Durov's Cap", "rarity": "MYTHIC", "stars": 37455.75, "ton": 598.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem"},
-    {"slug": "heart_locket", "frag_slug": "heartlocket", "title": "Heart Locket", "rarity": "MYTHIC", "stars": 111365, "ton": 1778.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard"},
-    {"slug": "intelligence_cup", "frag_slug": "intelligencecup", "title": "Intelligence Cup", "rarity": "MYTHIC", "stars": 172246.25, "ton": 2750.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy"},
-    {"slug": "algorithm_cup", "frag_slug": "algorithmcup", "title": "Algorithm Cup", "rarity": "MYTHIC", "stars": 187905, "ton": 3000.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose"},
-    {"slug": "plush_pepe", "frag_slug": "plushpepe", "title": "Plush Pepe", "rarity": "MYTHIC", "stars": 556699.75, "ton": 8888.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion"},
+    {"slug": "lunar_snake", "frag_slug": "lunarsnake", "title": "Lunar Snake", "rarity": "UNCOMMON", "stars": 263, "ton": 4.2, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb", "fam": "magic"},
+    {"slug": "xmas_stocking", "frag_slug": "xmasstocking", "title": "Xmas Stocking", "rarity": "UNCOMMON", "stars": 282, "ton": 4.5, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb", "fam": "holiday"},
+    {"slug": "lol_pop", "frag_slug": "lolpop", "title": "Lol Pop", "rarity": "UNCOMMON", "stars": 300.75, "ton": 4.8, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion", "fam": "sweet"},
+    {"slug": "candy_cane", "frag_slug": "candycane", "title": "Candy Cane", "rarity": "UNCOMMON", "stars": 313.25, "ton": 5.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard", "fam": "sweet"},
+    {"slug": "whip_cupcake", "frag_slug": "whipcupcake", "title": "Whip Cupcake", "rarity": "UNCOMMON", "stars": 325.75, "ton": 5.2, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb", "fam": "sweet"},
+    {"slug": "b_day_candle", "frag_slug": "bdaycandle", "title": "B-Day Candle", "rarity": "UNCOMMON", "stars": 338.25, "ton": 5.4, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb", "fam": "holiday"},
+    {"slug": "hypno_lollipop", "frag_slug": "hypnolollipop", "title": "Hypno Lollipop", "rarity": "UNCOMMON", "stars": 351, "ton": 5.6, "c1": "#10B981", "c2": "#34D399", "shape": "gem", "fam": "sweet"},
+    {"slug": "ice_cream", "frag_slug": "icecream", "title": "Ice Cream", "rarity": "UNCOMMON", "stars": 363.5, "ton": 5.8, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard", "fam": "sweet"},
+    {"slug": "pet_snake", "frag_slug": "petsnake", "title": "Pet Snake", "rarity": "UNCOMMON", "stars": 376, "ton": 6.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy", "fam": "classic"},
+    {"slug": "snake_box", "frag_slug": "snakebox", "title": "Snake Box", "rarity": "UNCOMMON", "stars": 388.5, "ton": 6.2, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion", "fam": "classic"},
+    {"slug": "desk_calendar", "frag_slug": "deskcalendar", "title": "Desk Calendar", "rarity": "UNCOMMON", "stars": 401, "ton": 6.4, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy", "fam": "classic"},
+    {"slug": "fresh_socks", "frag_slug": "freshsocks", "title": "Fresh Socks", "rarity": "UNCOMMON", "stars": 413.5, "ton": 6.6, "c1": "#EC4899", "c2": "#F472B6", "shape": "rose", "fam": "holiday"},
+    {"slug": "holiday_drink", "frag_slug": "holidaydrink", "title": "Holiday Drink", "rarity": "UNCOMMON", "stars": 426, "ton": 6.8, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb", "fam": "holiday"},
+    {"slug": "jester_hat", "frag_slug": "jesterhat", "title": "Jester Hat", "rarity": "UNCOMMON", "stars": 438.5, "ton": 7.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "cap", "fam": "classic"},
+    {"slug": "instant_ramen", "frag_slug": "instantramen", "title": "Instant Ramen", "rarity": "UNCOMMON", "stars": 451, "ton": 7.2, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy", "fam": "sweet"},
+    {"slug": "cookie_heart", "frag_slug": "cookieheart", "title": "Cookie Heart", "rarity": "UNCOMMON", "stars": 463.5, "ton": 7.4, "c1": "#818CF8", "c2": "#A78BFA", "shape": "heart", "fam": "sweet"},
+    {"slug": "homemade_cake", "frag_slug": "homemadecake", "title": "Homemade Cake", "rarity": "UNCOMMON", "stars": 476.25, "ton": 7.6, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb", "fam": "sweet"},
+    {"slug": "ginger_cookie", "frag_slug": "gingercookie", "title": "Ginger Cookie", "rarity": "UNCOMMON", "stars": 488.75, "ton": 7.8, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "potion", "fam": "holiday"},
+    {"slug": "big_year", "frag_slug": "bigyear", "title": "Big Year", "rarity": "UNCOMMON", "stars": 501.25, "ton": 8.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem", "fam": "holiday"},
+    {"slug": "spiced_wine", "frag_slug": "spicedwine", "title": "Spiced Wine", "rarity": "UNCOMMON", "stars": 513.75, "ton": 8.2, "c1": "#EF4444", "c2": "#FB923C", "shape": "potion", "fam": "holiday"},
+    {"slug": "happy_brownie", "frag_slug": "happybrownie", "title": "Happy Brownie", "rarity": "UNCOMMON", "stars": 526.25, "ton": 8.4, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "orb", "fam": "sweet"},
+    {"slug": "party_sparkler", "frag_slug": "partysparkler", "title": "Party Sparkler", "rarity": "UNCOMMON", "stars": 538.75, "ton": 8.6, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard", "fam": "holiday"},
+    {"slug": "jack_in_the_box", "frag_slug": "jackinthebox", "title": "Jack-in-the-Box", "rarity": "UNCOMMON", "stars": 551.25, "ton": 8.8, "c1": "#EC4899", "c2": "#F472B6", "shape": "bag", "fam": "classic"},
+    {"slug": "easter_egg", "frag_slug": "easteregg", "title": "Easter Egg", "rarity": "UNCOMMON", "stars": 563.75, "ton": 9.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "orb", "fam": "holiday"},
+    {"slug": "tama_gadget", "frag_slug": "tamagadget", "title": "Tama Gadget", "rarity": "UNCOMMON", "stars": 576.25, "ton": 9.2, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard", "fam": "cyber"},
+    {"slug": "star_notepad", "frag_slug": "starnotepad", "title": "Star Notepad", "rarity": "UNCOMMON", "stars": 589, "ton": 9.4, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb", "fam": "classic"},
+    {"slug": "snoop_dogg", "frag_slug": "snoopdogg", "title": "Snoop Dogg", "rarity": "UNCOMMON", "stars": 601.5, "ton": 9.6, "c1": "#EC4899", "c2": "#F472B6", "shape": "crown_orb", "fam": "royal"},
+    {"slug": "stellar_rocket", "frag_slug": "stellarrocket", "title": "Stellar Rocket", "rarity": "UNCOMMON", "stars": 614, "ton": 9.8, "c1": "#10B981", "c2": "#34D399", "shape": "rocket", "fam": "cyber"},
+    {"slug": "hex_pot", "frag_slug": "hexpot", "title": "Hex Pot", "rarity": "UNCOMMON", "stars": 626.5, "ton": 10.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "potion", "fam": "magic"},
+    {"slug": "chill_flame", "frag_slug": "chillflame", "title": "Chill Flame", "rarity": "UNCOMMON", "stars": 639, "ton": 10.2, "c1": "#F59E0B", "c2": "#FACC15", "shape": "shard", "fam": "magic"},
+    {"slug": "witch_hat", "frag_slug": "witchhat", "title": "Witch Hat", "rarity": "UNCOMMON", "stars": 651.5, "ton": 10.4, "c1": "#EF4444", "c2": "#FB923C", "shape": "cap", "fam": "magic"},
+    {"slug": "clover_pin", "frag_slug": "cloverpin", "title": "Clover Pin", "rarity": "UNCOMMON", "stars": 664, "ton": 10.6, "c1": "#10B981", "c2": "#34D399", "shape": "gem", "fam": "classic"},
+    {"slug": "mousse_cake", "frag_slug": "moussecake", "title": "Mousse Cake", "rarity": "UNCOMMON", "stars": 676.5, "ton": 10.8, "c1": "#10B981", "c2": "#34D399", "shape": "orb", "fam": "sweet"},
+    {"slug": "pretty_posy", "frag_slug": "prettyposy", "title": "Pretty Posy", "rarity": "UNCOMMON", "stars": 689, "ton": 11.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "rose", "fam": "classic"},
+    {"slug": "vice_cream", "frag_slug": "vicecream", "title": "Vice Cream", "rarity": "UNCOMMON", "stars": 701.5, "ton": 11.2, "c1": "#EC4899", "c2": "#F472B6", "shape": "orb", "fam": "sweet"},
+    {"slug": "victory_medal", "frag_slug": "victorymedal", "title": "Victory Medal", "rarity": "UNCOMMON", "stars": 720.5, "ton": 11.5, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "trophy", "fam": "royal"},
+    {"slug": "money_pot", "frag_slug": "moneypot", "title": "Money Pot", "rarity": "UNCOMMON", "stars": 739.25, "ton": 11.8, "c1": "#10B981", "c2": "#34D399", "shape": "bag", "fam": "royal"},
+    {"slug": "mood_pack", "frag_slug": "moodpack", "title": "Mood Pack", "rarity": "UNCOMMON", "stars": 758, "ton": 12.1, "c1": "#818CF8", "c2": "#A78BFA", "shape": "bag", "fam": "classic"},
+    {"slug": "mirage_lamp", "frag_slug": "miragelamp", "title": "Mirage Lamp", "rarity": "UNCOMMON", "stars": 776.75, "ton": 12.4, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "potion", "fam": "magic"},
+    {"slug": "pool_float", "frag_slug": "poolfloat", "title": "Pool Float", "rarity": "UNCOMMON", "stars": 795.5, "ton": 12.7, "c1": "#EC4899", "c2": "#F472B6", "shape": "ring", "fam": "classic"},
+    {"slug": "timeless_book", "frag_slug": "timelessbook", "title": "Timeless Book", "rarity": "UNCOMMON", "stars": 814.25, "ton": 13.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "gem", "fam": "magic"},
+    {"slug": "restless_jar", "frag_slug": "restlessjar", "title": "Restless Jar", "rarity": "UNCOMMON", "stars": 833, "ton": 13.3, "c1": "#EC4899", "c2": "#F472B6", "shape": "potion", "fam": "magic"},
+    {"slug": "swag_bag", "frag_slug": "swagbag", "title": "Swag Bag", "rarity": "UNCOMMON", "stars": 852, "ton": 13.6, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "bag", "fam": "royal"},
+    {"slug": "happy_penguin", "frag_slug": "happypenguin", "title": "Happy Penguin", "rarity": "RARE", "stars": 877, "ton": 14.0, "c1": "#38BDF8", "c2": "#E0F2FE", "shape": "orb", "fam": "holiday"},
+    {"slug": "bow_tie", "frag_slug": "bowtie", "title": "Bow Tie", "rarity": "UNCOMMON", "stars": 895.75, "ton": 14.3, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "gem", "fam": "royal"},
+    {"slug": "eternal_candle", "frag_slug": "eternalcandle", "title": "Eternal Candle", "rarity": "UNCOMMON", "stars": 914.5, "ton": 14.6, "c1": "#10B981", "c2": "#34D399", "shape": "potion", "fam": "magic"},
+    {"slug": "faith_amulet", "frag_slug": "faithamulet", "title": "Faith Amulet", "rarity": "UNCOMMON", "stars": 939.5, "ton": 15.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "gem", "fam": "magic"},
+    {"slug": "moon_pendant", "frag_slug": "moonpendant", "title": "Moon Pendant", "rarity": "UNCOMMON", "stars": 964.5, "ton": 15.4, "c1": "#F59E0B", "c2": "#FACC15", "shape": "ring", "fam": "magic"},
+    {"slug": "spring_basket", "frag_slug": "springbasket", "title": "Spring Basket", "rarity": "UNCOMMON", "stars": 989.75, "ton": 15.8, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "rose", "fam": "holiday"},
+    {"slug": "winter_wreath", "frag_slug": "winterwreath", "title": "Winter Wreath", "rarity": "UNCOMMON", "stars": 1014.75, "ton": 16.2, "c1": "#EF4444", "c2": "#FB923C", "shape": "ring", "fam": "holiday"},
+    {"slug": "silver_spoon", "frag_slug": "silverspoon", "title": "Silver Spoon", "rarity": "RARE", "stars": 1039.75, "ton": 16.6, "c1": "#E2E8F0", "c2": "#94A3B8", "shape": "trophy", "fam": "royal"},
+    {"slug": "input_key", "frag_slug": "inputkey", "title": "Input Key", "rarity": "RARE", "stars": 1064.75, "ton": 17.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "gem", "fam": "cyber"},
+    {"slug": "liberty_figure", "frag_slug": "libertyfigure", "title": "Liberty Figure", "rarity": "RARE", "stars": 1096, "ton": 17.5, "c1": "#10B981", "c2": "#34D399", "shape": "trophy", "fam": "classic"},
+    {"slug": "light_sword", "frag_slug": "lightsword", "title": "Light Sword", "rarity": "RARE", "stars": 1127.5, "ton": 18.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "shard", "fam": "cyber"},
+    {"slug": "spy_agaric", "frag_slug": "spyagaric", "title": "Spy Agaric", "rarity": "RARE", "stars": 1158.75, "ton": 18.5, "c1": "#F59E0B", "c2": "#FACC15", "shape": "potion", "fam": "magic"},
+    {"slug": "surge_board", "frag_slug": "surgeboard", "title": "Surge Board", "rarity": "RARE", "stars": 1190, "ton": 19.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "shard", "fam": "cyber"},
+    {"slug": "lucky_clover", "frag_slug": "luckyclover", "title": "Lucky Clover", "rarity": "RARE", "stars": 1221.5, "ton": 19.5, "c1": "#10B981", "c2": "#6EE7B7", "shape": "gem", "fam": "classic"},
+    {"slug": "jolly_chimp", "frag_slug": "jollychimp", "title": "Jolly Chimp", "rarity": "RARE", "stars": 1252.75, "ton": 20.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "crown_orb", "fam": "classic"},
+    {"slug": "santa_hat", "frag_slug": "santahat", "title": "Santa Hat", "rarity": "RARE", "stars": 1284, "ton": 20.5, "c1": "#EF4444", "c2": "#FB923C", "shape": "cap", "fam": "holiday"},
+    {"slug": "snow_mittens", "frag_slug": "snowmittens", "title": "Snow Mittens", "rarity": "RARE", "stars": 1315.25, "ton": 21.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "orb", "fam": "holiday"},
+    {"slug": "fine_pen", "frag_slug": "finepen", "title": "Fine Pen", "rarity": "RARE", "stars": 1346.75, "ton": 21.5, "c1": "#10B981", "c2": "#34D399", "shape": "shard", "fam": "royal"},
+    {"slug": "lush_bouquet", "frag_slug": "lushbouquet", "title": "Lush Bouquet", "rarity": "RARE", "stars": 1378, "ton": 22.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "rose", "fam": "classic"},
+    {"slug": "snow_globe", "frag_slug": "snowglobe", "title": "Snow Globe", "rarity": "RARE", "stars": 1409.25, "ton": 22.5, "c1": "#F59E0B", "c2": "#FACC15", "shape": "orb", "fam": "holiday"},
+    {"slug": "neon_helmet", "frag_slug": "neonhelmet", "title": "Neon Helmet", "rarity": "RARE", "stars": 1440.5, "ton": 23.0, "c1": "#22D3EE", "c2": "#4D7CFF", "shape": "cap", "fam": "cyber"},
+    {"slug": "evil_eye", "frag_slug": "evileye", "title": "Evil Eye", "rarity": "RARE", "stars": 1472, "ton": 23.5, "c1": "#EC4899", "c2": "#F472B6", "shape": "orb", "fam": "magic"},
+    {"slug": "hanging_star", "frag_slug": "hangingstar", "title": "Hanging Star", "rarity": "RARE", "stars": 1503.25, "ton": 24.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "gem", "fam": "holiday"},
+    {"slug": "joyful_bundle", "frag_slug": "joyfulbundle", "title": "Joyful Bundle", "rarity": "RARE", "stars": 1534.5, "ton": 24.5, "c1": "#EF4444", "c2": "#FB923C", "shape": "bag", "fam": "holiday"},
+    {"slug": "myth_mask", "frag_slug": "mythmask", "title": "Myth Mask", "rarity": "RARE", "stars": 1565.75, "ton": 25.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "crown_orb", "fam": "magic"},
+    {"slug": "berry_box", "frag_slug": "berrybox", "title": "Berry Box", "rarity": "RARE", "stars": 1628.5, "ton": 26.0, "c1": "#10B981", "c2": "#34D399", "shape": "bag", "fam": "sweet"},
+    {"slug": "bunny_muffin", "frag_slug": "bunnymuffin", "title": "Bunny Muffin", "rarity": "RARE", "stars": 1691, "ton": 27.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "orb", "fam": "sweet"},
+    {"slug": "jelly_bunny", "frag_slug": "jellybunny", "title": "Jelly Bunny", "rarity": "RARE", "stars": 1753.75, "ton": 28.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "orb", "fam": "sweet"},
+    {"slug": "jingle_bells", "frag_slug": "jinglebells", "title": "Jingle Bells", "rarity": "RARE", "stars": 1816.5, "ton": 29.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "trophy", "fam": "holiday"},
+    {"slug": "sakura_flower", "frag_slug": "sakuraflower", "title": "Sakura Flower", "rarity": "RARE", "stars": 1879, "ton": 30.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "rose", "fam": "classic"},
+    {"slug": "crystal_rose", "frag_slug": "crystalrose", "title": "Crystal Rose", "rarity": "RARE", "stars": 1941.75, "ton": 31.0, "c1": "#F472B6", "c2": "#38BDF8", "shape": "rose", "fam": "royal"},
+    {"slug": "sleigh_bell", "frag_slug": "sleighbell", "title": "Sleigh Bell", "rarity": "RARE", "stars": 2004.25, "ton": 32.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "trophy", "fam": "holiday"},
+    {"slug": "top_hat", "frag_slug": "tophat", "title": "Top Hat", "rarity": "RARE", "stars": 2067, "ton": 33.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "cap", "fam": "royal"},
+    {"slug": "skull_flower", "frag_slug": "skullflower", "title": "Skull Flower", "rarity": "RARE", "stars": 2129.5, "ton": 34.0, "c1": "#10B981", "c2": "#34D399", "shape": "rose", "fam": "magic"},
+    {"slug": "love_candle", "frag_slug": "lovecandle", "title": "Love Candle", "rarity": "RARE", "stars": 2192.25, "ton": 35.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "heart", "fam": "classic"},
+    {"slug": "flying_broom", "frag_slug": "flyingbroom", "title": "Flying Broom", "rarity": "RARE", "stars": 2254.75, "ton": 36.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "rocket", "fam": "magic"},
+    {"slug": "mad_pumpkin", "frag_slug": "madpumpkin", "title": "Mad Pumpkin", "rarity": "RARE", "stars": 2317.5, "ton": 37.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "crown_orb", "fam": "holiday"},
+    {"slug": "amber_shard", "frag_slug": "ambershard", "title": "Amber Shard", "rarity": "RARE", "stars": 2380, "ton": 38.0, "c1": "#F59E0B", "c2": "#FB923C", "shape": "shard", "fam": "magic"},
+    {"slug": "lucky_locket", "frag_slug": "luckylocket", "title": "Lucky Locket", "rarity": "RARE", "stars": 2442.75, "ton": 39.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "heart", "fam": "royal"},
+    {"slug": "record_player", "frag_slug": "recordplayer", "title": "Record Player", "rarity": "RARE", "stars": 2505.5, "ton": 40.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "orb", "fam": "classic"},
+    {"slug": "valentine_box", "frag_slug": "valentinebox", "title": "Valentine Box", "rarity": "RARE", "stars": 2568, "ton": 41.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "bag", "fam": "classic"},
+    {"slug": "cyber_mask", "frag_slug": "cybermask", "title": "Cyber Mask", "rarity": "EPIC", "stars": 2630.75, "ton": 42.0, "c1": "#4D7CFF", "c2": "#22D3EE", "shape": "crown_orb", "fam": "cyber"},
+    {"slug": "crystal_ball", "frag_slug": "crystalball", "title": "Crystal Ball", "rarity": "EPIC", "stars": 2693.25, "ton": 43.0, "c1": "#10B981", "c2": "#34D399", "shape": "orb", "fam": "magic"},
+    {"slug": "ionic_dryer", "frag_slug": "ionicdryer", "title": "Ionic Dryer", "rarity": "EPIC", "stars": 2756, "ton": 44.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "rocket", "fam": "cyber"},
+    {"slug": "love_potion", "frag_slug": "lovepotion", "title": "Love Potion", "rarity": "EPIC", "stars": 2818.5, "ton": 45.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "potion", "fam": "magic"},
+    {"slug": "snoop_cigar", "frag_slug": "snoopcigar", "title": "Snoop Cigar", "rarity": "EPIC", "stars": 2881.25, "ton": 46.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "shard", "fam": "royal"},
+    {"slug": "trapped_heart", "frag_slug": "trappedheart", "title": "Trapped Heart", "rarity": "EPIC", "stars": 2943.75, "ton": 47.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "heart", "fam": "magic"},
+    {"slug": "ufc_strike", "frag_slug": "ufcstrike", "title": "UFC Strike", "rarity": "EPIC", "stars": 3006.5, "ton": 48.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "trophy", "fam": "royal"},
+    {"slug": "cupid_charm", "frag_slug": "cupidcharm", "title": "Cupid Charm", "rarity": "EPIC", "stars": 3069, "ton": 49.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "heart", "fam": "classic"},
+    {"slug": "sky_stilettos", "frag_slug": "skystilettos", "title": "Sky Stilettos", "rarity": "EPIC", "stars": 3131.75, "ton": 50.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem", "fam": "royal"},
+    {"slug": "bling_binky", "frag_slug": "blingbinky", "title": "Bling Binky", "rarity": "EPIC", "stars": 3194.25, "ton": 51.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "ring", "fam": "royal"},
+    {"slug": "rare_bird", "frag_slug": "rarebird", "title": "Rare Bird", "rarity": "EPIC", "stars": 3257, "ton": 52.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy", "fam": "classic"},
+    {"slug": "emerald_frog", "frag_slug": "emeraldfrog", "title": "Emerald Frog", "rarity": "EPIC", "stars": 3319.75, "ton": 53.0, "c1": "#10B981", "c2": "#059669", "shape": "gem", "fam": "magic"},
+    {"slug": "khabibs_papakha", "frag_slug": "khabibspapakha", "title": "Khabib's Papakha", "rarity": "EPIC", "stars": 3445, "ton": 55.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "cap", "fam": "royal"},
+    {"slug": "electric_skull", "frag_slug": "electricskull", "title": "Electric Skull", "rarity": "EPIC", "stars": 3570.25, "ton": 57.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "crown_orb", "fam": "cyber"},
+    {"slug": "toy_bear", "frag_slug": "toybear", "title": "Toy Bear", "rarity": "EPIC", "stars": 3695.5, "ton": 59.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "bear", "fam": "classic"},
+    {"slug": "signet_ring", "frag_slug": "signetring", "title": "Signet Ring", "rarity": "EPIC", "stars": 3820.75, "ton": 61.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "ring", "fam": "royal"},
+    {"slug": "eternal_rose", "frag_slug": "eternalrose", "title": "Eternal Rose", "rarity": "EPIC", "stars": 3946, "ton": 63.0, "c1": "#10B981", "c2": "#34D399", "shape": "rose", "fam": "classic"},
+    {"slug": "genie_lamp", "frag_slug": "genielamp", "title": "Genie Lamp", "rarity": "EPIC", "stars": 4071.25, "ton": 65.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "potion", "fam": "magic"},
+    {"slug": "neko_helmet", "frag_slug": "nekohelmet", "title": "Neko Helmet", "rarity": "EPIC", "stars": 4196.5, "ton": 67.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "cat", "fam": "cyber"},
+    {"slug": "diamond_ring", "frag_slug": "diamondring", "title": "Diamond Ring", "rarity": "EPIC", "stars": 4321.75, "ton": 69.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "ring", "fam": "royal"},
+    {"slug": "bonded_ring", "frag_slug": "bondedring", "title": "Bonded Ring", "rarity": "EPIC", "stars": 4447, "ton": 71.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "ring", "fam": "royal"},
+    {"slug": "voodoo_doll", "frag_slug": "voodoodoll", "title": "Voodoo Doll", "rarity": "EPIC", "stars": 4635, "ton": 74.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "crown_orb", "fam": "magic"},
+    {"slug": "vintage_cigar", "frag_slug": "vintagecigar", "title": "Vintage Cigar", "rarity": "EPIC", "stars": 4822.75, "ton": 77.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "shard", "fam": "royal"},
+    {"slug": "sharp_tongue", "frag_slug": "sharptongue", "title": "Sharp Tongue", "rarity": "EPIC", "stars": 5010.75, "ton": 80.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem", "fam": "classic"},
+    {"slug": "frost_crown", "frag_slug": "frostcrown", "title": "Frost Crown", "rarity": "LEGENDARY", "stars": 5261.25, "ton": 84.0, "c1": "#38BDF8", "c2": "#BAE6FD", "shape": "trophy", "fam": "royal"},
+    {"slug": "swiss_watch", "frag_slug": "swisswatch", "title": "Swiss Watch", "rarity": "LEGENDARY", "stars": 5511.75, "ton": 88.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "watch", "fam": "royal"},
+    {"slug": "kissed_frog", "frag_slug": "kissedfrog", "title": "Kissed Frog", "rarity": "LEGENDARY", "stars": 5950.25, "ton": 95.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "crown_orb", "fam": "magic"},
+    {"slug": "magic_potion", "frag_slug": "magicpotion", "title": "Magic Potion", "rarity": "LEGENDARY", "stars": 6200.75, "ton": 99.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "potion", "fam": "magic"},
+    {"slug": "artisan_brick", "frag_slug": "artisanbrick", "title": "Artisan Brick", "rarity": "LEGENDARY", "stars": 6388.75, "ton": 102.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "gem", "fam": "royal"},
+    {"slug": "gem_signet", "frag_slug": "gemsignet", "title": "Gem Signet", "rarity": "LEGENDARY", "stars": 6639.25, "ton": 106.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "ring", "fam": "royal"},
+    {"slug": "perfumed_bottle", "frag_slug": "perfumebottle", "title": "Perfume Bottle", "rarity": "LEGENDARY", "stars": 6889.75, "ton": 110.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "potion", "fam": "royal"},
+    {"slug": "low_rider", "frag_slug": "lowrider", "title": "Low Rider", "rarity": "LEGENDARY", "stars": 7140.25, "ton": 114.0, "c1": "#10B981", "c2": "#34D399", "shape": "gem", "fam": "cyber"},
+    {"slug": "ion_gem", "frag_slug": "iongem", "title": "Ion Gem", "rarity": "LEGENDARY", "stars": 7453.5, "ton": 119.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "gem", "fam": "cyber"},
+    {"slug": "mini_oscar", "frag_slug": "minioscar", "title": "Mini Oscar", "rarity": "LEGENDARY", "stars": 7829.25, "ton": 125.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy", "fam": "royal"},
+    {"slug": "gold_chalice", "frag_slug": "goldchalice", "title": "Gold Chalice", "rarity": "LEGENDARY", "stars": 8518.25, "ton": 136.0, "c1": "#FACC15", "c2": "#D97706", "shape": "trophy", "fam": "royal"},
+    {"slug": "hoarse_horse", "frag_slug": "hoarsehorse", "title": "Hoarse Horse", "rarity": "LEGENDARY", "stars": 9332.5, "ton": 149.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "crown_orb", "fam": "classic"},
+    {"slug": "westside_sign", "frag_slug": "westsidesign", "title": "Westside Sign", "rarity": "LEGENDARY", "stars": 10522.75, "ton": 168.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "shard", "fam": "royal"},
+    {"slug": "nail_bracelet", "frag_slug": "nailbracelet", "title": "Nail Bracelet", "rarity": "LEGENDARY", "stars": 11274.25, "ton": 180.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "ring", "fam": "royal"},
+    {"slug": "mighty_arm", "frag_slug": "mightyarm", "title": "Mighty Arm", "rarity": "LEGENDARY", "stars": 11775.5, "ton": 188.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "trophy", "fam": "royal"},
+    {"slug": "astral_shard", "frag_slug": "astralshard", "title": "Astral Shard", "rarity": "LEGENDARY", "stars": 12213.75, "ton": 195.0, "c1": "#10B981", "c2": "#34D399", "shape": "shard", "fam": "magic"},
+    {"slug": "loot_bag", "frag_slug": "lootbag", "title": "Loot Bag", "rarity": "LEGENDARY", "stars": 13153.25, "ton": 210.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "bag", "fam": "royal"},
+    {"slug": "heroic_helmet", "frag_slug": "heroichelmet", "title": "Heroic Helmet", "rarity": "MYTHIC", "stars": 16285, "ton": 260.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "cap", "fam": "royal"},
+    {"slug": "durovs_glasses", "frag_slug": "durovsglasses", "title": "Durov's Glasses", "rarity": "MYTHIC", "stars": 18790.5, "ton": 300.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "gem", "fam": "cyber"},
+    {"slug": "scared_cat", "frag_slug": "scaredcat", "title": "Scared Cat", "rarity": "MYTHIC", "stars": 20231, "ton": 323.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "cat", "fam": "classic"},
+    {"slug": "stellar_crown", "frag_slug": "stellarcrown", "title": "Stellar Crown", "rarity": "MYTHIC", "stars": 24427.5, "ton": 390.0, "c1": "#FACC15", "c2": "#4D7CFF", "shape": "trophy", "fam": "royal"},
+    {"slug": "precious_peach", "frag_slug": "preciouspeach", "title": "Precious Peach", "rarity": "MYTHIC", "stars": 27810, "ton": 444.0, "c1": "#EF4444", "c2": "#FB923C", "shape": "orb", "fam": "sweet"},
+    {"slug": "resistance_dog", "frag_slug": "resistancedog", "title": "Resistance Dog", "rarity": "MYTHIC", "stars": 36641.5, "ton": 585.0, "c1": "#22D3EE", "c2": "#38BDF8", "shape": "cap", "fam": "classic"},
+    {"slug": "durovs_cap", "frag_slug": "durovscap", "title": "Durov's Cap", "rarity": "MYTHIC", "stars": 37455.75, "ton": 598.0, "c1": "#10B981", "c2": "#34D399", "shape": "cap", "fam": "royal"},
+    {"slug": "heart_locket", "frag_slug": "heartlocket", "title": "Heart Locket", "rarity": "MYTHIC", "stars": 111365, "ton": 1778.0, "c1": "#818CF8", "c2": "#A78BFA", "shape": "heart", "fam": "royal"},
+    {"slug": "intelligence_cup", "frag_slug": "intelligencecup", "title": "Intelligence Cup", "rarity": "MYTHIC", "stars": 172246.25, "ton": 2750.0, "c1": "#F59E0B", "c2": "#FACC15", "shape": "trophy", "fam": "royal"},
+    {"slug": "algorithm_cup", "frag_slug": "algorithmcup", "title": "Algorithm Cup", "rarity": "MYTHIC", "stars": 187905, "ton": 3000.0, "c1": "#EC4899", "c2": "#F472B6", "shape": "trophy", "fam": "royal"},
+    {"slug": "plush_pepe", "frag_slug": "plushpepe", "title": "Plush Pepe", "rarity": "MYTHIC", "stars": 556699.75, "ton": 8888.0, "c1": "#0EA5E9", "c2": "#6366F1", "shape": "crown_orb", "fam": "royal"},
 ]
+
+# 15 Official Fragment Backdrops (Black and Onyx Black ALWAYS guaranteed for every model)
+NFT_BACKDROPS: list[dict[str, Any]] = [
+    {"id": "black", "title": "Black", "c1": "#353637", "c2": "#000000", "text": "#F8FAFC", "pct": 25.0, "addMin": 120.0, "isBlack": True},
+    {"id": "onyx_black", "title": "Onyx Black", "c1": "#4c5153", "c2": "#393d3f", "text": "#F8FAFC", "pct": 20.0, "addMin": 90.0, "isBlack": True},
+    {"id": "midnight_blue", "title": "Midnight Blue", "c1": "#5b6884", "c2": "#414d65", "text": "#EEF4FF", "pct": 0.0, "addMin": 0.0, "isBlack": False},
+    {"id": "cobalt_blue", "title": "Cobalt Blue", "c1": "#6087ce", "c2": "#405ba8", "text": "#EEF4FF", "pct": 3.0, "addMin": 15.0, "isBlack": False},
+    {"id": "pacific_blue", "title": "Pacific Blue", "c1": "#56b3d0", "c2": "#357c9c", "text": "#ECFEFF", "pct": 4.0, "addMin": 20.0, "isBlack": False},
+    {"id": "sapphire", "title": "Sapphire", "c1": "#4c88c4", "c2": "#2a4f8a", "text": "#EFF6FF", "pct": 6.0, "addMin": 30.0, "isBlack": False},
+    {"id": "aquamarine", "title": "Aquamarine", "c1": "#5cc8a8", "c2": "#2e826b", "text": "#ECFDF5", "pct": 4.0, "addMin": 20.0, "isBlack": False},
+    {"id": "emerald", "title": "Emerald", "c1": "#62c27e", "c2": "#2f7846", "text": "#ECFDF5", "pct": 8.0, "addMin": 40.0, "isBlack": False},
+    {"id": "pure_gold", "title": "Pure Gold", "c1": "#d9b84b", "c2": "#8d6d1d", "text": "#FFFBEB", "pct": 14.0, "addMin": 65.0, "isBlack": False},
+    {"id": "satin_gold", "title": "Satin Gold", "c1": "#be9b47", "c2": "#7d6428", "text": "#FFFBEB", "pct": 10.0, "addMin": 45.0, "isBlack": False},
+    {"id": "copper", "title": "Copper", "c1": "#c97b55", "c2": "#834227", "text": "#FFF7ED", "pct": 2.0, "addMin": 10.0, "isBlack": False},
+    {"id": "crimson", "title": "Crimson", "c1": "#d1576b", "c2": "#822335", "text": "#FFF1F2", "pct": 9.0, "addMin": 45.0, "isBlack": False},
+    {"id": "lavender", "title": "Lavender", "c1": "#a387d9", "c2": "#5f4299", "text": "#F5F3FF", "pct": 5.0, "addMin": 25.0, "isBlack": False},
+    {"id": "cyber_grape", "title": "Cyber Grape", "c1": "#9364cc", "c2": "#4d2b82", "text": "#F5F3FF", "pct": 7.0, "addMin": 35.0, "isBlack": False},
+    {"id": "ivory_white", "title": "Ivory White", "c1": "#dcdad2", "c2": "#979489", "text": "#0F172A", "pct": 11.0, "addMin": 50.0, "isBlack": False},
+]
+NFT_BACKDROP_MAP: dict[str, dict[str, Any]] = {b["id"]: b for b in NFT_BACKDROPS}
+
+# 5 High-Supply Model Tiers per collection family with enforced >= 200 ⭐ step between consecutive models
+NFT_MODEL_FAMILIES: dict[str, list[dict[str, Any]]] = {
+    "classic": [
+        {"id": "classic", "title": "Classic Edition", "mult": 1.0, "minStep": 0.0, "c1": "", "c2": ""},
+        {"id": "silver", "title": "Silver Frost", "mult": 1.42, "minStep": 225.0, "c1": "#E2E8F0", "c2": "#64748B"},
+        {"id": "azure", "title": "Azure Cobalt", "mult": 1.92, "minStep": 275.0, "c1": "#38BDF8", "c2": "#2563EB"},
+        {"id": "royal", "title": "Royal Gold", "mult": 2.65, "minStep": 375.0, "c1": "#FACC15", "c2": "#D97706"},
+        {"id": "onyx", "title": "Shadow Onyx", "mult": 3.60, "minStep": 500.0, "c1": "#A855F7", "c2": "#EC4899"},
+    ],
+    "sweet": [
+        {"id": "classic", "title": "Vanilla Cream", "mult": 1.0, "minStep": 0.0, "c1": "", "c2": ""},
+        {"id": "silver", "title": "Sugar Glaze", "mult": 1.44, "minStep": 225.0, "c1": "#F9A8D4", "c2": "#EC4899"},
+        {"id": "azure", "title": "Mint Berry", "mult": 1.95, "minStep": 275.0, "c1": "#34D399", "c2": "#0EA5E9"},
+        {"id": "royal", "title": "Caramel Gold", "mult": 2.68, "minStep": 375.0, "c1": "#FBBF24", "c2": "#EA580C"},
+        {"id": "onyx", "title": "Dark Truffle", "mult": 3.65, "minStep": 500.0, "c1": "#C084FC", "c2": "#6D28D9"},
+    ],
+    "magic": [
+        {"id": "classic", "title": "Runic Bronze", "mult": 1.0, "minStep": 0.0, "c1": "", "c2": ""},
+        {"id": "silver", "title": "Moonstone", "mult": 1.46, "minStep": 225.0, "c1": "#CBD5E1", "c2": "#60A5FA"},
+        {"id": "azure", "title": "Arcane Cyan", "mult": 1.98, "minStep": 275.0, "c1": "#22D3EE", "c2": "#6366F1"},
+        {"id": "royal", "title": "Sunfire Gold", "mult": 2.75, "minStep": 375.0, "c1": "#FACC15", "c2": "#F97316"},
+        {"id": "onyx", "title": "Astral Void", "mult": 3.75, "minStep": 500.0, "c1": "#C084FC", "c2": "#EC4899"},
+    ],
+    "royal": [
+        {"id": "classic", "title": "Steel Crown", "mult": 1.0, "minStep": 0.0, "c1": "", "c2": ""},
+        {"id": "silver", "title": "Platinum Leaf", "mult": 1.45, "minStep": 225.0, "c1": "#F1F5F9", "c2": "#94A3B8"},
+        {"id": "azure", "title": "Sapphire Seal", "mult": 1.96, "minStep": 275.0, "c1": "#4D7CFF", "c2": "#1D4ED8"},
+        {"id": "royal", "title": "Imperial 24K", "mult": 2.78, "minStep": 375.0, "c1": "#FFD54F", "c2": "#B45309"},
+        {"id": "onyx", "title": "Emperor Onyx", "mult": 3.80, "minStep": 500.0, "c1": "#E879F9", "c2": "#9333EA"},
+    ],
+    "cyber": [
+        {"id": "classic", "title": "Carbon Proto", "mult": 1.0, "minStep": 0.0, "c1": "", "c2": ""},
+        {"id": "silver", "title": "Titanium Grid", "mult": 1.44, "minStep": 225.0, "c1": "#E2E8F0", "c2": "#475569"},
+        {"id": "azure", "title": "NeonPulse", "mult": 1.96, "minStep": 275.0, "c1": "#00E676", "c2": "#22D3EE"},
+        {"id": "royal", "title": "Overclock Gold", "mult": 2.72, "minStep": 375.0, "c1": "#FACC15", "c2": "#EF4444"},
+        {"id": "onyx", "title": "Quantum Void", "mult": 3.72, "minStep": 500.0, "c1": "#818CF8", "c2": "#EC4899"},
+    ],
+    "holiday": [
+        {"id": "classic", "title": "Festive Edition", "mult": 1.0, "minStep": 0.0, "c1": "", "c2": ""},
+        {"id": "silver", "title": "Winter Pearl", "mult": 1.43, "minStep": 225.0, "c1": "#E0F2FE", "c2": "#7DD3FC"},
+        {"id": "azure", "title": "Aurora Frost", "mult": 1.94, "minStep": 275.0, "c1": "#34D399", "c2": "#3B82F6"},
+        {"id": "royal", "title": "Starlight Gold", "mult": 2.68, "minStep": 375.0, "c1": "#FDE047", "c2": "#F97316"},
+        {"id": "onyx", "title": "Midnight Gala", "mult": 3.65, "minStep": 500.0, "c1": "#F472B6", "c2": "#7C3AED"},
+    ],
+}
+NFT_MODEL_NAME_OVERRIDES: dict[str, dict[str, str]] = {
+    "plush_pepe": {"classic": "Cozy Green", "silver": "Tropical", "azure": "Cozy Galaxy", "royal": "Midas Pepe", "onyx": "Gucci Black"},
+    "durovs_cap": {"classic": "Classic Blue", "silver": "Ivory Cap", "azure": "Cobalt Edge", "royal": "Gold Crest", "onyx": "Shadow Stealth"},
+    "swiss_watch": {"classic": "Brushed Steel", "silver": "Chrono Silver", "azure": "Sapphire Dial", "royal": "Rose Gold 24K", "onyx": "Carbon Tourbillon"},
+    "toy_bear": {"classic": "Teddy Brown", "silver": "Panda Bear", "azure": "Cyber Mint", "royal": "Golden Bear", "onyx": "Phantom Bear"},
+    "scared_cat": {"classic": "Ginger Cat", "silver": "Silver Tabby", "azure": "Neon Cheshire", "royal": "Bastet Gold", "onyx": "Panther Onyx"},
+    "eternal_rose": {"classic": "Velvet Red", "silver": "Crystal Frost", "azure": "Sapphire Bloom", "royal": "Golden Rose", "onyx": "Obsidian Thorn"},
+    "astral_shard": {"classic": "Prism", "silver": "Moon Crystal", "azure": "Nebula Blue", "royal": "Solar Flare", "onyx": "Dark Matter"},
+}
 
 # 11 Regular Telegram Shop Gifts (exact official TG Star shop prices, emojis & gift IDs, sorted by value)
 TG_REGULAR_GIFTS = [
@@ -477,7 +564,7 @@ STARTER_GAMES = [
         "title": "Ракетка",
         "subtitle": "Забери иксы до взрыва ракеты",
         "status_tag": "ENABLED",
-        "min_bet": 5.0,
+        "min_bet": 2.0,
         "max_bet": 5000.0,
         "house_edge_pct": 8.0,
         "accent_color": "#4D7CFF",
@@ -489,7 +576,7 @@ STARTER_GAMES = [
         "title": "Мины",
         "subtitle": "Поле 5x5: открывай кристаллы без мин",
         "status_tag": "ENABLED",
-        "min_bet": 5.0,
+        "min_bet": 2.0,
         "max_bet": 3500.0,
         "house_edge_pct": 9.0,
         "accent_color": "#00E676",
@@ -501,7 +588,7 @@ STARTER_GAMES = [
         "title": "Орёл и Решка",
         "subtitle": "Моментальный бросок на x1.90",
         "status_tag": "ENABLED",
-        "min_bet": 5.0,
+        "min_bet": 2.0,
         "max_bet": 5000.0,
         "house_edge_pct": 5.0,
         "accent_color": "#FFC107",
@@ -513,7 +600,7 @@ STARTER_GAMES = [
         "title": "Кубики",
         "subtitle": "Бросай кубик 1–6: больше/меньше, чёт/нечет или точное число",
         "status_tag": "ENABLED",
-        "min_bet": 5.0,
+        "min_bet": 2.0,
         "max_bet": 5000.0,
         "house_edge_pct": 6.0,
         "accent_color": "#818CF8",
@@ -525,7 +612,7 @@ STARTER_GAMES = [
         "title": "Колесо Фортуны",
         "subtitle": "Секторы до x10 с выбором риска",
         "status_tag": "ENABLED",
-        "min_bet": 10.0,
+        "min_bet": 2.0,
         "max_bet": 4000.0,
         "house_edge_pct": 10.0,
         "accent_color": "#F472B6",
@@ -537,7 +624,7 @@ STARTER_GAMES = [
         "title": "Апгрейдер",
         "subtitle": "Крути колесо шанса и умножай ставку",
         "status_tag": "ENABLED",
-        "min_bet": 1.0,
+        "min_bet": 2.0,
         "max_bet": 5000.0,
         "house_edge_pct": 8.0,
         "accent_color": "#00E676",
@@ -732,9 +819,21 @@ def build_gift_art_svg(slug: str) -> str:
 <path d="M26 50l22 20L70 34l22 36 22-20-8 46H34l-8-46z" fill="#FACC15" stroke="#FEF08A" stroke-width="3" stroke-linejoin="round"/>
 <circle cx="26" cy="46" r="4.5" fill="#22D3EE"/><circle cx="70" cy="30" r="5" fill="#38BDF8"/><circle cx="114" cy="46" r="4.5" fill="#22D3EE"/>
 </svg>'''
-    g = ALL_GIFT_PRESETS.get(s)
+    base_slug, model_id, bg_id = parse_gift_slug(s)
+    g = ALL_GIFT_PRESETS.get(base_slug)
     c1 = g["c1"] if g else "#22D3EE"
     c2 = g["c2"] if g else "#818CF8"
+    if model_id and g and not base_slug.startswith("reg_"):
+        fam = str(g.get("fam") or "classic")
+        t_list = NFT_MODEL_FAMILIES.get(fam, NFT_MODEL_FAMILIES["classic"])
+        m_obj = next((m for m in t_list if m["id"] == model_id), None)
+        if m_obj and m_obj.get("c1"):
+            c1 = m_obj["c1"]
+            c2 = m_obj["c2"] or c2
+    bg_obj = NFT_BACKDROP_MAP.get(bg_id) if bg_id else None
+    bg_c1 = bg_obj["c1"] if bg_obj else c1
+    bg_c2 = bg_obj["c2"] if bg_obj else "#070B14"
+    bg_op = "0.94" if bg_obj else "0.35"
     shape_kind = g["shape"] if g else "gem"
     if shape_kind == "gem":
         inner = f'<polygon points="40,34 100,34 116,58 70,112 24,58" fill="url(#mg_{s})" stroke="{c2}" stroke-width="3"/><path d="M24 58h92M70 112L50 58l20-24 20 24-20 54" stroke="#FFF" stroke-opacity=".55" stroke-width="2"/>'
@@ -766,14 +865,15 @@ def build_gift_art_svg(slug: str) -> str:
         inner = f'<path d="M70 20c14 14 20 34 20 56H50c0-22 6-42 20-56z" fill="url(#mg_{s})" stroke="{c2}" stroke-width="3"/><path d="M50 64l-14 16h14M90 64l14 16H90" fill="{c2}"/><circle cx="70" cy="48" r="8" fill="#E0F2FE"/><path d="M62 82l8 22 8-22z" fill="#FFD54F"/>'
     else:
         inner = f'<circle cx="70" cy="70" r="35" fill="url(#mg_{s})" stroke="{c2}" stroke-width="3"/><circle cx="56" cy="56" r="9" fill="#FFF" fill-opacity=".28"/>'
+    bg_pattern = '<g opacity=".12" fill="#FFF"><circle cx="24" cy="24" r="2"/><circle cx="116" cy="24" r="2"/><circle cx="24" cy="116" r="2"/><circle cx="116" cy="116" r="2"/></g>' if bg_obj else ''
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" fill="none">
 <defs>
-  <radialGradient id="bg_{s}" cx="50%" cy="45%" r="58%"><stop stop-color="{c1}" stop-opacity=".35"/><stop offset="1" stop-color="#070B14"/></radialGradient>
-  <linearGradient id="mg_{s}" x1="25" y1="25" x2="115" y2="115"><stop stop-color="{c1}" stop-opacity=".85"/><stop offset="1" stop-color="{c2}" stop-opacity=".45"/></linearGradient>
+  <radialGradient id="bg_{s}" cx="50%" cy="45%" r="65%"><stop stop-color="{bg_c1}" stop-opacity="{bg_op}"/><stop offset="1" stop-color="{bg_c2}"/></radialGradient>
+  <linearGradient id="mg_{s}" x1="25" y1="25" x2="115" y2="115"><stop stop-color="{c1}" stop-opacity=".9"/><stop offset="1" stop-color="{c2}" stop-opacity=".55"/></linearGradient>
 </defs>
-<rect width="140" height="140" rx="26" fill="#070B14"/>
+<rect width="140" height="140" rx="26" fill="{bg_c2}"/>
 <rect width="140" height="140" rx="26" fill="url(#bg_{s})"/>
-{inner}
+{bg_pattern}{inner}
 </svg>'''
 
 
@@ -1674,6 +1774,7 @@ def init_db() -> None:
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS fake_feed_config_json TEXT NOT NULL DEFAULT '{}';
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS economy_backup_json TEXT NOT NULL DEFAULT '{}';
             ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS referral_commission_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
+            ALTER TABLE carbonup_system_config ADD COLUMN IF NOT EXISTS games_manual_range_flag BOOLEAN NOT NULL DEFAULT FALSE;
             ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS price_discount_pct DOUBLE PRECISION NOT NULL DEFAULT 15.0;
             ALTER TABLE carbonup_cases ADD COLUMN IF NOT EXISTS badge_color TEXT NOT NULL DEFAULT '#FFC107';
             ALTER TABLE carbonup_case_prizes ALTER COLUMN weight TYPE DOUBLE PRECISION USING weight::double precision;
@@ -1872,6 +1973,11 @@ def init_db() -> None:
                     )
                 cur.execute("INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('seed_upgrader_v1', 'done') ON CONFLICT (k) DO NOTHING")
 
+            cur.execute("SELECT v FROM carbonup_bot_notify_state WHERE k='seed_games_min2_v1'")
+            if not cur.fetchone():
+                cur.execute("UPDATE carbonup_games SET min_bet = 2.0")
+                cur.execute("INSERT INTO carbonup_bot_notify_state (k, v) VALUES ('seed_games_min2_v1', 'done') ON CONFLICT (k) DO NOTHING")
+
             # Seed default /admin superadmin if none exists
             cur.execute("SELECT COUNT(*) AS cnt FROM carbonup_bot_web_admins WHERE role='SUPERADMIN'")
             if int((cur.fetchone() or {}).get("cnt") or 0) == 0:
@@ -1953,21 +2059,201 @@ def is_admin_claimable(cur) -> bool:
     return claimable
 
 
+def parse_gift_slug(slug: str) -> tuple[str, str, str]:
+    raw = str(slug or "").strip()
+    base = raw
+    model_id = ""
+    bg_id = ""
+    if "__m_" in base:
+        parts = base.split("__m_", 1)
+        base = parts[0]
+        rest = parts[1]
+        if "__bg_" in rest:
+            model_id, bg_id = rest.split("__bg_", 1)
+        else:
+            model_id = rest
+    elif "__bg_" in base:
+        base, bg_id = base.split("__bg_", 1)
+    return base, model_id, bg_id
+
+
+def get_nft_models(slug: str, floor_stars: Optional[float] = None) -> list[dict[str, Any]]:
+    base_sl, _, _ = parse_gift_slug(slug)
+    preset = ALL_GIFT_PRESETS.get(base_sl)
+    if not preset or base_sl.startswith("reg_"):
+        return []
+    if floor_stars is None:
+        raw_live = float(LIVE_GIFT_MARKET_STARS.get(base_sl) or 0.0)
+        base_v = raw_live if raw_live > 0 else float(preset.get("stars") or 400.0)
+    else:
+        base_v = float(floor_stars or 400.0)
+    base_v = max(15.0, floor_quarter(base_v))
+    fam = str(preset.get("fam") or "classic")
+    tiers = NFT_MODEL_FAMILIES.get(fam, NFT_MODEL_FAMILIES["classic"])
+    overrides = NFT_MODEL_NAME_OVERRIDES.get(base_sl) or {}
+    out: list[dict[str, Any]] = []
+    prev_v = 0.0
+    for idx, t in enumerate(tiers):
+        if idx == 0:
+            val = base_v
+        else:
+            raw_v = floor_quarter(base_v * float(t["mult"]))
+            min_next = floor_quarter(prev_v + max(200.0, float(t["minStep"])))
+            val = max(min_next, raw_v)
+        step_diff = round(val - prev_v, 2) if idx > 0 else 0.0
+        prev_v = val
+        out.append({
+            "id": t["id"],
+            "title": overrides.get(t["id"]) or t["title"],
+            "tier": idx + 1,
+            "stars": val,
+            "stepDiff": step_diff,
+            "c1": t["c1"] or preset["c1"],
+            "c2": t["c2"] or preset["c2"],
+        })
+    return out
+
+
+def compute_variant_stars(model_stars: float, bg_id: str) -> float:
+    m_v = max(15.0, floor_quarter(model_stars))
+    if not bg_id:
+        return m_v
+    bg = NFT_BACKDROP_MAP.get(bg_id)
+    if not bg or float(bg.get("pct") or 0.0) <= 0.0:
+        return m_v
+    extra = max(float(bg.get("addMin") or 0.0), m_v * (float(bg["pct"]) / 100.0))
+    return floor_quarter(m_v + extra)
+
+
+def get_gift_price_range(slug: str, disc: float = 0.0) -> tuple[float, float]:
+    base_sl, _, _ = parse_gift_slug(slug)
+    d = max(0.0, min(60.0, float(disc or 0.0)))
+    if base_sl.startswith("reg_"):
+        v = floor_quarter(get_gift_market_stars(base_sl, 15.0) * (1.0 - d / 100.0))
+        return max(0.25, v), max(0.25, v)
+    models = get_nft_models(base_sl)
+    if not models:
+        v = floor_quarter(get_gift_market_stars(base_sl, 25.0) * (1.0 - d / 100.0))
+        return max(0.25, v), max(0.25, v)
+    min_raw = models[0]["stars"]
+    max_raw = max(compute_variant_stars(models[-1]["stars"], b["id"]) for b in NFT_BACKDROPS)
+    return max(0.25, floor_quarter(min_raw * (1.0 - d / 100.0))), max(0.25, floor_quarter(max_raw * (1.0 - d / 100.0)))
+
+
+def resolve_gift_preset(slug: str) -> Optional[dict[str, Any]]:
+    base_sl, model_id, bg_id = parse_gift_slug(slug)
+    preset = ALL_GIFT_PRESETS.get(base_sl)
+    if not preset:
+        return None
+    out = dict(preset)
+    out["baseSlug"] = base_sl
+    out["slug"] = str(slug or base_sl)
+    out["modelId"] = model_id
+    out["bgId"] = bg_id
+    if not base_sl.startswith("reg_") and (model_id or bg_id):
+        models = get_nft_models(base_sl)
+        m_obj = next((m for m in models if m["id"] == model_id), models[0] if models else None)
+        m_stars = m_obj["stars"] if m_obj else get_gift_market_stars(base_sl, float(preset.get("stars") or 25.0))
+        bg_obj = NFT_BACKDROP_MAP.get(bg_id) if bg_id else None
+        out["stars"] = compute_variant_stars(m_stars, bg_id)
+        parts = [preset["title"]]
+        if m_obj and model_id:
+            parts.append(m_obj["title"])
+        if bg_obj:
+            parts.append(bg_obj["title"])
+        out["title"] = " • ".join(parts)
+    return out
+
+
+def pick_gift_for_target_stars(target_stars: float, allow_regular: bool = True, allow_nft: bool = True) -> tuple[Optional[dict[str, Any]], float, float]:
+    tgt = floor_quarter(max(0.0, float(target_stars or 0.0)))
+    if tgt < 15.0:
+        return None, 0.0, tgt
+    candidates: list[tuple[float, dict[str, Any]]] = []
+    if allow_regular:
+        for rg in TG_REGULAR_GIFTS:
+            p = floor_quarter(get_gift_market_stars(rg["slug"], float(rg["stars"])))
+            if 15.0 <= p <= tgt + 0.01:
+                candidates.append((p, {
+                    "prizeType": "REGULAR_GIFT", "giftSlug": rg["slug"], "title": rg["title"],
+                    "rarity": rg["rarity"], "starsValue": p, "imageUrl": f"/api/gift-art/{rg['slug']}",
+                }))
+    if allow_nft:
+        cheapest_nft = min(get_gift_market_stars(ng["slug"], float(ng["stars"])) for ng in TG_NFT_GIFTS)
+        if tgt >= cheapest_nft:
+            for ng in TG_NFT_GIFTS:
+                floor_p = get_gift_market_stars(ng["slug"], float(ng["stars"]))
+                if floor_p > tgt + 0.01:
+                    continue
+                models = get_nft_models(ng["slug"], floor_p)
+                for m_obj in models:
+                    if m_obj["stars"] > tgt + 0.01:
+                        break
+                    # Check floor backdrop + black / onyx_black + popular backdrops
+                    if m_obj["stars"] <= tgt + 0.01:
+                        slug_c = ng["slug"] if m_obj["id"] == "classic" else f"{ng['slug']}__m_{m_obj['id']}"
+                        t_c = ng["title"] if m_obj["id"] == "classic" else f"{ng['title']} • {m_obj['title']}"
+                        candidates.append((m_obj["stars"], {
+                            "prizeType": "NFT_GIFT", "giftSlug": slug_c, "title": t_c[:80],
+                            "rarity": ng["rarity"], "starsValue": m_obj["stars"], "imageUrl": f"/api/gift-art/{slug_c}",
+                        }))
+                    for bg_obj in NFT_BACKDROPS:
+                        vp = compute_variant_stars(m_obj["stars"], bg_obj["id"])
+                        if vp <= tgt + 0.01:
+                            slug_v = f"{ng['slug']}__m_{m_obj['id']}__bg_{bg_obj['id']}"
+                            t_v = f"{ng['title']} • {m_obj['title']} ({bg_obj['title']})"
+                            candidates.append((vp, {
+                                "prizeType": "NFT_GIFT", "giftSlug": slug_v, "title": t_v[:80],
+                                "rarity": ng["rarity"], "starsValue": vp, "imageUrl": f"/api/gift-art/{slug_v}",
+                            }))
+    if not candidates:
+        return None, 0.0, tgt
+    max_p = max(c[0] for c in candidates)
+    lo_band = max(15.0, max_p * 0.92)
+    near_best = [c for c in candidates if c[0] >= lo_band]
+    # Prefer NFTs when near_best includes NFTs
+    nft_best = [c for c in near_best if c[1]["prizeType"] == "NFT_GIFT"]
+    pool = nft_best if nft_best else near_best
+    chosen_p, chosen_item = pool[secrets.randbelow(len(pool))]
+    change = floor_quarter(max(0.0, tgt - chosen_p))
+    return chosen_item, chosen_p, change
+
+
 def get_gift_market_stars(slug: str, fallback: float = 25.0) -> float:
-    if slug and slug in LIVE_GIFT_MARKET_STARS:
-        v = float(LIVE_GIFT_MARKET_STARS[slug])
+    base_sl, model_id, bg_id = parse_gift_slug(slug)
+    base_v = 0.0
+    if base_sl and base_sl in LIVE_GIFT_MARKET_STARS:
+        v = float(LIVE_GIFT_MARKET_STARS[base_sl])
         if v > 0:
-            return round(v, 2)
-    preset = ALL_GIFT_PRESETS.get(slug)
-    if preset and float(preset.get("stars") or 0) > 0:
-        return float(preset["stars"])
-    return max(1.0, float(fallback or 25.0))
+            base_v = round(v, 2)
+    if base_v <= 0:
+        preset = ALL_GIFT_PRESETS.get(base_sl)
+        if preset and float(preset.get("stars") or 0) > 0:
+            base_v = float(preset["stars"])
+    if base_v <= 0:
+        return max(1.0, float(fallback or 25.0))
+    if (model_id or bg_id) and not base_sl.startswith("reg_"):
+        models = get_nft_models(base_sl, base_v)
+        m_obj = next((m for m in models if m["id"] == model_id), models[0] if models else None)
+        m_stars = m_obj["stars"] if m_obj else base_v
+        return compute_variant_stars(m_stars, bg_id)
+    return base_v
 
 
 def get_gift_market_ton(slug: str) -> float:
-    if slug and slug in LIVE_GIFT_MARKET_TON:
-        return round(float(LIVE_GIFT_MARKET_TON[slug]), 3)
-    return 0.0
+    base_sl, model_id, bg_id = parse_gift_slug(slug)
+    base_ton = 0.0
+    if base_sl and base_sl in LIVE_GIFT_MARKET_TON:
+        base_ton = float(LIVE_GIFT_MARKET_TON[base_sl])
+    elif ALL_GIFT_PRESETS.get(base_sl):
+        base_ton = float(ALL_GIFT_PRESETS[base_sl].get("ton") or 0.0)
+    if base_ton <= 0.0:
+        return 0.0
+    if (model_id or bg_id) and not base_sl.startswith("reg_"):
+        base_st = max(15.0, get_gift_market_stars(base_sl, 400.0))
+        var_st = get_gift_market_stars(slug, base_st)
+        return round(base_ton * (var_st / base_st), 3)
+    return round(base_ton, 3)
 
 
 def compute_case_prize_stars(prize_type: str, gift_slug: str, manual_val: float, discount_pct: float = DEFAULT_GIFT_CASE_DISCOUNT_PCT) -> float:
@@ -2554,6 +2840,7 @@ def serialize_settings(row: dict[str, Any]) -> dict[str, Any]:
         "smartPoolStars": floor_quarter(row.get("smart_pool_stars") or 0.0),
         "smartBaitChancePct": round(float(row.get("smart_bait_chance_pct") or 20.0), 2),
         "referralCommissionPct": round(float(row.get("referral_commission_pct") if row.get("referral_commission_pct") is not None else 15.0), 2),
+        "gamesManualRange": bool(row.get("games_manual_range_flag", False)),
         "autoWithdrawalsEnabled": bool(row.get("auto_withdrawals_flag", False)),
         "giftPricesUpdatedAt": gm_upd,
         "giftMarketStars": {k: floor_quarter(v) for k, v in LIVE_GIFT_MARKET_STARS.items()},
@@ -2880,13 +3167,9 @@ def _build_user_bundle(cur, u_row: dict[str, Any]) -> dict[str, Any]:
         })
 
     # Games (cached) + Recent History
+    sc_cfg = get_sys_config(cur)
     games_out = [
-        {
-            "gameKey": g["game_key"], "title": g["title"], "subtitle": g["subtitle"], "statusTag": g["status_tag"],
-            "minBet": max(0.25, floor_quarter(g["min_bet"])), "maxBet": floor_quarter(g["max_bet"]), "houseEdgePct": float(g["house_edge_pct"]),
-            "accentColor": g["accent_color"], "imageUrl": g["image_url"] or f"/api/gift-art/game_{g['game_key']}",
-            "sortOrder": int(g["sort_order"] or 0),
-        }
+        _serialize_game(g, sc_cfg)
         for g in get_games_cached(cur)
         if g["status_tag"] != "HIDDEN" or see_hidden_games
     ]
@@ -3114,13 +3397,14 @@ def smart_record_round(
     value_won: Optional[float] = None,
     budget_override: Optional[float] = None,
     target_override: Optional[float] = None,
+    record_cash_inflow: bool = True,
 ) -> None:
     """Updates player net_profit, bait_debt, personal smart_user_budget_stars ((100 - eff_margin)% of losses),
     smart_target_stars, global smart_pool_stars, and overall reserve."""
     bet_f = max(0.0, float(bet or 0.0))
     pay_f = max(0.0, float(payout or 0.0))
     val_f = max(0.0, float(pay_f if value_won is None else (value_won or 0.0)))
-    apply_economy_net(cur, bet_f, pay_f, source_type, uid)
+    apply_economy_net(cur, bet_f if record_cash_inflow else 0.0, pay_f, source_type, uid)
     net = round(val_f - bet_f, 2)
     margin_pct = _effective_smart_margin_pct(sys_cfg)
     return_frac = (100.0 - margin_pct) / 100.0
@@ -6362,7 +6646,8 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
     ton_val = float(ton_override if ton_override is not None else (w_row.get("gram_equiv") or 0.0))
 
     # 1. Direct Bot API sendGift for regular TG gifts (ONLY needs BOT_TOKEN + Stars on bot balance + numeric TG user_id; NO 12 words or Fragment needed)
-    preset = ALL_GIFT_PRESETS.get(slug) or {}
+    base_slug, _, _ = parse_gift_slug(slug)
+    preset = ALL_GIFT_PRESETS.get(base_slug) or {}
     if not preset and gift_title:
         gt_low = gift_title.strip().lower()
         for rg in TG_REGULAR_GIFTS:
@@ -6458,8 +6743,8 @@ async def try_auto_execute_withdrawal(wid: int, w_row: dict[str, Any], u_tg_id: 
                 if kind == "NFT_GIFT" and hasattr(functions.payments, "GetSavedStarGiftsRequest"):
                     saved = await client(functions.payments.GetSavedStarGiftsRequest(peer=types.InputPeerSelf(), offset="", limit=100))
                     matched_gift = None
-                    slug_norm = re.sub(r"[^a-z0-9]+", "", slug.lower())
-                    title_norm = re.sub(r"[^a-z0-9]+", "", gift_title.lower())
+                    slug_norm = re.sub(r"[^a-z0-9]+", "", base_slug.lower())
+                    title_norm = re.sub(r"[^a-z0-9]+", "", gift_title.split("•")[0].lower())
                     for sg in getattr(saved, "gifts", []) or []:
                         g_obj = getattr(sg, "gift", None)
                         g_slug = re.sub(r"[^a-z0-9]+", "", str(getattr(g_obj, "slug", "") or "").lower())
@@ -6731,14 +7016,17 @@ async def api_withdrawals_create(request: web.Request) -> web.Response:
 
 
 # ---- 5 Server-Backed Mini-Games ----
-def _serialize_game(g: dict[str, Any]) -> dict[str, Any]:
+def _serialize_game(g: dict[str, Any], sc: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    manual_range = bool((sc or {}).get("games_manual_range_flag", False))
+    eff_min = max(0.25, floor_quarter(g["min_bet"])) if manual_range else 2.0
     return {
         "gameKey": g["game_key"],
         "title": g["title"],
         "subtitle": g["subtitle"],
         "statusTag": g["status_tag"],
-        "minBet": max(0.25, floor_quarter(g["min_bet"])),
-        "maxBet": floor_quarter(g["max_bet"]),
+        "minBet": eff_min,
+        "rawMinBet": max(0.25, floor_quarter(g["min_bet"])),
+        "maxBet": max(eff_min, floor_quarter(g["max_bet"])),
         "houseEdgePct": float(g["house_edge_pct"]),
         "accentColor": g["accent_color"],
         "imageUrl": g["image_url"] or f"/api/gift-art/game_{g['game_key']}",
@@ -6753,9 +7041,11 @@ def _check_game_bet(cur, u: dict[str, Any], gkey: str, bet: float) -> tuple[dict
     g = next((x for x in get_games_cached(cur) if x["game_key"] == gkey), None)
     if not g or (g["status_tag"] != "ENABLED" and not (g["status_tag"] == "HIDDEN" and see_hidden_games)):
         raise ValueError("Игра сейчас отключена или ограничена")
+    sc = get_sys_config(cur)
+    manual_range = bool(sc.get("games_manual_range_flag", False))
     b_val = floor_quarter(bet or 0.0)
-    min_b = max(0.25, floor_quarter(g["min_bet"]))
-    max_b = floor_quarter(g["max_bet"])
+    min_b = max(0.25, floor_quarter(g["min_bet"])) if manual_range else 2.0
+    max_b = max(min_b, floor_quarter(g["max_bet"]))
     if b_val < min_b or b_val > max_b:
         raise ValueError(f"Ставка от {fmt_stars(min_b)} до {fmt_stars(max_b)} ⭐")
     cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (u["rec_uid"],))
@@ -6767,6 +7057,38 @@ def _check_game_bet(cur, u: dict[str, Any], gkey: str, bet: float) -> tuple[dict
     u["wager_locked_stars"] = floor_quarter(pr.get("wager_locked_stars") or 0.0)
     u["win_hold_buckets_json"] = pr.get("win_hold_buckets_json") or "[]"
     return g, b_val
+
+
+def _check_game_gift_wager(cur, u: dict[str, Any], gkey: str, inv_id: int) -> tuple[dict[str, Any], dict[str, Any], float]:
+    _active_ban_check(u)
+    _check_maintenance(cur, u)
+    see_hidden_games = has_admin_perm(u, "viewHiddenContent") or has_admin_perm(u, "manageGames")
+    g = next((x for x in get_games_cached(cur) if x["game_key"] == gkey), None)
+    if not g or (g["status_tag"] != "ENABLED" and not (g["status_tag"] == "HIDDEN" and see_hidden_games)):
+        raise ValueError("Игра сейчас отключена или ограничена")
+    if inv_id <= 0:
+        raise ValueError("Выберите подарок из инвентаря")
+    cur.execute(
+        """SELECT id, prize_type, gift_slug, title, rarity, stars_value, image_url, status, locked_stars, unlock_at_ms
+        FROM carbonup_user_inventory WHERE id=%s AND user_id=%s FOR UPDATE""",
+        (inv_id, u["rec_uid"]),
+    )
+    it = cur.fetchone()
+    if not it or str(it.get("status") or "").upper() != "HELD":
+        raise ValueError("Подарок не найден или уже использован")
+    b_val = floor_quarter(it.get("stars_value") or 0.0)
+    sc = get_sys_config(cur)
+    manual_range = bool(sc.get("games_manual_range_flag", False))
+    min_b = max(0.25, floor_quarter(g["min_bet"])) if manual_range else 2.0
+    max_b = max(min_b, floor_quarter(g["max_bet"]))
+    if b_val < min_b or b_val > max_b:
+        raise ValueError(f"Стоимость подарка должна быть от {fmt_stars(min_b)} до {fmt_stars(max_b)} ⭐")
+    cur.execute("SELECT stars_balance, wager_locked_stars, win_hold_buckets_json FROM carbonup_profiles WHERE rec_uid=%s FOR UPDATE", (u["rec_uid"],))
+    pr = cur.fetchone() or {}
+    u["stars_balance"] = floor_quarter(pr.get("stars_balance") or 0.0)
+    u["wager_locked_stars"] = floor_quarter(pr.get("wager_locked_stars") or 0.0)
+    u["win_hold_buckets_json"] = pr.get("win_hold_buckets_json") or "[]"
+    return g, dict(it), b_val
 
 
 def _clamp_wager_after_loss(cur, uid: int, ts_ms: int) -> dict[str, Any]:
@@ -6804,8 +7126,9 @@ async def api_games_list(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 see_hidden_games = has_admin_perm(u, "viewHiddenContent") or has_admin_perm(u, "manageGames")
+                sc_cfg = get_sys_config(cur)
                 rows = [
-                    _serialize_game(g)
+                    _serialize_game(g, sc_cfg)
                     for g in get_games_cached(cur)
                     if g["status_tag"] != "HIDDEN" or see_hidden_games
                 ]
@@ -6960,10 +7283,90 @@ async def api_game_dice_play(request: web.Request) -> web.Response:
 
 
 WHEEL_TABLES = {
-    "LOW": [0.0, 1.2, 0.5, 1.5, 0.0, 1.2, 1.8, 0.5, 1.2, 2.0, 0.0, 1.5],
-    "MEDIUM": [0.0, 1.5, 0.0, 2.2, 0.5, 0.0, 3.0, 0.0, 1.5, 0.0, 4.0, 1.2],
+    "LOW": [0.2, 1.2, 0.5, 1.5, 0.2, 1.2, 1.8, 0.5, 1.2, 2.0, 0.2, 1.5],
+    "MEDIUM": [0.2, 1.5, 0.2, 2.2, 0.5, 0.2, 3.0, 0.2, 1.5, 0.2, 4.0, 1.2],
     "HIGH": [0.0, 0.0, 3.5, 0.0, 0.0, 5.0, 0.0, 0.0, 2.5, 0.0, 0.0, 10.0],
 }
+
+
+def _award_game_gift_prize(
+    cur,
+    uid: int,
+    target_val: float,
+    item_locked: float,
+    item_uat: int,
+    bet_val: float,
+    ts: int,
+    preferred_slug: str = "",
+) -> tuple[Optional[dict[str, Any]], float, float]:
+    """Converts a positive target_val into a gift (+ optional stars change) or pure Stars when < 15."""
+    tgt = floor_quarter(max(0.0, float(target_val or 0.0)))
+    if tgt < 0.25:
+        return None, 0.0, 0.0
+    if tgt < 15.0:
+        return None, tgt, tgt
+
+    chosen_item: Optional[dict[str, Any]] = None
+    exact_p = 0.0
+    change_st = 0.0
+    if preferred_slug:
+        res_p = resolve_gift_preset(preferred_slug)
+        if res_p:
+            p_val = floor_quarter(get_gift_market_stars(preferred_slug, float(res_p.get("stars") or 25.0)))
+            if 15.0 <= p_val <= tgt + 0.01:
+                chosen_item = {
+                    "prizeType": "REGULAR_GIFT" if str(res_p.get("baseSlug") or "").startswith("reg_") else "NFT_GIFT",
+                    "giftSlug": str(res_p.get("slug") or preferred_slug),
+                    "title": str(res_p.get("title") or "Подарок")[:80],
+                    "rarity": str(res_p.get("rarity") or "RARE"),
+                    "starsValue": p_val,
+                    "imageUrl": f"/api/gift-art/{res_p.get('slug') or preferred_slug}",
+                }
+                exact_p = p_val
+                change_st = floor_quarter(max(0.0, tgt - exact_p))
+    if chosen_item is None:
+        chosen_item, exact_p, change_st = pick_gift_for_target_stars(tgt, allow_regular=True, allow_nft=True)
+    if not chosen_item or exact_p <= 0:
+        return None, tgt, tgt
+
+    profit_v = floor_quarter(max(0.0, exact_p + change_st - bet_val))
+    unlocked_amt = min(item_locked, profit_v)
+    rem_locked = floor_quarter(max(0.0, item_locked - unlocked_amt))
+    gift_locked = min(exact_p, rem_locked)
+    gift_uat = hour_unlock_ms(ts) if profit_v >= 0.25 else (item_uat if item_uat > ts else 0)
+    cur.execute(
+        """INSERT INTO carbonup_user_inventory
+        (user_id, case_id, prize_id, prize_type, gift_slug, title, rarity, stars_value, image_url, locked_stars, unlock_at_ms, status, created_at, updated_at)
+        VALUES (%s,NULL,NULL,%s,%s,%s,%s,%s,%s,%s,%s,'HELD',%s,%s) RETURNING id""",
+        (
+            uid,
+            chosen_item["prizeType"],
+            chosen_item["giftSlug"],
+            chosen_item["title"],
+            chosen_item["rarity"],
+            exact_p,
+            chosen_item["imageUrl"],
+            gift_locked,
+            gift_uat,
+            ts,
+            ts,
+        ),
+    )
+    new_inv_id = int(cur.fetchone()["id"])
+    cache_del("inv_liability_stars")
+    won_gift = {
+        "id": new_inv_id,
+        "prizeType": chosen_item["prizeType"],
+        "giftSlug": chosen_item["giftSlug"],
+        "title": chosen_item["title"],
+        "rarity": chosen_item["rarity"],
+        "starsValue": exact_p,
+        "imageUrl": chosen_item["imageUrl"],
+        "lockedStars": gift_locked,
+        "unlockAtMs": gift_uat,
+        "status": "HELD",
+    }
+    return won_gift, change_st, floor_quarter(exact_p + change_st)
 
 
 async def api_game_wheel_play(request: web.Request) -> web.Response:
@@ -6972,14 +7375,22 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
     if risk not in WHEEL_TABLES:
         risk = "MEDIUM"
     sectors = WHEEL_TABLES[risk]
+    wager_mode = str(b.get("wagerMode") or "STARS").upper()
+    if wager_mode not in ("STARS", "GIFT"):
+        wager_mode = "STARS"
+    inv_id = int(b.get("inventoryId") or 0)
 
     def _work() -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
+                src_item: Optional[dict[str, Any]] = None
                 try:
-                    g, bet = _check_game_bet(cur, u, "wheel", float(b.get("bet") or 0))
+                    if wager_mode == "GIFT":
+                        g, src_item, bet = _check_game_gift_wager(cur, u, "wheel", inv_id)
+                    else:
+                        g, bet = _check_game_bet(cur, u, "wheel", float(b.get("bet") or 0))
                 except ValueError as e:
                     return _json_err(str(e))
                 edge = max(2.0, min(35.0, float(g["house_edge_pct"] or 10.0)))
@@ -6992,16 +7403,12 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                 debt = float(u.get("bait_debt_stars") or 0.0)
                 bal = float(u.get("stars_balance") or 0.0)
                 user_budget = max(0.0, float(u.get("smart_user_budget_stars") or 0.0))
-                auto_bait_chance = max(45.0, min(88.0, 80.0 + lucky_boost * 0.16))
-                bait_trigger = bool(
-                    smart_on and debt <= 1.0 and user_budget >= bet * 1.2 and net_p < -bet * 0.5
-                    and (secrets.randbelow(1000) / 10.0) < auto_bait_chance
-                )
+                # Strictly disable bait ("зацеп") in Wheel
                 max_m = max(sectors) or 1.0
                 weights = []
                 for m in sectors:
                     w = 100.0
-                    if m == 0.0:
+                    if m <= 0.201:
                         w = 100.0 * (1.0 + edge / 80.0)
                         if lucky_boost < 0:
                             w *= 1.0 + abs(lucky_boost) / 120.0
@@ -7021,8 +7428,6 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                                 w *= 0.05 if user_budget <= 0.01 else max(0.05, min(0.28, (user_budget / max(1.0, pot_win_m)) * 0.35))
                             elif debt > 1.0 and m > 1.3:
                                 w *= 0.35
-                            elif bait_trigger and 1.0 < m <= 2.001 and pot_win_m <= user_budget + 0.01:
-                                w *= 2.1
                             elif net_p > bet * 3.0 and m > 1.5:
                                 w *= 0.60
                     weights.append(max(0.5, w))
@@ -7035,37 +7440,91 @@ async def api_game_wheel_play(request: web.Request) -> web.Response:
                         s_idx = idx
                         break
                 mult = float(sectors[s_idx])
-                payout = floor_quarter(bet * mult)
-                bait_ex = floor_quarter(max(0.0, payout - bet)) if (bait_trigger and 1.0 < mult <= 2.001 and payout > bet) else 0.0
-                smart_record_round(cur, uid, bet, payout, sc, bait_ex)
-                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 ts = now_ms()
-                cur.execute(
-                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
-                    VALUES (%s,'wheel',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
-                    (uid, bet, mult, payout, json.dumps({"risk": risk, "sectorIndex": s_idx}), f"Колесо ({risk}): x{mult}", ts, ts),
-                )
-                u_fresh = apply_wager_settlement(
-                    cur, uid, bal - bet + payout,
-                    float(u.get("wager_locked_stars") or 0.0),
-                    parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
-                    bet, payout, ts,
-                )
-                return _json_ok({"sectorIndex": s_idx, "multiplier": mult, "payout": payout, "sectors": sectors, "user": serialize_user(cur, u_fresh)})
+                won_gift: Optional[dict[str, Any]] = None
+                stars_payout = 0.0
+                total_val = 0.0
+                if wager_mode == "GIFT" and src_item is not None:
+                    cur.execute("UPDATE carbonup_user_inventory SET status='WAGERED', updated_at=%s WHERE id=%s", (ts, inv_id))
+                    cache_del("inv_liability_stars")
+                    item_locked = min(bet, floor_quarter(src_item.get("locked_stars") or 0.0))
+                    item_uat = int(src_item.get("unlock_at_ms") or 0)
+                    target_val = floor_quarter(bet * mult)
+                    if mult > 0.0 and target_val >= 0.25:
+                        won_gift, stars_payout, total_val = _award_game_gift_prize(
+                            cur, uid, target_val, item_locked, item_uat, bet, ts
+                        )
+                    smart_record_round(cur, uid, bet, stars_payout, sc, 0.0, source_type="WHEEL_GIFT", value_won=total_val, record_cash_inflow=False)
+                    track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
+                    summary_txt = f"Колесо (Подарок {src_item['title']} • {risk}): x{mult}"
+                    cur.execute(
+                        """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                        VALUES (%s,'wheel',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                        (uid, bet, mult, total_val, json.dumps({"risk": risk, "sectorIndex": s_idx, "wagerMode": "GIFT", "inputGiftId": inv_id, "wonGift": won_gift}), summary_txt, ts, ts),
+                    )
+                    if stars_payout > 0:
+                        u_fresh = apply_wager_settlement(
+                            cur, uid, bal + stars_payout,
+                            float(u.get("wager_locked_stars") or 0.0),
+                            parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                            0.0 if won_gift else bet, stars_payout, ts,
+                            unlock_at_override=(item_uat if (not won_gift and mult <= 1.0 and item_uat > ts) else None),
+                        )
+                    else:
+                        cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                        u_fresh = cur.fetchone() or u
+                else:
+                    payout = floor_quarter(bet * mult)
+                    stars_payout = payout
+                    total_val = payout
+                    smart_record_round(cur, uid, bet, payout, sc, 0.0)
+                    track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
+                    cur.execute(
+                        """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                        VALUES (%s,'wheel',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                        (uid, bet, mult, payout, json.dumps({"risk": risk, "sectorIndex": s_idx, "wagerMode": "STARS"}), f"Колесо ({risk}): x{mult}", ts, ts),
+                    )
+                    u_fresh = apply_wager_settlement(
+                        cur, uid, bal - bet + payout,
+                        float(u.get("wager_locked_stars") or 0.0),
+                        parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                        bet, payout, ts,
+                    )
+                return _json_ok({
+                    "sectorIndex": s_idx,
+                    "multiplier": mult,
+                    "payout": stars_payout,
+                    "totalValue": total_val,
+                    "wagerMode": wager_mode,
+                    "wonGift": won_gift,
+                    "starsChange": stars_payout if wager_mode == "GIFT" else 0.0,
+                    "paidAsStars": bool(wager_mode == "GIFT" and mult > 0.0 and not won_gift and stars_payout > 0),
+                    "sectors": sectors,
+                    "user": serialize_user(cur, u_fresh),
+                })
 
     return await run_db(_work)
 
 
 async def api_game_upgrader_play(request: web.Request) -> web.Response:
     b = safe_json_loads(await request.text(), {})
+    wager_mode = str(b.get("wagerMode") or "STARS").upper()
+    if wager_mode not in ("STARS", "GIFT"):
+        wager_mode = "STARS"
+    inv_id = int(b.get("inventoryId") or 0)
+    target_slug = str(b.get("targetSlug") or "").strip()
 
     def _work() -> web.Response:
         with db_conn() as conn:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 uid = int(u["rec_uid"])
+                src_item: Optional[dict[str, Any]] = None
                 try:
-                    _g, bet = _check_game_bet(cur, u, "upgrader", float(b.get("bet") or 0))
+                    if wager_mode == "GIFT":
+                        _g, src_item, bet = _check_game_gift_wager(cur, u, "upgrader", inv_id)
+                    else:
+                        _g, bet = _check_game_bet(cur, u, "upgrader", float(b.get("bet") or 0))
                 except ValueError as e:
                     return _json_err(str(e))
                 sc = get_sys_config(cur)
@@ -7079,8 +7538,9 @@ async def api_game_upgrader_play(request: web.Request) -> web.Response:
                     base_prob *= 0.80
                 elif mult >= 5.0:
                     base_prob *= 0.88
-                # Strictly zero bait chance in Upgrader above x2.0
-                win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc, allow_bait=(mult <= 2.0))
+                # In Gift mode enforce zero bait above x1.2; in Stars mode zero bait above x2.0
+                bait_cap = 1.2 if wager_mode == "GIFT" else 2.0
+                win_prob, bait_ex = smart_compute_game_adjust(u, bet, base_prob, mult, sc, allow_bait=(mult <= bait_cap))
                 roll = secrets.randbelow(100_000) / 100_000.0
                 won = roll < win_prob
 
@@ -7094,23 +7554,57 @@ async def api_game_upgrader_play(request: web.Request) -> web.Response:
                     hi = max(lo + 0.2, 360.0 - margin)
                 landed_deg = round(lo + (secrets.randbelow(10_000) / 10_000.0) * (hi - lo), 2)
 
-                payout = floor_quarter(bet * mult) if won else 0.0
-                smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
-                track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
                 ts = now_ms()
-                summary = f"Апгрейдер {chance:.1f}% (x{mult:.2f}) • {'Победа' if won else 'Мимо'}"
-                cur.execute(
-                    """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
-                    VALUES (%s,'upgrader',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
-                    (uid, bet, mult if won else 0.0, payout, json.dumps({"chancePct": chance, "greenDeg": green_deg, "landedDeg": landed_deg, "penaltyPct": penalty_pct}), summary, ts, ts),
-                )
                 bal_before = float(u.get("stars_balance") or 0.0)
-                u_fresh = apply_wager_settlement(
-                    cur, uid, bal_before - bet + payout,
-                    float(u.get("wager_locked_stars") or 0.0),
-                    parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
-                    bet, payout, ts,
-                )
+                won_gift: Optional[dict[str, Any]] = None
+                stars_payout = 0.0
+                total_val = 0.0
+                if wager_mode == "GIFT" and src_item is not None:
+                    cur.execute("UPDATE carbonup_user_inventory SET status='WAGERED', updated_at=%s WHERE id=%s", (ts, inv_id))
+                    cache_del("inv_liability_stars")
+                    if won:
+                        item_locked = min(bet, floor_quarter(src_item.get("locked_stars") or 0.0))
+                        item_uat = int(src_item.get("unlock_at_ms") or 0)
+                        target_val = floor_quarter(bet * mult)
+                        won_gift, stars_payout, total_val = _award_game_gift_prize(
+                            cur, uid, target_val, item_locked, item_uat, bet, ts, preferred_slug=target_slug
+                        )
+                    smart_record_round(cur, uid, bet, stars_payout, sc, bait_ex if won else 0.0, source_type="UPGRADER_GIFT", value_won=total_val, record_cash_inflow=False)
+                    track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
+                    summary = f"Апгрейдер (Подарок {src_item['title']} • {chance:.1f}% x{mult:.2f}) • {'Победа' if won else 'Мимо'}"
+                    cur.execute(
+                        """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                        VALUES (%s,'upgrader',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                        (uid, bet, mult if won else 0.0, total_val, json.dumps({"chancePct": chance, "greenDeg": green_deg, "landedDeg": landed_deg, "penaltyPct": penalty_pct, "wagerMode": "GIFT", "inputGiftId": inv_id, "wonGift": won_gift}), summary, ts, ts),
+                    )
+                    if stars_payout > 0:
+                        u_fresh = apply_wager_settlement(
+                            cur, uid, bal_before + stars_payout,
+                            float(u.get("wager_locked_stars") or 0.0),
+                            parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                            0.0 if won_gift else bet, stars_payout, ts,
+                        )
+                    else:
+                        cur.execute(f"SELECT {PROFILE_COLS} FROM carbonup_profiles WHERE rec_uid=%s", (uid,))
+                        u_fresh = cur.fetchone() or u
+                else:
+                    payout = floor_quarter(bet * mult) if won else 0.0
+                    stars_payout = payout
+                    total_val = payout
+                    smart_record_round(cur, uid, bet, payout, sc, bait_ex if won else 0.0)
+                    track_user_daily_activity_stat(cur, uid, games_add=1, bet_add=bet)
+                    summary = f"Апгрейдер {chance:.1f}% (x{mult:.2f}) • {'Победа' if won else 'Мимо'}"
+                    cur.execute(
+                        """INSERT INTO carbonup_game_rounds (user_id, game_key, bet_stars, multiplier, payout_stars, status, state_json, result_summary, created_at, finished_at)
+                        VALUES (%s,'upgrader',%s,%s,%s,'FINISHED',%s,%s,%s,%s)""",
+                        (uid, bet, mult if won else 0.0, payout, json.dumps({"chancePct": chance, "greenDeg": green_deg, "landedDeg": landed_deg, "penaltyPct": penalty_pct, "wagerMode": "STARS"}), summary, ts, ts),
+                    )
+                    u_fresh = apply_wager_settlement(
+                        cur, uid, bal_before - bet + payout,
+                        float(u.get("wager_locked_stars") or 0.0),
+                        parse_hold_buckets(u.get("win_hold_buckets_json"), ts),
+                        bet, payout, ts,
+                    )
                 return _json_ok({
                     "won": won,
                     "chancePct": chance,
@@ -7118,7 +7612,12 @@ async def api_game_upgrader_play(request: web.Request) -> web.Response:
                     "landedDeg": landed_deg,
                     "multiplier": mult if won else 0.0,
                     "targetMult": mult,
-                    "payout": payout,
+                    "payout": stars_payout,
+                    "totalValue": total_val,
+                    "wagerMode": wager_mode,
+                    "wonGift": won_gift,
+                    "starsChange": stars_payout if wager_mode == "GIFT" else 0.0,
+                    "paidAsStars": bool(wager_mode == "GIFT" and won and not won_gift and stars_payout > 0),
                     "user": serialize_user(cur, u_fresh),
                 })
 
@@ -7705,8 +8204,9 @@ async def api_calendar_claim(request: web.Request) -> web.Response:
                     grant_premium_days(cur, uid, -1 if pdays < 0 else max(1, pdays))
                     apply_economy_outflow(cur, sval, "CALENDAR", uid, f"Календарь День {step['day']}")
                 elif rt == "GIFT":
-                    preset = ALL_GIFT_PRESETS.get(gslug) or {}
-                    ptype = "NFT_GIFT" if any(g["slug"] == gslug for g in TG_NFT_GIFTS) else "REGULAR_GIFT"
+                    base_gslug, _, _ = parse_gift_slug(gslug)
+                    preset = resolve_gift_preset(gslug) or {}
+                    ptype = "NFT_GIFT" if any(g["slug"] == base_gslug for g in TG_NFT_GIFTS) else "REGULAR_GIFT"
                     img_u = str(step.get("imageUrl") or "") or (f"/api/gift-art/{gslug}" if gslug else "/api/gift-art/reg_bear")
                     rarity = str(preset.get("rarity") or "COMMON")
                     gift_title = str(preset.get("title") or step.get("title") or "Подарок")
@@ -8192,7 +8692,11 @@ async def api_ma_game_update(request: web.Request) -> web.Response:
                 st = str(b.get("statusTag") or "ENABLED").upper()
                 if st not in ("ENABLED", "RESTRICTED", "HIDDEN"):
                     st = "ENABLED"
-                min_b = max(0.25, floor_quarter(b.get("minBet") or 5.0))
+                sc_cfg = get_sys_config(cur)
+                if bool(sc_cfg.get("games_manual_range_flag", False)):
+                    min_b = max(0.25, floor_quarter(b.get("minBet") or 2.0))
+                else:
+                    min_b = 2.0
                 max_b = max(min_b, floor_quarter(b.get("maxBet") or 5000.0))
                 cur.execute(
                     """UPDATE carbonup_games SET title=%s, subtitle=%s, status_tag=%s, min_bet=%s, max_bet=%s, house_edge_pct=%s, accent_color=%s, image_url=%s WHERE game_key=%s""",
@@ -8875,10 +9379,14 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
             with conn.cursor() as cur:
                 u = _require_auth(request, cur)
                 wd_only_keys = {"wdNftDisabledTg", "wdRegGiftDisabledTg", "wdStarsDisabledTg", "wdTonDisabledTg"}
+                games_only_keys = {"gamesManualRange", "resetGamesMin2"}
                 if not has_admin_perm(u, "manageSpecial"):
-                    if not set(b.keys()).issubset(wd_only_keys):
+                    if set(b.keys()).issubset(wd_only_keys):
+                        _require_admin_perm(u, "manageWithdrawals")
+                    elif set(b.keys()).issubset(games_only_keys):
+                        _require_admin_perm(u, "manageGames")
+                    else:
                         return _json_err("Недостаточно прав (требуется право «Спец. действия»)", 403)
-                    _require_admin_perm(u, "manageWithdrawals")
                 bool_map = {
                     "maintenanceEnabled": "maint_flag",
                     "maintenanceAllowModerators": "maint_mod_flag",
@@ -8899,6 +9407,7 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                     "wdTonDisabledTg": "wd_ton_disabled",
                     "paymentSandbox": "payment_sandbox_flag",
                     "smartEconomyEnabled": "smart_economy_flag",
+                    "gamesManualRange": "games_manual_range_flag",
                     "autoWithdrawalsEnabled": "auto_withdrawals_flag",
                 }
                 updates = []
@@ -8933,6 +9442,9 @@ async def api_ma_settings_update(request: web.Request) -> web.Response:
                 if updates:
                     cur.execute(f"UPDATE carbonup_system_config SET {', '.join(updates)} WHERE cfg_uid=1", tuple(vals))
                     cache_del("sys_config")
+                if b.get("resetGamesMin2"):
+                    cur.execute("UPDATE carbonup_games SET min_bet=2.0")
+                    cache_del("games_list")
                 return _json_ok({"settings": serialize_settings(get_sys_config(cur))})
 
     return await run_db(_work)
@@ -10762,10 +11274,29 @@ body.glass-on .case-card{background:linear-gradient(155deg,rgba(24,28,38,.86),rg
   background:var(--obsidian);border:1px solid var(--border);animation:feedSlideIn .38s cubic-bezier(.22,1,.36,1)}
 @keyframes feedSlideIn{from{opacity:0;transform:translateX(-18px) scale(.94)}to{opacity:1;transform:none}}
 
-.upgrader-wheel-wrap{position:relative;width:min(220px,100%);max-width:100%;aspect-ratio:1/1;height:auto;display:flex;align-items:center;justify-content:center}
-.upgrader-scanner{position:absolute;inset:10px;border-radius:50%;background:conic-gradient(from 0deg,rgba(0,230,118,.18),transparent 26%,transparent 100%);pointer-events:none;animation:radarSpin 4.2s linear infinite}
+.upgrader-wheel-wrap{position:relative;width:min(234px,100%);max-width:100%;aspect-ratio:1/1;height:auto;display:flex;align-items:center;justify-content:center;transition:filter .35s ease,transform .35s cubic-bezier(.34,1.4,.64,1)}
+.upgrader-wheel-wrap.win-pulse{transform:scale(1.04);filter:drop-shadow(0 0 24px rgba(0,230,118,.52))}
+.upgrader-wheel-wrap.miss-pulse{filter:drop-shadow(0 0 18px rgba(239,68,68,.42))}
+.upgrader-scanner{position:absolute;inset:14px;border-radius:50%;background:conic-gradient(from 0deg,rgba(0,230,118,.24),rgba(77,124,255,.12) 14%,transparent 28%,transparent 100%);pointer-events:none;animation:radarSpin 3.6s linear infinite}
 @keyframes radarSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-.upgrader-needle{position:absolute;inset:0;pointer-events:none;will-change:transform}
+.upgrader-needle{position:absolute;inset:0;pointer-events:none;will-change:transform;z-index:4}
+.mode-seg-mini{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:14px;background:rgba(6,8,13,.84);border:1px solid rgba(77,124,255,.28);width:100%}
+.mode-seg-btn{padding:7px 10px;border-radius:10px;font-size:12px;font-weight:800;color:#94A3B8;display:flex;align-items:center;justify-content:center;gap:5px;transition:all .18s cubic-bezier(.34,1.4,.64,1)}
+.mode-seg-btn.active{background:linear-gradient(135deg,#0B2466,#183EA8);color:#EEF4FF;box-shadow:0 4px 14px rgba(22,56,150,.45)}
+.gift-wager-strip{display:flex;gap:8px;overflow-x:auto;padding:4px 2px;width:100%;scrollbar-width:none;-ms-overflow-style:none}
+.gift-wager-strip::-webkit-scrollbar{display:none}
+.gift-wager-card{flex:0 0 auto;width:118px;padding:8px;border-radius:14px;background:var(--obsidian);border:1.5px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;transition:transform .16s ease,border-color .18s,box-shadow .18s;cursor:pointer}
+.gift-wager-card:active{transform:scale(.95)}
+.gift-wager-card.selected{border-color:#00E676;background:rgba(0,230,118,.08);box-shadow:0 0 16px rgba(0,230,118,.24)}
+.win-shockwave{position:fixed;left:50%;top:38%;width:44px;height:44px;border-radius:50%;pointer-events:none;z-index:234;transform:translate(-50%,-50%) scale(0);border:3px solid #00E676;box-shadow:0 0 28px rgba(0,230,118,.65);animation:shockExpand .78s cubic-bezier(.16,1,.3,1) forwards}
+.win-shockwave.gold{border-color:#FFD54F;box-shadow:0 0 38px rgba(255,213,79,.85);border-width:4px}
+.win-shockwave.wave2{animation-delay:.16s;border-color:#A78BFA;box-shadow:0 0 34px rgba(167,139,250,.75)}
+@keyframes shockExpand{0%{transform:translate(-50%,-50%) scale(.2);opacity:.95}100%{transform:translate(-50%,-50%) scale(11);opacity:0}}
+.win-banner-toast.tier-1{padding:9px 15px;border-color:#4D7CFF;background:linear-gradient(135deg,rgba(10,14,26,.95),rgba(16,42,118,.92));box-shadow:0 10px 26px rgba(77,124,255,.32)}
+.win-banner-toast.tier-2{padding:12px 20px;border-color:#00E676;background:linear-gradient(135deg,rgba(11,13,18,.96),rgba(6,78,59,.94));box-shadow:0 14px 40px rgba(0,230,118,.4)}
+.win-banner-toast.tier-3{padding:14px 22px;border-color:#A78BFA;background:linear-gradient(135deg,rgba(18,12,38,.97),rgba(88,28,135,.94));box-shadow:0 16px 46px rgba(167,139,250,.52)}
+.win-banner-toast.tier-4{padding:16px 24px;border:2px solid #FFD54F;background:linear-gradient(135deg,rgba(24,14,6,.98),rgba(146,64,14,.94),rgba(88,28,135,.92));box-shadow:0 0 54px rgba(255,213,79,.65);animation:mythicPop .45s cubic-bezier(.34,1.5,.64,1)}
+@keyframes mythicPop{0%{opacity:0;transform:translateX(-50%) scale(.68)}65%{opacity:1;transform:translateX(-50%) scale(1.08)}100%{opacity:1;transform:translateX(-50%) scale(1)}}
 </style>
 </head>
 <body class="glass-on">
@@ -10938,17 +11469,118 @@ const NICK_SWATCHES = [
 ];
 const RARITY_RU = { COMMON:'Обычный', UNCOMMON:'Необычный', RARE:'Редкий', EPIC:'Эпический', LEGENDARY:'Легендарный', MYTHIC:'Мифический' };
 const GIFT_PRESETS = __GIFT_PRESETS_JSON__;
-function getGiftLiveStars(g, disc=0){
-  if (!g) return 0;
-  const mktMap = (S.settings && S.settings.giftMarketStars) || {};
-  const raw = Number(mktMap[g.slug] || g.stars || 15);
-  const d = Math.max(0, Math.min(60, Number(disc || 0)));
-  return Math.max(0.25, floorQuarter(raw * (1 - d / 100)) || 0.25);
+const NFT_META = __NFT_META_JSON__;
+const NFT_BACKDROPS = (NFT_META && NFT_META.backdrops) || [];
+const NFT_MODEL_FAMILIES = (NFT_META && NFT_META.families) || {};
+const NFT_MODEL_NAME_OVERRIDES = (NFT_META && NFT_META.overrides) || {};
+function parseGiftSlugJs(slug){
+  const raw = String(slug || '').trim();
+  let base = raw, modelId = '', bgId = '';
+  const mi = base.indexOf('__m_');
+  if (mi >= 0){
+    const rest = base.slice(mi + 4);
+    base = base.slice(0, mi);
+    const bi = rest.indexOf('__bg_');
+    if (bi >= 0){ modelId = rest.slice(0, bi); bgId = rest.slice(bi + 5); }
+    else { modelId = rest; }
+  } else {
+    const bi = base.indexOf('__bg_');
+    if (bi >= 0){ bgId = base.slice(bi + 5); base = base.slice(0, bi); }
+  }
+  return { base, modelId, bgId };
 }
-function getGiftLiveTon(g){
-  if (!g || (g.slug && g.slug.startsWith('reg_'))) return 0;
+function getNftModelsJs(slug, disc=0){
+  const { base } = parseGiftSlugJs(slug);
+  const g = (GIFT_PRESETS||[]).find(x=>x.slug===base);
+  if (!g || base.startsWith('reg_')) return [];
+  const mktMap = (S.settings && S.settings.giftMarketStars) || {};
+  const floorStars = Math.max(15, floorQuarter(Number(mktMap[base] || g.stars || 400)));
+  const d = Math.max(0, Math.min(60, Number(disc || 0)));
+  const fam = String(g.fam || 'classic');
+  const tiers = NFT_MODEL_FAMILIES[fam] || NFT_MODEL_FAMILIES.classic || [];
+  const ov = NFT_MODEL_NAME_OVERRIDES[base] || {};
+  let prev = 0;
+  return tiers.map((t, idx)=>{
+    let stars;
+    if (idx === 0) stars = floorStars;
+    else {
+      const raw = floorQuarter(floorStars * Number(t.mult || 1));
+      const minNext = floorQuarter(prev + Math.max(200, Number(t.minStep || 200)));
+      stars = Math.max(minNext, raw);
+    }
+    const stepDiff = idx > 0 ? Math.round((stars - prev)*100)/100 : 0;
+    prev = stars;
+    const dispStars = Math.max(0.25, floorQuarter(stars * (1 - d/100)) || 0.25);
+    return {
+      id: t.id, title: ov[t.id] || t.title, tier: idx + 1,
+      rawStars: stars, stars: dispStars, stepDiff,
+      c1: t.c1 || g.c1, c2: t.c2 || g.c2,
+    };
+  });
+}
+function computeVariantStarsJs(modelRawStars, bgId, disc=0){
+  const mV = Math.max(15, floorQuarter(modelRawStars || 15));
+  const bg = bgId ? NFT_BACKDROPS.find(b=>b.id===bgId) : null;
+  let raw = mV;
+  if (bg && Number(bg.pct || 0) > 0){
+    raw = floorQuarter(mV + Math.max(Number(bg.addMin || 0), mV * (Number(bg.pct) / 100)));
+  }
+  const d = Math.max(0, Math.min(60, Number(disc || 0)));
+  return Math.max(0.25, floorQuarter(raw * (1 - d/100)) || 0.25);
+}
+function getGiftPriceRangeJs(g, disc=0){
+  if (!g) return { minStars:0, maxStars:0 };
+  if (String(g.slug||'').startsWith('reg_')){
+    const v = getGiftLiveStars(g, disc);
+    return { minStars: v, maxStars: v };
+  }
+  const models = getNftModelsJs(g.slug, 0);
+  if (!models.length){
+    const v = getGiftLiveStars(g, disc);
+    return { minStars: v, maxStars: v };
+  }
+  const d = Math.max(0, Math.min(60, Number(disc || 0)));
+  const minRaw = models[0].rawStars;
+  let maxRaw = models[models.length - 1].rawStars;
+  NFT_BACKDROPS.forEach(b=>{
+    const v = computeVariantStarsJs(models[models.length - 1].rawStars, b.id, 0);
+    if (v > maxRaw) maxRaw = v;
+  });
+  return {
+    minStars: Math.max(0.25, floorQuarter(minRaw * (1 - d/100)) || 0.25),
+    maxStars: Math.max(0.25, floorQuarter(maxRaw * (1 - d/100)) || 0.25),
+  };
+}
+function getGiftLiveStars(gOrSlug, disc=0){
+  if (!gOrSlug) return 0;
+  const slug = typeof gOrSlug === 'string' ? gOrSlug : gOrSlug.slug;
+  const { base, modelId, bgId } = parseGiftSlugJs(slug);
+  const g = typeof gOrSlug === 'object' && gOrSlug.slug === base ? gOrSlug : (GIFT_PRESETS||[]).find(x=>x.slug===base);
+  const mktMap = (S.settings && S.settings.giftMarketStars) || {};
+  const floorRaw = Number(mktMap[base] || (g && g.stars) || 15);
+  if ((modelId || bgId) && !base.startsWith('reg_')){
+    const models = getNftModelsJs(base, 0);
+    const mObj = models.find(m=>m.id===modelId) || models[0];
+    return computeVariantStarsJs(mObj ? mObj.rawStars : floorRaw, bgId, disc);
+  }
+  const d = Math.max(0, Math.min(60, Number(disc || 0)));
+  return Math.max(0.25, floorQuarter(floorRaw * (1 - d / 100)) || 0.25);
+}
+function getGiftLiveTon(gOrSlug){
+  if (!gOrSlug) return 0;
+  const slug = typeof gOrSlug === 'string' ? gOrSlug : gOrSlug.slug;
+  const { base, modelId, bgId } = parseGiftSlugJs(slug);
+  if (!base || base.startsWith('reg_')) return 0;
+  const g = typeof gOrSlug === 'object' && gOrSlug.slug === base ? gOrSlug : (GIFT_PRESETS||[]).find(x=>x.slug===base);
   const tonMap = (S.settings && S.settings.giftMarketTon) || {};
-  return Number(tonMap[g.slug] || g.ton || 0);
+  const baseTon = Number(tonMap[base] || (g && g.ton) || 0);
+  if (baseTon <= 0) return 0;
+  if (modelId || bgId){
+    const baseSt = Math.max(15, getGiftLiveStars(base, 0));
+    const varSt = getGiftLiveStars(slug, 0);
+    return baseTon * (varSt / baseSt);
+  }
+  return baseTon;
 }
 function getSortedGiftPresets(disc=0, order='asc'){
   const list = [...(GIFT_PRESETS || [])];
@@ -10965,19 +11597,41 @@ function openGiftsCatalogModal(opts){
   window._giftCatState = {
     q: '',
     kind: cfg.kind || 'ALL',
+    priceTier: 'ALL',
+    bgFilter: 'ALL',
     order: 'asc',
     disc: Number(cfg.disc || 0),
+    composerSlug: '',
+    composerModel: 'classic',
+    composerBg: 'black',
+    composerBgTab: 'ALL',
     onPick: typeof cfg.onPick === 'function' ? cfg.onPick : null,
     onCancel: typeof cfg.onCancel === 'function' ? cfg.onCancel : null,
   };
   const renderRows = ()=>{
     const st = window._giftCatState || {};
+    const listWrap = document.getElementById('giftCatalogMainView');
+    const compWrap = document.getElementById('giftCatalogComposerView');
+    if (st.composerSlug){
+      if (listWrap) listWrap.style.display = 'none';
+      if (compWrap){ compWrap.style.display = 'flex'; renderComposer(); }
+      return;
+    }
+    if (listWrap) listWrap.style.display = 'flex';
+    if (compWrap) compWrap.style.display = 'none';
+
     const q = String(st.q || '').trim().toLowerCase();
     const all = getSortedGiftPresets(st.disc, st.order);
     const items = all.filter(g=>{
       const isReg = String(g.slug||'').startsWith('reg_');
       if (st.kind === 'NFT' && isReg) return false;
       if (st.kind === 'REG' && !isReg) return false;
+      if (st.bgFilter !== 'ALL' && isReg) return false;
+      const rng = getGiftPriceRangeJs(g, st.disc);
+      if (st.priceTier === 'LOW' && rng.minStars > 1000) return false;
+      if (st.priceTier === 'MID' && (rng.maxStars < 1000 || rng.minStars > 5000)) return false;
+      if (st.priceTier === 'HIGH' && (rng.maxStars < 5000 || rng.minStars > 25000)) return false;
+      if (st.priceTier === 'TOP' && rng.maxStars < 25000) return false;
       if (q){
         const hay = `${g.title||''} ${g.slug||''} ${g.rarity||''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -10986,41 +11640,148 @@ function openGiftsCatalogModal(opts){
     });
     const host = document.getElementById('giftCatalogList');
     const cntEl = document.getElementById('giftCatalogCount');
-    if (cntEl) cntEl.textContent = `Найдено: ${items.length} из ${all.length}`;
+    const bgInfo = st.bgFilter === 'BLACKS' ? ' • фильтр: Black / Onyx Black' : (st.bgFilter !== 'ALL' ? ` • фон: ${(NFT_BACKDROPS.find(b=>b.id===st.bgFilter)||{}).title||st.bgFilter}` : '');
+    if (cntEl) cntEl.textContent = `Найдено: ${items.length} из ${all.length}${bgInfo}`;
     if (!host) return;
     if (!items.length){
-      host.innerHTML = `<div class="muted" style="text-align:center;padding:24px 8px">Ничего не найдено</div>`;
+      host.innerHTML = `<div class="muted" style="text-align:center;padding:24px 8px">Ничего не найдено по выбранным фильтрам</div>`;
       return;
     }
     host.innerHTML = items.map(g=>{
       const isReg = String(g.slug||'').startsWith('reg_');
-      const stars = getGiftLiveStars(g, st.disc);
+      const rng = getGiftPriceRangeJs(g, st.disc);
       const ton = getGiftLiveTon(g);
       const rar = RARITY_RU[g.rarity] || g.rarity || 'Редкий';
-      return `<div class="gcard between ${st.onPick?'pressable':''}" style="padding:8px 10px;gap:10px;${st.onPick?'cursor:pointer':''}" ${st.onPick?`onclick="window._pickCatalogGift('${esc(g.slug)}')"`:''}>
+      const clickJs = isReg
+        ? (st.onPick ? `window._pickCatalogGift('${esc(g.slug)}')` : '')
+        : `window._openNftComposer('${esc(g.slug)}')`;
+      return `<div class="gcard between ${(st.onPick || !isReg)?'pressable':''}" style="padding:9px 10px;gap:10px;${clickJs?'cursor:pointer':''}" ${clickJs?`onclick="${clickJs}"`:''}>
         <div class="row" style="gap:10px;min-width:0;flex:1">
-          <img loading="lazy" decoding="async" src="/api/gift-art/${esc(g.slug)}" style="width:42px;height:42px;border-radius:11px;object-fit:cover;flex-shrink:0;background:rgba(15,23,42,.6)" alt=""/>
+          <img loading="lazy" decoding="async" src="/api/gift-art/${esc(g.slug)}" style="width:44px;height:44px;border-radius:12px;object-fit:cover;flex-shrink:0;background:rgba(15,23,42,.6)" alt=""/>
           <div class="col" style="gap:2px;min-width:0">
             <div style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.title)}</div>
-            <div class="row muted" style="gap:5px;font-size:10.5px">
+            <div class="row muted" style="gap:5px;font-size:10.5px;flex-wrap:wrap">
               <span class="badge ${isReg?'':'b-cyan'}" style="font-size:9.5px;padding:1px 6px">${isReg?'Обычный':'NFT'}</span>
               <span>${esc(rar)}</span>
+              ${!isReg ? `<span style="color:#8CB3FF">• 5 моделей • 15 фонов</span>` : ''}
             </div>
           </div>
         </div>
-        <div class="col" style="align-items:flex-end;gap:1px;flex-shrink:0">
-          <div class="row" style="gap:3px;font-weight:900;color:var(--gold2);font-size:13px">${ic('star',12,'#FFD54F')}${fmtStars(stars)}</div>
-          ${(!isReg && ton > 0) ? `<div class="muted" style="font-size:10.5px">${fmtDec(ton, ton >= 100 ? 0 : 2)} TON</div>` : '<div class="muted" style="font-size:10.5px">TG Shop</div>'}
+        <div class="col" style="align-items:flex-end;gap:2px;flex-shrink:0">
+          ${isReg
+            ? `<div class="row" style="gap:3px;font-weight:900;color:var(--gold2);font-size:13px">${ic('star',12,'#FFD54F')}${fmtStars(rng.minStars)}</div><div class="muted" style="font-size:10.5px">TG Shop</div>`
+            : `<div class="row" style="gap:3px;font-weight:900;color:var(--gold2);font-size:12.5px;white-space:nowrap">${ic('star',12,'#FFD54F')}<span>от ${fmtStars(rng.minStars)} – ${fmtStars(rng.maxStars)}</span></div><div class="muted" style="font-size:10.5px">от ${fmtDec(ton, ton >= 100 ? 0 : 2)} TON</div>`
+          }
         </div>
       </div>`;
     }).join('');
   };
+  const renderComposer = ()=>{
+    const st = window._giftCatState || {};
+    const compWrap = document.getElementById('giftCatalogComposerView');
+    if (!compWrap) return;
+    const g = (GIFT_PRESETS||[]).find(x=>x.slug===st.composerSlug);
+    if (!g){ st.composerSlug=''; return renderRows(); }
+    const models = getNftModelsJs(g.slug, st.disc);
+    if (!models.some(m=>m.id===st.composerModel)) st.composerModel = (models[0] && models[0].id) || 'classic';
+    const curModel = models.find(m=>m.id===st.composerModel) || models[0];
+    const bgsAll = NFT_BACKDROPS || [];
+    const bgTab = st.composerBgTab || 'ALL';
+    const bgsShown = bgTab === 'BLACKS' ? bgsAll.filter(b=>b.isBlack) : (bgTab === 'COLOR' ? bgsAll.filter(b=>!b.isBlack) : bgsAll);
+    const curBg = bgsAll.find(b=>b.id===st.composerBg) || bgsAll[0];
+    const composedSlug = `${g.slug}__m_${curModel.id}__bg_${curBg.id}`;
+    const variantStars = computeVariantStarsJs(curModel.rawStars, curBg.id, st.disc);
+    const variantTon = getGiftLiveTon(composedSlug);
+    const composedTitle = `${g.title} • ${curModel.title} (${curBg.title})`;
+    const rng = getGiftPriceRangeJs(g, st.disc);
+    compWrap.innerHTML = `
+      <div class="between" style="gap:8px">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="window._openNftComposer('')">${ic('arrowL',14)}<span>Все NFT</span></button>
+        <span class="badge b-cyan">Модели + 15 фонов</span>
+      </div>
+      <div class="gcard row" style="gap:12px;padding:10px;background:radial-gradient(circle at 30% 30%,${curBg.c1}55,${curBg.c2} 85%);border-color:rgba(77,124,255,.45)">
+        <img src="/api/gift-art/${esc(composedSlug)}" style="width:68px;height:68px;border-radius:16px;flex-shrink:0;border:1px solid rgba(255,255,255,.18)" alt=""/>
+        <div class="col" style="gap:3px;min-width:0;flex:1">
+          <div style="font-weight:900;font-size:14px;color:#FFF">${esc(g.title)}</div>
+          <div style="font-size:11.5px;color:#E2E8F0">${esc(curModel.title)} • <span style="color:#FFD54F">${esc(curBg.title)}</span></div>
+          <div class="row" style="gap:8px;margin-top:2px;flex-wrap:wrap">
+            <span class="row" style="gap:3px;font-weight:900;color:#FFD54F;font-size:14px">${ic('star',13,'#FFD54F')}${fmtStars(variantStars)} зв.</span>
+            <span class="muted" style="font-size:11px">≈ ${fmtDec(variantTon, variantTon>=100?0:2)} TON</span>
+          </div>
+          <div class="muted" style="font-size:10.5px">Диапазон коллекции: ${fmtStars(rng.minStars)} – ${fmtStars(rng.maxStars)} ⭐</div>
+        </div>
+      </div>
+      <div class="col" style="gap:5px">
+        <div class="between"><b style="font-size:12.5px">1. Модель (шаг ≥ 200 ⭐)</b><span class="muted" style="font-size:11px">5 ценовых уровней</span></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:6px">
+          ${models.map(m=>{
+            const active = m.id === curModel.id;
+            return `<button type="button" class="gcard pressable col" style="padding:8px 9px;gap:3px;text-align:left;${active?'border-color:#00E676;background:rgba(0,230,118,.12)':''}" onclick="window._setNftCompModel('${esc(m.id)}')">
+              <div class="between" style="width:100%"><span class="row" style="gap:5px;min-width:0"><span style="width:10px;height:10px;border-radius:50%;background:${m.c1};flex-shrink:0"></span><b style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.title)}</b></span></div>
+              <div class="between" style="width:100%;font-size:11px"><span style="color:#FFD54F;font-weight:800">${fmtStars(m.stars)} ⭐</span><span class="muted">${m.stepDiff>0?`+${fmtStars(m.stepDiff)} ⭐`:'Floor'}</span></div>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
+      <div class="col" style="gap:6px">
+        <div class="between" style="flex-wrap:wrap;gap:6px">
+          <b style="font-size:12.5px">2. Фон (${bgsAll.length} шт.)</b>
+          <div class="row" style="gap:4px">
+            <button type="button" class="chip ${bgTab==='ALL'?'active':''}" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._setNftCompBgTab('ALL')">Все (15)</button>
+            <button type="button" class="chip ${bgTab==='BLACKS'?'active':''}" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._setNftCompBgTab('BLACKS')">Black / Onyx</button>
+            <button type="button" class="chip ${bgTab==='COLOR'?'active':''}" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._setNftCompBgTab('COLOR')">Цветные</button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:6px;max-height:26vh;overflow-y:auto;padding-right:2px">
+          ${bgsShown.map(b=>{
+            const active = b.id === curBg.id;
+            const vp = computeVariantStarsJs(curModel.rawStars, b.id, st.disc);
+            return `<button type="button" class="gcard pressable col" style="padding:7px 8px;gap:3px;text-align:left;${active?'border-color:#FFD54F;box-shadow:0 0 0 1px #FFD54F':''}" onclick="window._setNftCompBg('${esc(b.id)}')">
+              <div class="row" style="gap:6px;width:100%"><span style="width:16px;height:16px;border-radius:6px;flex-shrink:0;background:radial-gradient(circle at 35% 35%,${b.c1},${b.c2});border:1px solid rgba(255,255,255,.28)"></span><span style="font-weight:800;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.title)}</span></div>
+              <div class="between" style="width:100%;font-size:10.5px"><span style="color:#FFD54F;font-weight:800">${fmtStars(vp)} ⭐</span><span class="muted">${b.pct>0?`+${b.pct}%`:'Floor'}</span></div>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
+      ${st.onPick ? `<div class="row" style="gap:8px;margin-top:4px">
+        <button type="button" class="btn btn-ghost" style="flex:1" onclick="window._pickCatalogGift('${esc(g.slug)}', '${esc(g.title)}')">Базовый (${fmtStars(rng.minStars)} ⭐)</button>
+        <button type="button" class="btn btn-emerald" style="flex:1.4" onclick="window._pickCatalogGift('${esc(composedSlug)}', '${esc(composedTitle)}')">Выбрать (${fmtStars(variantStars)} ⭐)</button>
+      </div>` : ''}
+    `;
+  };
+  window._openNftComposer = (slug)=>{
+    const st = window._giftCatState; if (!st) return;
+    st.composerSlug = slug || '';
+    if (slug && st.bgFilter && st.bgFilter !== 'ALL'){
+      st.composerBg = st.bgFilter === 'BLACKS' ? 'black' : st.bgFilter;
+    }
+    renderRows();
+  };
+  window._setNftCompModel = (mid)=>{ if (!window._giftCatState) return; window._giftCatState.composerModel = mid; renderComposer(); };
+  window._setNftCompBg = (bid)=>{ if (!window._giftCatState) return; window._giftCatState.composerBg = bid; renderComposer(); };
+  window._setNftCompBgTab = (t)=>{ if (!window._giftCatState) return; window._giftCatState.composerBgTab = t; renderComposer(); };
   window._giftCatalogSetKind = (k)=>{
     window._giftCatState.kind = k;
     ['ALL','NFT','REG'].forEach(x=>{
       const b = document.getElementById('gcKind_'+x);
       if (b) b.className = 'chip ' + (x===k ? 'active' : '');
     });
+    renderRows();
+  };
+  window._giftCatalogSetPriceTier = (pt)=>{
+    window._giftCatState.priceTier = pt;
+    ['ALL','LOW','MID','HIGH','TOP'].forEach(x=>{
+      const b = document.getElementById('gcPt_'+x);
+      if (b) b.className = 'chip ' + (x===pt ? 'active' : '');
+    });
+    renderRows();
+  };
+  window._giftCatalogSetBgFilter = (bf)=>{
+    window._giftCatState.bgFilter = bf || 'ALL';
+    const sel = document.getElementById('gcBgSel');
+    if (sel && sel.value !== window._giftCatState.bgFilter) sel.value = window._giftCatState.bgFilter;
+    const bBlk = document.getElementById('gcBgBlacks');
+    if (bBlk) bBlk.className = 'chip ' + (window._giftCatState.bgFilter === 'BLACKS' ? 'active' : '');
     renderRows();
   };
   window._giftCatalogToggleOrder = ()=>{
@@ -11039,10 +11800,10 @@ function openGiftsCatalogModal(opts){
     if (typeof cb === 'function') cb();
     else closeModal();
   };
-  window._pickCatalogGift = (slug)=>{
+  window._pickCatalogGift = (slug, customTitle='')=>{
     const cb = window._giftCatState && window._giftCatState.onPick;
     window._giftCatState = null;
-    if (typeof cb === 'function') cb(slug);
+    if (typeof cb === 'function') cb(slug, customTitle);
     else closeModal();
   };
   const allCnt = (GIFT_PRESETS||[]).length;
@@ -11050,21 +11811,39 @@ function openGiftsCatalogModal(opts){
   const nftCnt = allCnt - regCnt;
   openModal(`<div class="modal-sheet"><div class="sheet-handle"></div>
     <div class="modal-hdr">
-      <b>${window._giftCatState.onPick?'Выбор подарка':'Каталог подарков TG'} (${allCnt})</b>
+      <b>${window._giftCatState.onPick?'Выбор подарка и модели':'Каталог подарков TG'} (${allCnt})</b>
       <button class="icon-circle" onclick="window._closeGiftCatalog()">${ic('close',16)}</button>
     </div>
     <div class="modal-body col" style="gap:8px">
-      <input class="inp" placeholder="Поиск по названию (Pepe, Bear, Watch...)" oninput="window._giftCatalogSearch(this.value)"/>
-      <div class="between" style="gap:6px;flex-wrap:wrap">
-        <div class="row" style="gap:5px">
-          <button type="button" id="gcKind_ALL" class="chip active" style="min-height:30px;padding:4px 9px" onclick="window._giftCatalogSetKind('ALL')">Все (${allCnt})</button>
-          <button type="button" id="gcKind_NFT" class="chip" style="min-height:30px;padding:4px 9px" onclick="window._giftCatalogSetKind('NFT')">NFT (${nftCnt})</button>
-          <button type="button" id="gcKind_REG" class="chip" style="min-height:30px;padding:4px 9px" onclick="window._giftCatalogSetKind('REG')">Обычные (${regCnt})</button>
+      <div id="giftCatalogMainView" class="col" style="gap:8px">
+        <input class="inp" placeholder="Поиск по названию (Pepe, Bear, Watch...)" oninput="window._giftCatalogSearch(this.value)"/>
+        <div class="between" style="gap:6px;flex-wrap:wrap">
+          <div class="row" style="gap:5px;flex-wrap:wrap">
+            <button type="button" id="gcKind_ALL" class="chip active" style="min-height:28px;padding:4px 8px" onclick="window._giftCatalogSetKind('ALL')">Все (${allCnt})</button>
+            <button type="button" id="gcKind_NFT" class="chip" style="min-height:28px;padding:4px 8px" onclick="window._giftCatalogSetKind('NFT')">NFT (${nftCnt})</button>
+            <button type="button" id="gcKind_REG" class="chip" style="min-height:28px;padding:4px 8px" onclick="window._giftCatalogSetKind('REG')">Обычные (${regCnt})</button>
+          </div>
+          <button type="button" id="gcSortBtn" class="chip active" style="min-height:28px;padding:4px 8px" onclick="window._giftCatalogToggleOrder()">Сначала дешёвые</button>
         </div>
-        <button type="button" id="gcSortBtn" class="chip active" style="min-height:30px;padding:4px 9px" onclick="window._giftCatalogToggleOrder()">Сначала дешёвые</button>
+        <div class="row" style="gap:5px;flex-wrap:wrap">
+          <button type="button" id="gcPt_ALL" class="chip active" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._giftCatalogSetPriceTier('ALL')">Любая цена</button>
+          <button type="button" id="gcPt_LOW" class="chip" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._giftCatalogSetPriceTier('LOW')">до 1k ⭐</button>
+          <button type="button" id="gcPt_MID" class="chip" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._giftCatalogSetPriceTier('MID')">1k–5k ⭐</button>
+          <button type="button" id="gcPt_HIGH" class="chip" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._giftCatalogSetPriceTier('HIGH')">5k–25k ⭐</button>
+          <button type="button" id="gcPt_TOP" class="chip" style="min-height:26px;padding:3px 8px;font-size:11px" onclick="window._giftCatalogSetPriceTier('TOP')">25k+ ⭐</button>
+        </div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button type="button" id="gcBgBlacks" class="chip" style="min-height:30px;padding:4px 9px;font-size:11.5px" onclick="window._giftCatalogSetBgFilter(window._giftCatState.bgFilter==='BLACKS'?'ALL':'BLACKS')">Black / Onyx Black</button>
+          <select id="gcBgSel" class="sel" style="flex:1;min-width:140px;min-height:32px;padding:4px 10px;font-size:12px" onchange="window._giftCatalogSetBgFilter(this.value)">
+            <option value="ALL">Все 15 фонов (выберите для фильтра)</option>
+            <option value="BLACKS">Только Black & Onyx Black</option>
+            ${NFT_BACKDROPS.map(b=>`<option value="${esc(b.id)}">${esc(b.title)} (${b.pct>0?'+'+b.pct+'%':'Floor'})</option>`).join('')}
+          </select>
+        </div>
+        <div id="giftCatalogCount" class="muted" style="font-size:11px">Найдено: ${allCnt} из ${allCnt}</div>
+        <div id="giftCatalogList" class="col" style="gap:6px;max-height:48vh;overflow-y:auto;padding-right:2px"></div>
       </div>
-      <div id="giftCatalogCount" class="muted" style="font-size:11px">Найдено: ${allCnt} из ${allCnt}</div>
-      <div id="giftCatalogList" class="col" style="gap:6px;max-height:56vh;overflow-y:auto;padding-right:2px"></div>
+      <div id="giftCatalogComposerView" class="col" style="display:none;gap:9px"></div>
     </div>
   </div>`, window._closeGiftCatalog);
   renderRows();
@@ -11137,6 +11916,7 @@ function heroArt(name){
 const STATUS_RU = {
   HELD: 'В инвентаре',
   SOLD: 'Продано',
+  WAGERED: 'Использовано в игре',
   WITHDRAW_PENDING: 'Ожидает вывода',
   WITHDRAWN: 'Выведено',
   PENDING: 'Ожидает',
@@ -11366,62 +12146,118 @@ function playGameEffectSound(kind){
     }
   }catch(_){}
 }
-function playSuccessChime(){
+function playTieredChime(tier=2){
   try{
     const ctx = _getAudioCtx();
     if (!ctx) return;
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i)=>{
+    const notes = tier >= 4 ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+      : (tier === 3 ? [523.25, 659.25, 880.0, 1174.66]
+      : (tier === 2 ? [523.25, 659.25, 783.99]
+      : [523.25, 659.25]));
+    const step = tier >= 4 ? 0.068 : 0.08;
+    const peak = tier >= 4 ? 0.11 : (tier === 3 ? 0.095 : (tier === 2 ? 0.075 : 0.05));
+    notes.forEach((freq, i)=>{
       const osc = ctx.createOscillator(), g = ctx.createGain();
-      osc.type = 'triangle';
+      osc.type = tier >= 3 ? 'triangle' : 'sine';
       osc.frequency.value = freq;
-      const t = ctx.currentTime + i * 0.08;
+      const t = ctx.currentTime + i * step;
       g.gain.setValueAtTime(0.001, t);
-      g.gain.exponentialRampToValueAtTime(0.085, t + 0.025);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.024);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
       osc.connect(g); g.connect(ctx.destination);
-      osc.start(t); osc.stop(t + 0.26);
+      osc.start(t); osc.stop(t + 0.3);
     });
   }catch(_){}
 }
-function triggerWinCelebration(title, sub='', intensity=1){
+function triggerTieredWinCelebration(mult, title, sub=''){
+  const m = Math.max(0.1, Number(mult || 1));
+  const tier = m >= 15.0 ? 4 : (m >= 5.0 ? 3 : (m >= 1.51 ? 2 : 1));
   try{
-    playSuccessChime();
-    try{ if(tgApp && tgApp.HapticFeedback) tgApp.HapticFeedback.notificationOccurred('success'); }catch(_){}
+    playTieredChime(tier);
+    try{
+      if (tgApp && tgApp.HapticFeedback){
+        if (tier >= 4) tgApp.HapticFeedback.impactOccurred('heavy');
+        else if (tier === 3) tgApp.HapticFeedback.impactOccurred('medium');
+        else tgApp.HapticFeedback.notificationOccurred('success');
+      }
+    }catch(_){}
+    if (tier >= 3){
+      const sw1 = document.createElement('div');
+      sw1.className = 'win-shockwave' + (tier >= 4 ? ' gold' : '');
+      document.body.appendChild(sw1);
+      setTimeout(()=>sw1.remove(), 820);
+      if (tier >= 4){
+        const sw2 = document.createElement('div');
+        sw2.className = 'win-shockwave wave2';
+        document.body.appendChild(sw2);
+        setTimeout(()=>sw2.remove(), 980);
+      }
+    }
     const cv = document.createElement('canvas');
     cv.className = 'win-burst-layer';
     cv.width = window.innerWidth; cv.height = window.innerHeight;
     document.body.appendChild(cv);
     const ctx = cv.getContext('2d');
-    const cols = ['#00E676','#2952CC','#FFD54F','#F472B6','#A78BFA','#4D7CFF'];
+    const cols = tier >= 4 ? ['#FFD54F','#FACC15','#00E676','#F472B6','#A78BFA','#FFFFFF']
+      : (tier === 3 ? ['#A78BFA','#F472B6','#00E676','#FFD54F','#4D7CFF']
+      : (tier === 2 ? ['#00E676','#4D7CFF','#FFD54F','#34D399'] : ['#4D7CFF','#6EE7B7','#93C5FD']));
     const cx = cv.width / 2, cy = cv.height * 0.36;
-    const count = Math.min(72, Math.round(34 * Math.max(1, intensity)));
-    const pts = Array.from({length:count}, (_,i)=>{
-      const a = Math.random()*Math.PI*2, sp = 3 + Math.random()*7*intensity;
-      return { x:cx, y:cy, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp - 3, r:3+Math.random()*4, c:cols[i%cols.length], life:1 };
+    const count = tier >= 4 ? 115 : (tier === 3 ? 76 : (tier === 2 ? 42 : 16));
+    const speedMul = tier >= 4 ? 1.55 : (tier === 3 ? 1.28 : (tier === 2 ? 1.0 : 0.65));
+    const makeWave = (cnt, boostSp)=> Array.from({length:cnt}, (_,i)=>{
+      const a = Math.random() * Math.PI * 2;
+      const sp = (2.6 + Math.random() * 6.5) * speedMul * boostSp;
+      return {
+        x: cx, y: cy, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - (tier >= 3 ? 3.8 : 2.2),
+        r: (tier >= 3 ? 3.2 : 2.4) + Math.random() * (tier >= 4 ? 4.8 : 3.2),
+        c: cols[i % cols.length], life: 1, star: tier >= 4 && i % 3 === 0,
+      };
     });
+    const pts = makeWave(tier >= 4 ? Math.floor(count * 0.62) : count, 1.0);
+    if (tier >= 4){
+      setTimeout(()=>{ if (cv.isConnected) pts.push(...makeWave(Math.ceil(count * 0.38), 1.2)); }, 190);
+    }
     let frame = 0;
+    const maxFrames = tier >= 4 ? 105 : (tier === 3 ? 86 : (tier === 2 ? 70 : 48));
     const step = ()=>{
       frame++; ctx.clearRect(0,0,cv.width,cv.height);
       let alive = false;
       for (const p of pts){
-        p.x += p.vx; p.y += p.vy; p.vy += 0.18; p.life -= 0.02;
+        p.x += p.vx; p.y += p.vy; p.vy += (tier >= 3 ? 0.16 : 0.14); p.life -= (tier >= 4 ? 0.015 : 0.02);
         if (p.life > 0){
           alive = true; ctx.globalAlpha = Math.max(0, p.life);
-          ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+          ctx.fillStyle = p.c;
+          if (p.star){
+            ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(frame * 0.12);
+            ctx.fillRect(-p.r, -p.r * 0.35, p.r * 2, p.r * 0.7);
+            ctx.fillRect(-p.r * 0.35, -p.r, p.r * 0.7, p.r * 2);
+            ctx.restore();
+          } else {
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI*2); ctx.fill();
+          }
         }
       }
-      if (alive && frame < 75) requestAnimationFrame(step);
+      if (alive && frame < maxFrames) requestAnimationFrame(step);
       else cv.remove();
     };
     requestAnimationFrame(step);
     if (title){
       const old = document.getElementById('winBannerToast'); if (old) old.remove();
-      const bn = document.createElement('div'); bn.id = 'winBannerToast'; bn.className = 'win-banner-toast';
-      bn.innerHTML = `${ic('sparkles',22,'#FFD54F')}<div><div style="font-weight:900;font-size:14.5px;color:#fff">${esc(title)}</div>${sub?`<div style="font-size:12px;color:#6EE7B7">${esc(sub)}</div>`:''}</div>`;
+      const bn = document.createElement('div');
+      bn.id = 'winBannerToast';
+      bn.className = `win-banner-toast tier-${tier}`;
+      const ico = tier >= 4 ? ic('trophy',24,'#FFD54F') : (tier === 3 ? ic('sparkles',22,'#FDE68A') : (tier === 2 ? ic('sparkles',20,'#00E676') : ic('check',18,'#60A5FA')));
+      const subCol = tier >= 4 ? '#FDE68A' : (tier === 3 ? '#DDD6FE' : '#6EE7B7');
+      bn.innerHTML = `${ico}<div><div style="font-weight:900;font-size:${tier>=4?15.5:(tier>=2?14:13)}px;color:#fff">${esc(title)}</div>${sub?`<div style="font-size:12px;color:${subCol}">${esc(sub)}</div>`:''}</div>`;
       document.body.appendChild(bn);
-      setTimeout(()=>{ bn.style.opacity='0'; bn.style.transition='opacity .25s'; setTimeout(()=>bn.remove(),260); }, 2300);
+      const dur = tier >= 4 ? 3000 : (tier >= 3 ? 2550 : (tier === 2 ? 2150 : 1650));
+      setTimeout(()=>{ bn.style.opacity='0'; bn.style.transition='opacity .25s'; setTimeout(()=>bn.remove(),260); }, dur);
     }
   }catch(_){}
+}
+function triggerWinCelebration(title, sub='', intensity=1){
+  const m = Number(intensity) >= 1.5 ? Number(intensity) : (Number(intensity) > 1.15 ? 2.5 : 1.4);
+  triggerTieredWinCelebration(m, title, sub);
 }
 function showPaymentSuccessOverlay(title, subtitle){
   const or = document.getElementById('overlayRoot');
@@ -11430,7 +12266,7 @@ function showPaymentSuccessOverlay(title, subtitle){
       <p style="color:#E2E8F0;margin:0 0 18px">${esc(subtitle)}</p>
       <button class="btn btn-emerald" style="width:100%" onclick="document.getElementById('overlayRoot').innerHTML=''">Отлично</button>
     </div></div>`;
-  playSuccessChime();
+  playTieredChime(3);
   const cv = document.getElementById('vortexCv');
   if (cv){
     cv.width = window.innerWidth; cv.height = window.innerHeight;
@@ -11845,7 +12681,8 @@ function renderBlockedGate(kind){
       ${heroArt('wrench')}
       <div class="h2">Технические работы</div>
       <div class="muted">Сервер обновляется. Попробуйте чуть позже.</div>
-      <button class="btn btn-ghost" onclick="bootstrapApp()">Обновить</button>
+      <button class="btn btn-ghost" style="width:100%" onclick="bootstrapApp()">Обновить</button>
+      <button class="btn btn-ghost btn-sm" style="width:100%;border-color:rgba(248,113,113,.35);color:#FECACA" onclick="doLogout()">Выйти из аккаунта</button>
     </div>
   </div></div>`;
   applyFloatingMode();
@@ -13204,8 +14041,8 @@ async function submitManualWithdrawal(){
 // TAB 2: 5 INTERACTIVE MINI-GAMES (Crash, Mines, Coinflip, Dice, Wheel)
 // ============================================================================
 const WHEEL_TABLES_JS = {
-  LOW: [0.0, 1.2, 0.5, 1.5, 0.0, 1.2, 1.8, 0.5, 1.2, 2.0, 0.0, 1.5],
-  MEDIUM: [0.0, 1.5, 0.0, 2.2, 0.5, 0.0, 3.0, 0.0, 1.5, 0.0, 4.0, 1.2],
+  LOW: [0.2, 1.2, 0.5, 1.5, 0.2, 1.2, 1.8, 0.5, 1.2, 2.0, 0.2, 1.5],
+  MEDIUM: [0.2, 1.5, 0.2, 2.2, 0.5, 0.2, 3.0, 0.2, 1.5, 0.2, 4.0, 1.2],
   HIGH: [0.0, 0.0, 3.5, 0.0, 0.0, 5.0, 0.0, 0.0, 2.5, 0.0, 0.0, 10.0],
 };
 function _dicePipsSvg(val, accent='#818CF8'){
@@ -13230,10 +14067,10 @@ function _wheelSvgHtml(risk='MEDIUM'){
     const x1 = 122 + 112*Math.cos(a0), y1 = 122 + 112*Math.sin(a0);
     const x2 = 122 + 112*Math.cos(a1), y2 = 122 + 112*Math.sin(a1);
     const m = vals[i];
-    const fill = m===0 ? '#090C14' : (m>=5 ? '#D97706' : (m>=3 ? '#7C3AED' : cols[i]));
-    const tc = m===0 ? '#64748B' : '#FFFFFF';
+    const fill = m===0 ? '#090C14' : (m<=0.25 ? '#1B2236' : (m>=5 ? '#D97706' : (m>=3 ? '#7C3AED' : cols[i])));
+    const tc = m===0 ? '#64748B' : (m<=0.25 ? '#CBD5E1' : '#FFFFFF');
     segs += `<path d="M122,122 L${x1.toFixed(1)},${y1.toFixed(1)} A112,112 0 0,1 ${x2.toFixed(1)},${y2.toFixed(1)} Z" fill="${fill}" stroke="#05070C" stroke-width="2"/>`;
-    segs += `<text x="122" y="34" fill="${tc}" font-size="11.5" font-weight="900" text-anchor="middle" transform="rotate(${i*30} 122 122)">${m>0?'x'+m:'x0'}</text>`;
+    segs += `<text x="122" y="34" fill="${tc}" font-size="${m===0.2?'10.5':'11.5'}" font-weight="900" text-anchor="middle" transform="rotate(${i*30} 122 122)">${m>0?'x'+m:'x0'}</text>`;
     const pegX = 122 + 113*Math.cos(a1), pegY = 122 + 113*Math.sin(a1);
     pegs += `<circle cx="${pegX.toFixed(1)}" cy="${pegY.toFixed(1)}" r="2.8" fill="#FFD54F" stroke="#06080D" stroke-width="1"/>`;
   }
@@ -13279,23 +14116,42 @@ function _upgraderMath(chanceRaw){
 }
 function _upgraderWheelSvg(chance){
   const { greenDeg } = _upgraderMath(chance);
-  const r = 96;
+  const r = 95;
   const C = 2 * Math.PI * r;
   const gLen = C * (greenDeg / 360);
   let ticks = '';
-  for (let i=0;i<36;i++){
-    const a = (i * 10) * Math.PI/180;
-    const x1 = 122 + 110*Math.cos(a), y1 = 122 + 110*Math.sin(a);
-    const x2 = 122 + 114*Math.cos(a), y2 = 122 + 114*Math.sin(a);
-    ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${i%3===0?'#4D7CFF':'#1E293B'}" stroke-width="${i%3===0?'1.8':'1'}"/>`;
+  for (let i=0;i<72;i++){
+    const a = (i * 5) * Math.PI/180;
+    const major = i % 6 === 0;
+    const mid = i % 3 === 0;
+    const r1 = major ? 109 : (mid ? 111 : 112.5);
+    const r2 = 115.5;
+    const x1 = 122 + r1*Math.cos(a), y1 = 122 + r1*Math.sin(a);
+    const x2 = 122 + r2*Math.cos(a), y2 = 122 + r2*Math.sin(a);
+    ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${major?'#7EA6FF':(mid?'#334155':'#182032')}" stroke-width="${major?'1.8':'1'}"/>`;
   }
   return `<svg viewBox="0 0 244 244" style="width:100%;height:100%;display:block">
-    <circle cx="122" cy="122" r="117" fill="#070B14" stroke="rgba(77,124,255,.35)" stroke-width="2"/>
+    <defs>
+      <radialGradient id="upCoreG" cx="50%" cy="38%" r="65%">
+        <stop offset="0%" stop-color="#14234E"/>
+        <stop offset="68%" stop-color="#080D1A"/>
+        <stop offset="100%" stop-color="#04070E"/>
+      </radialGradient>
+      <linearGradient id="upWinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#00E676"/>
+        <stop offset="55%" stop-color="#10B981"/>
+        <stop offset="100%" stop-color="#34D399"/>
+      </linearGradient>
+    </defs>
+    <circle cx="122" cy="122" r="119" fill="#050810" stroke="rgba(77,124,255,.45)" stroke-width="2.2"/>
+    <circle cx="122" cy="122" r="106" fill="none" stroke="rgba(148,163,184,.12)" stroke-width="1"/>
     ${ticks}
-    <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.26)" stroke-width="22"/>
-    <circle id="upGreenArc" cx="122" cy="122" r="${r}" fill="none" stroke="#00E676" stroke-width="22" stroke-dasharray="${gLen.toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 122 122)"/>
-    <circle cx="122" cy="122" r="73" fill="#0B1120" stroke="rgba(77,124,255,.48)" stroke-width="2.2"/>
-    <circle cx="122" cy="122" r="65" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="1"/>
+    <circle cx="122" cy="122" r="${r}" fill="none" stroke="rgba(239,68,68,.22)" stroke-width="22"/>
+    <circle id="upGreenArcGlow" cx="122" cy="122" r="${r}" fill="none" stroke="rgba(0,230,118,.28)" stroke-width="28" stroke-dasharray="${gLen.toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 122 122)"/>
+    <circle id="upGreenArc" cx="122" cy="122" r="${r}" fill="none" stroke="url(#upWinGrad)" stroke-width="19" stroke-linecap="butt" stroke-dasharray="${gLen.toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 122 122)"/>
+    <circle cx="122" cy="122" r="76" fill="url(#upCoreG)" stroke="rgba(77,124,255,.55)" stroke-width="2.2"/>
+    <circle cx="122" cy="122" r="68" fill="none" stroke="rgba(0,230,118,.18)" stroke-dasharray="4 6" stroke-width="1.2"/>
+    <circle cx="122" cy="122" r="59" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="1"/>
   </svg>`;
 }
 function _gameBadgeTag(key){
@@ -13392,10 +14248,45 @@ function openGameView(key){
   if (!S._diceMode) S._diceMode = 'HIGH';
   if (!S._diceExact) S._diceExact = 6;
   if (!S._wheelRisk) S._wheelRisk = 'MEDIUM';
+  if (!S._wheelMode) S._wheelMode = 'STARS';
+  if (!S._upMode) S._upMode = 'STARS';
   if (!S._minesCount) S._minesCount = 5;
   if (!S._upChance) S._upChance = 50;
+  if (key === 'wheel' || key === 'upgrader') refreshInventorySilently();
   render();
 }
+function _heldGiftsForGame(g){
+  const minB = Math.max(0.25, floorQuarter((g && g.minBet) || 2) || 2);
+  const maxB = Math.max(minB, floorQuarter((g && g.maxBet) || 5000) || 5000);
+  return (S.inventory || []).filter(it => String(it.status || '').toUpperCase() === 'HELD' && floorQuarter(it.starsValue) >= minB && floorQuarter(it.starsValue) <= maxB);
+}
+function _renderGiftWagerPickerHtml(gameKey, g, selId){
+  const held = _heldGiftsForGame(g);
+  if (!held.length){
+    return `<div class="gcard col" style="gap:6px;width:100%;text-align:center;padding:12px">
+      <div class="muted" style="font-size:12px">В инвентаре нет подарков от ${fmtStars(g.minBet)} до ${fmtStars(g.maxBet)} ⭐</div>
+      <button type="button" class="btn btn-cyan btn-sm" onclick="S.activeGameKey='';setTab('cases')">Открыть кейсы</button>
+    </div>`;
+  }
+  const activeId = held.some(x=>Number(x.id)===Number(selId)) ? Number(selId) : Number(held[0].id);
+  if (gameKey === 'wheel') S._wheelGiftId = activeId;
+  else S._upGiftId = activeId;
+  return `<div class="col" style="gap:5px;width:100%">
+    <div class="between"><span class="muted" style="font-size:11px">Выберите подарок из инвентаря (${held.length})</span></div>
+    <div class="gift-wager-strip">
+      ${held.map(it=>`<div class="gift-wager-card ${Number(it.id)===activeId?'selected':''}" onclick="window._pickGameGift('${gameKey}',${Number(it.id)})">
+        <img src="${blobUrl(it.imageUrl)}" style="width:42px;height:42px;border-radius:10px;object-fit:cover" alt=""/>
+        <div style="font-size:11px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%">${esc(it.title)}</div>
+        <span class="badge b-gold" style="font-size:10px;padding:1px 6px">${fmtStars(it.starsValue)} ⭐</span>
+      </div>`).join('')}
+    </div>
+  </div>`;
+}
+window._pickGameGift = (gameKey, invId)=>{
+  if (gameKey === 'wheel') S._wheelGiftId = Number(invId);
+  else S._upGiftId = Number(invId);
+  render();
+};
 
 function renderActiveGameView(stage){
   const g = (S.games||[]).find(x=>x.gameKey===S.activeGameKey);
@@ -13523,8 +14414,13 @@ function renderActiveGameView(stage){
   } else if (g.gameKey === 'upgrader'){
     const um = _upgraderMath(S._upChance || 50);
     S._upChance = um.chance;
-    const defBet = Math.max(g.minBet, 10);
-    const estWin = floorQuarter(defBet * um.mult);
+    const upMode = S._upMode === 'GIFT' ? 'GIFT' : 'STARS';
+    const heldUp = _heldGiftsForGame(g);
+    const selUpGift = heldUp.find(x=>Number(x.id)===Number(S._upGiftId)) || heldUp[0] || null;
+    if (selUpGift) S._upGiftId = Number(selUpGift.id);
+    const defBet = Number(g.minBet || 2);
+    const activeVal = upMode === 'GIFT' ? (selUpGift ? floorQuarter(selUpGift.starsValue) : 0) : defBet;
+    const estWin = floorQuarter(activeVal * um.mult);
     const _fmtUpCh = (v)=> (Math.round(Number(v||0)*100)/100).toFixed(2).replace(/\.00$/,'').replace(/(\.\d)0$/,'$1');
     window._setUpChance = (ch)=>{
       const m = _upgraderMath(ch);
@@ -13534,11 +14430,11 @@ function renderActiveGameView(stage){
       const cEl = document.getElementById('upCenterChance'), mEl = document.getElementById('upCenterMult');
       if (cEl) cEl.textContent = _fmtUpCh(m.chance) + '%';
       if (mEl) mEl.textContent = 'x' + m.mult.toFixed(2);
-      const arc = document.getElementById('upGreenArc');
-      if (arc){
-        const C = 2 * Math.PI * 96;
-        arc.setAttribute('stroke-dasharray', `${(C * (m.greenDeg / 360)).toFixed(2)} ${C.toFixed(2)}`);
-      }
+      const C = 2 * Math.PI * 95;
+      const dash = `${(C * (m.greenDeg / 360)).toFixed(2)} ${C.toFixed(2)}`;
+      const arc = document.getElementById('upGreenArc'), arcG = document.getElementById('upGreenArcGlow');
+      if (arc) arc.setAttribute('stroke-dasharray', dash);
+      if (arcG) arcG.setAttribute('stroke-dasharray', dash);
       document.querySelectorAll('[data-up-mult]').forEach(btn=>{
         const tm = Number(btn.getAttribute('data-up-mult') || 0);
         btn.classList.toggle('active', Math.abs(m.mult - tm) < 0.08);
@@ -13549,60 +14445,89 @@ function renderActiveGameView(stage){
       window._setUpChance(100 / targetM);
     };
     window._onUpBetChange = ()=>{
-      const b = Number(document.getElementById('gBet')?.value || 0);
+      const b = S._upMode === 'GIFT'
+        ? (function(){ const h=_heldGiftsForGame(g); const it=h.find(x=>Number(x.id)===Number(S._upGiftId))||h[0]; return it?floorQuarter(it.starsValue):0; })()
+        : Number(document.getElementById('gBet')?.value || 0);
       const m = _upgraderMath(S._upChance || 50);
+      const wv = floorQuarter(b * m.mult);
       const pEl = document.getElementById('upWinPreview');
-      if (pEl) pEl.textContent = fmtStars(floorQuarter(b * m.mult)) + ' зв.';
+      if (pEl){
+        if (S._upMode === 'GIFT') pEl.textContent = wv < 15 && wv > 0 ? `${fmtStars(wv)} зв. (баланс)` : `Подарок ~${fmtStars(wv)} зв.`;
+        else pEl.textContent = fmtStars(wv) + ' зв.';
+      }
     };
     bodyHtml = `<div class="game-stage game-bg-upgrader col" style="gap:11px;align-items:center">
       <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('sparkles',12,'#00E676')}<span>Реактор • Апгрейд</span></span>
         <span class="stage-top-pill" style="color:#6EE7B7">до x85</span>
       </div>
-      <div class="upgrader-wheel-wrap">
+      <div class="mode-seg-mini">
+        <button type="button" class="mode-seg-btn ${upMode==='STARS'?'active':''}" onclick="S._upMode='STARS';render()">${ic('star',13,'#FFD54F')}<span>Звёзды</span></button>
+        <button type="button" class="mode-seg-btn ${upMode==='GIFT'?'active':''}" onclick="S._upMode='GIFT';refreshInventorySilently();render()">${ic('gift',13,'#4D7CFF')}<span>Подарок</span></button>
+      </div>
+      <div id="upWheelWrap" class="upgrader-wheel-wrap">
         <div class="upgrader-scanner"></div>
         ${_upgraderWheelSvg(um.chance)}
         <div id="upgraderNeedle" class="upgrader-needle" style="transform:rotate(${S.upgraderAngle||0}deg)">
           <svg viewBox="0 0 244 244" style="width:100%;height:100%;display:block">
-            <polygon points="122,4 114,22 130,22" fill="#FFD54F" stroke="#06080D" stroke-width="1.6"/>
-            <circle cx="122" cy="14" r="2.2" fill="#FFFBEB"/>
+            <defs>
+              <linearGradient id="upPtrG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FFFBEB"/><stop offset="50%" stop-color="#FFD54F"/><stop offset="100%" stop-color="#D97706"/></linearGradient>
+            </defs>
+            <polygon points="122,2 112,24 122,20 132,24" fill="url(#upPtrG)" stroke="#06080D" stroke-width="1.5"/>
+            <line x1="122" y1="22" x2="122" y2="43" stroke="#FFD54F" stroke-width="2" stroke-linecap="round" opacity=".85"/>
+            <circle cx="122" cy="14" r="2.4" fill="#FFFFFF"/>
           </svg>
         </div>
         <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;gap:2px">
-          <div id="upCenterChance" style="font-size:27px;font-weight:900;line-height:1.05;color:#00E676">${_fmtUpCh(um.chance)}%</div>
-          <div id="upCenterMult" style="font-size:14px;font-weight:800;color:#FFD54F">x${um.mult.toFixed(2)}</div>
+          <div style="font-size:10px;font-weight:800;letter-spacing:.9px;color:#8CB3FF;text-transform:uppercase">${upMode==='GIFT'?'Апгрейд приза':'Шанс цели'}</div>
+          <div id="upCenterChance" style="font-size:28px;font-weight:900;line-height:1.02;color:#00E676;text-shadow:0 0 18px rgba(0,230,118,.35)">${_fmtUpCh(um.chance)}%</div>
+          <div id="upCenterMult" style="font-size:14.5px;font-weight:900;color:#FFD54F">x${um.mult.toFixed(2)}</div>
         </div>
       </div>
-      <div id="upResInfo" class="muted" style="text-align:center">Остановите стрелку в зелёном секторе</div>
+      <div id="upResInfo" class="muted" style="text-align:center;width:100%">Остановите стрелку в зелёном секторе</div>
       <div class="col" style="width:100%;gap:7px">
-        <div class="between" style="flex-wrap:wrap;gap:6px"><span class="muted">Шанс (1% – ${um.maxChance}%)</span><b id="upWinPreview" style="color:var(--emerald)">${fmtStars(estWin)} зв.</b></div>
+        <div class="between" style="flex-wrap:wrap;gap:6px"><span class="muted">Шанс (1% – ${um.maxChance}%)</span><b id="upWinPreview" style="color:var(--emerald)">${upMode==='GIFT'?(estWin<15&&estWin>0?`${fmtStars(estWin)} зв. (баланс)`:`Подарок ~${fmtStars(estWin)} зв.`):`${fmtStars(estWin)} зв.`}</b></div>
         <input id="upChanceRange" type="range" min="1" max="${um.maxChance}" step="0.5" value="${um.chance}" style="width:100%" oninput="window._setUpChance(this.value)"/>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:6px;width:100%">
           ${[1.5, 2, 3, 5, 10, 20].map(m=>`<button type="button" data-up-mult="${m}" class="chip ${Math.abs(um.mult-m)<0.08?'active':''}" style="min-width:0;justify-content:center;padding:6px 4px" onclick="window._setUpMultPreset(${m})">x${m}</button>`).join('')}
         </div>
       </div>
-      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(defBet)}" oninput="window._onUpBetChange()"/></div>
-      ${_betPresetsHtml(g)}
-      <button id="upPlayBtn" class="btn btn-emerald" style="width:100%" onclick="playUpgrader()">Апгрейд!</button>
+      ${upMode==='GIFT'
+        ? `${_renderGiftWagerPickerHtml('upgrader', g, S._upGiftId)}
+           <button id="upPlayBtn" class="btn btn-emerald" style="width:100%" ${!selUpGift?'disabled':''} onclick="playUpgrader()">Апгрейд подарка!</button>`
+        : `<div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(defBet)}" oninput="window._onUpBetChange()"/></div>
+           ${_betPresetsHtml(g)}
+           <button id="upPlayBtn" class="btn btn-emerald" style="width:100%" onclick="playUpgrader()">Апгрейд!</button>`}
     </div>`;
   } else {
     const wr = S._wheelRisk || 'MEDIUM';
+    const wMode = S._wheelMode === 'GIFT' ? 'GIFT' : 'STARS';
+    const heldW = _heldGiftsForGame(g);
+    const selWGift = heldW.find(x=>Number(x.id)===Number(S._wheelGiftId)) || heldW[0] || null;
+    if (selWGift) S._wheelGiftId = Number(selWGift.id);
     bodyHtml = `<div class="game-stage game-bg-wheel col" style="gap:12px;align-items:center">
       <div class="between" style="width:100%;flex-wrap:wrap;gap:6px">
         <span class="stage-top-pill">${ic('trophy',12,'#F472B6')}<span>Шоу-сцена • Колесо</span></span>
         <span class="stage-top-pill" style="color:#F9A8D4">до x10</span>
       </div>
+      <div class="mode-seg-mini">
+        <button type="button" class="mode-seg-btn ${wMode==='STARS'?'active':''}" onclick="S._wheelMode='STARS';render()">${ic('star',13,'#FFD54F')}<span>Звёзды</span></button>
+        <button type="button" class="mode-seg-btn ${wMode==='GIFT'?'active':''}" onclick="S._wheelMode='GIFT';refreshInventorySilently();render()">${ic('gift',13,'#4D7CFF')}<span>Подарок</span></button>
+      </div>
       <div class="wheel-wrap">
         <div id="wheelPointer" class="wheel-pointer"></div>
         <div id="wheelRotor" class="wheel-rotor" style="transform:rotate(${S.wheelAngle||0}deg)">${_wheelSvgHtml(wr)}</div>
       </div>
-      <div id="wheelResInfo" class="muted" style="text-align:center">Выберите риск и вращайте колесо (до x10)</div>
+      <div id="wheelResInfo" class="muted" style="text-align:center;width:100%">${wMode==='GIFT'?(selWGift?`Ставка: ${esc(selWGift.title)} (${fmtStars(selWGift.starsValue)} ⭐) • Призе < 15 ⭐ — звёздами`:'Выберите подарок для вращения'):'Выберите риск и вращайте колесо (до x10)'}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:6px;width:100%">
         ${[['LOW','Низкий'],['MEDIUM','Средний'],['HIGH','Высокий']].map(([k,lbl])=>`<button type="button" class="chip ${wr===k?'active':''}" style="min-width:0;justify-content:center;padding:7px 6px" onclick="S._wheelRisk='${k}';render()">${lbl}</button>`).join('')}
       </div>
-      <div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(Math.max(10, g.minBet))}"/></div>
-      ${_betPresetsHtml(g)}
-      <button id="wheelSpinBtn" class="btn btn-gold" style="width:100%" onclick="playWheel()">Крутить колесо</button>
+      ${wMode==='GIFT'
+        ? `${_renderGiftWagerPickerHtml('wheel', g, S._wheelGiftId)}
+           <button id="wheelSpinBtn" class="btn btn-gold" style="width:100%" ${!selWGift?'disabled':''} onclick="playWheel()">Крутить колесо</button>`
+        : `<div class="field-col" style="width:100%">${renderFieldLabel('Ставка (зв.)')}<input id="gBet" type="number" step="0.25" class="inp" value="${fmtStars(g.minBet)}"/></div>
+           ${_betPresetsHtml(g)}
+           <button id="wheelSpinBtn" class="btn btn-gold" style="width:100%" onclick="playWheel()">Крутить колесо</button>`}
     </div>`;
   }
   const sm = getPageSurroundMeta('game_play');
@@ -13695,15 +14620,34 @@ async function playDiceMode(){
     toast(e.message,'err');
   }
 }
+function _giftResultCardHtml(r, mult){
+  if (r.wonGift){
+    const ch = Number(r.starsChange || 0) > 0 ? ` + ${fmtStars(r.starsChange)} зв.` : '';
+    return `<div class="gcard row" style="gap:10px;padding:9px;border-color:#00E676;background:rgba(0,230,118,.09);text-align:left;width:100%">
+      <img src="${blobUrl(r.wonGift.imageUrl)}" style="width:42px;height:42px;border-radius:10px;object-fit:cover;flex-shrink:0" alt=""/>
+      <div class="col" style="gap:2px;min-width:0;flex:1">
+        <b style="color:#00E676;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.wonGift.title)}</b>
+        <span class="muted" style="font-size:11px">x${mult} • ${fmtStars(r.wonGift.starsValue)} ⭐${ch}</span>
+      </div>
+    </div>`;
+  }
+  if (r.paidAsStars && Number(r.payout || 0) > 0){
+    return `<b style="color:#00E676">x${mult} • Выплачено звёздами +${fmtStars(r.payout)} ⭐</b>`;
+  }
+  return '';
+}
 async function playWheel(){
   if (S._wheelBusy) return;
   S._wheelBusy = true;
   unlockAudio();
   const btn = document.getElementById('wheelSpinBtn'); if (btn) btn.disabled = true;
   try{
-    const bet = Number(document.getElementById('gBet').value);
+    const wagerMode = S._wheelMode === 'GIFT' ? 'GIFT' : 'STARS';
+    const bet = wagerMode === 'GIFT' ? 0 : Number(document.getElementById('gBet')?.value || 0);
+    const inventoryId = wagerMode === 'GIFT' ? Number(S._wheelGiftId || 0) : 0;
+    if (wagerMode === 'GIFT' && !inventoryId) throw new Error('Выберите подарок для вращения');
     const risk = S._wheelRisk || 'MEDIUM';
-    const r = await api('/api/games/wheel/play', { method:'POST', body:JSON.stringify({ bet, risk }) });
+    const r = await api('/api/games/wheel/play', { method:'POST', body:JSON.stringify({ bet, risk, wagerMode, inventoryId }) });
     const wb = document.getElementById('wheelRotor');
     const ptr = document.getElementById('wheelPointer');
     const secIdx = Number(r.sectorIndex || 0);
@@ -13740,9 +14684,29 @@ async function playWheel(){
         S._wheelBusy = false;
         if (btn) btn.disabled = false;
         const info = document.getElementById('wheelResInfo');
-        if (info) info.innerHTML = r.payout > 0 ? `<b style="color:#00E676">x${r.multiplier} • +${fmtStars(r.payout)} зв.!</b>` : `<span style="color:#EF4444">Сектор x0</span>`;
-        if (r.payout > 0) triggerWinCelebration(`Колесо x${r.multiplier}`, `+${fmtStars(r.payout)} зв.`, r.multiplier >= 3 ? 1.3 : 1);
+        const mult = Number(r.multiplier || 0);
+        if (wagerMode === 'GIFT'){
+          if (info){
+            info.innerHTML = mult > 0
+              ? _giftResultCardHtml(r, mult)
+              : `<span style="color:#EF4444">Сектор x0 — подарок утерян</span>`;
+          }
+          if (mult >= 1.0 && (r.wonGift || r.payout > 0)){
+            const sub = r.wonGift ? `${r.wonGift.title} (${fmtStars(r.wonGift.starsValue)} ⭐)` : `+${fmtStars(r.payout)} зв. на баланс`;
+            triggerTieredWinCelebration(mult, `Колесо x${mult}`, sub);
+          } else if (mult > 0 && (r.wonGift || r.payout > 0)){
+            playReelTickSound(0.75, 0.05);
+          }
+          refreshInventorySilently();
+        } else {
+          if (info) info.innerHTML = r.payout > 0 ? `<b style="color:${mult>=1?'#00E676':'#94A3B8'}">x${mult} • +${fmtStars(r.payout)} зв.!</b>` : `<span style="color:#EF4444">Сектор x0</span>`;
+          if (r.payout > 0 && mult >= 1.0) triggerTieredWinCelebration(mult, `Колесо x${mult}`, `+${fmtStars(r.payout)} зв.`);
+        }
         S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
+        if (wagerMode === 'GIFT' && btn){
+          const prevInner = info ? info.innerHTML : '';
+          setTimeout(()=>{ if (S.activeGameKey === 'wheel' && !S._wheelBusy){ render(); const nInfo = document.getElementById('wheelResInfo'); if (nInfo && prevInner) nInfo.innerHTML = prevInner; } }, 450);
+        }
       }
     };
     requestAnimationFrame(spinFrame);
@@ -13757,10 +14721,15 @@ async function playUpgrader(){
   S._upBusy = true;
   unlockAudio();
   const btn = document.getElementById('upPlayBtn'); if (btn) btn.disabled = true;
+  const wrap = document.getElementById('upWheelWrap');
+  if (wrap){ wrap.classList.remove('win-pulse', 'miss-pulse'); }
   try{
-    const bet = Number(document.getElementById('gBet').value);
+    const wagerMode = S._upMode === 'GIFT' ? 'GIFT' : 'STARS';
+    const bet = wagerMode === 'GIFT' ? 0 : Number(document.getElementById('gBet')?.value || 0);
+    const inventoryId = wagerMode === 'GIFT' ? Number(S._upGiftId || 0) : 0;
+    if (wagerMode === 'GIFT' && !inventoryId) throw new Error('Выберите подарок для апгрейда');
     const chancePct = Number(S._upChance || 50);
-    const r = await api('/api/games/upgrader/play', { method:'POST', body:JSON.stringify({ bet, chancePct }) });
+    const r = await api('/api/games/upgrader/play', { method:'POST', body:JSON.stringify({ bet, chancePct, wagerMode, inventoryId }) });
     const nd = document.getElementById('upgraderNeedle');
     const startDeg = Number(S.upgraderAngle || 0);
     const baseSpin = (Math.floor(startDeg / 360) + 5) * 360;
@@ -13788,12 +14757,34 @@ async function playUpgrader(){
       } else {
         S._upBusy = false;
         if (btn) btn.disabled = false;
+        if (wrap) wrap.classList.add(r.won ? 'win-pulse' : 'miss-pulse');
         const info = document.getElementById('upResInfo');
-        if (info) info.innerHTML = r.won
-          ? `<b style="color:#00E676">Апгрейд прошёл! x${r.multiplier} • +${fmtStars(r.payout)} зв.!</b>`
-          : `<span style="color:#EF4444">Стрелка мимо (${Number(r.chancePct).toFixed(1)}%) — не повезло</span>`;
-        if (r.won) triggerWinCelebration(`Апгрейдер x${r.multiplier}`, `+${fmtStars(r.payout)} зв.`, r.multiplier >= 3 ? 1.3 : 1);
+        const mult = Number(r.multiplier || 0);
+        if (wagerMode === 'GIFT'){
+          if (info){
+            info.innerHTML = r.won
+              ? _giftResultCardHtml(r, mult)
+              : `<span style="color:#EF4444">Стрелка мимо (${Number(r.chancePct).toFixed(1)}%) — подарок утерян</span>`;
+          }
+          if (r.won){
+            const sub = r.wonGift ? `${r.wonGift.title} (${fmtStars(r.wonGift.starsValue)} ⭐)` : `+${fmtStars(r.payout)} зв.`;
+            triggerTieredWinCelebration(mult, `Апгрейдер x${mult}`, sub);
+          } else {
+            playGameEffectSound('bomb');
+          }
+          refreshInventorySilently();
+        } else {
+          if (info) info.innerHTML = r.won
+            ? `<b style="color:#00E676">Апгрейд прошёл! x${mult} • +${fmtStars(r.payout)} зв.!</b>`
+            : `<span style="color:#EF4444">Стрелка мимо (${Number(r.chancePct).toFixed(1)}%) — не повезло</span>`;
+          if (r.won) triggerTieredWinCelebration(mult, `Апгрейдер x${mult}`, `+${fmtStars(r.payout)} зв.`);
+          else playGameEffectSound('bomb');
+        }
         S.user = r.user; syncTopGreetingBanner(); loadGamesData().catch(()=>{});
+        if (wagerMode === 'GIFT' && btn){
+          const prevInner = info ? info.innerHTML : '';
+          setTimeout(()=>{ if (S.activeGameKey === 'upgrader' && !S._upBusy){ render(); const nInfo = document.getElementById('upResInfo'); if (nInfo && prevInner) nInfo.innerHTML = prevInner; } }, 450);
+        }
       }
     };
     requestAnimationFrame(upFrame);
@@ -15284,10 +16275,7 @@ function openAdmCaseEditor(cid){
   if (window._editCase.priceDiscountPct == null) window._editCase.priceDiscountPct = defDisc;
   if (!window._editCase.badgeColor) window._editCase.badgeColor = '#FFC107';
   const _mktStars = (slug, fb, disc)=>{
-    const mktMap = (S.settings && S.settings.giftMarketStars) || {};
-    const pr = GIFT_PRESETS.find(x=>x.slug===slug);
-    const mkt = Number(mktMap[slug] || (pr && pr.stars) || fb || 15);
-    return Math.max(0.25, floorQuarter(mkt * (1 - Math.max(0, Math.min(60, Number(disc||0)))/100)) || 0.25);
+    return getGiftLiveStars(slug, disc) || Math.max(0.25, floorQuarter(fb || 15));
   };
   const _syncGiftPrices = ()=>{
     const ec = window._editCase;
@@ -15496,7 +16484,11 @@ function openAdmCaseEditor(cid){
             </select></div>
             <div class="field-col" style="flex:1">${renderFieldLabel('Пресет (по цене)')}<div class="row" style="gap:4px"><select class="sel" style="flex:1;min-width:0" onchange="window._applyPreset(${i},this.value)">
               <option value="">Пресет подарка...</option>
-              ${getSortedGiftPresets(ec.priceDiscountPct, 'asc').map(g=>`<option value="${g.slug}" ${p.giftSlug===g.slug?'selected':''}>${esc(g.title)} [${g.slug.startsWith('reg_')?'Обычн.':'NFT'}] (${fmtStars(_mktStars(g.slug,g.stars,ec.priceDiscountPct))} зв.)</option>`).join('')}
+              ${getSortedGiftPresets(ec.priceDiscountPct, 'asc').map(g=>{
+                const rng = getGiftPriceRangeJs(g, ec.priceDiscountPct);
+                const rngTxt = g.slug.startsWith('reg_') ? `${fmtStars(rng.minStars)} зв.` : `от ${fmtStars(rng.minStars)}–${fmtStars(rng.maxStars)} зв.`;
+                return `<option value="${g.slug}" ${parseGiftSlugJs(p.giftSlug).base===g.slug?'selected':''}>${esc(g.title)} [${g.slug.startsWith('reg_')?'Обычн.':'NFT'}] (${rngTxt})</option>`;
+              }).join('')}
             </select><button type="button" class="btn btn-ghost btn-sm" style="padding:0 9px;min-height:40px" title="Выбрать из каталога" onclick="window._pickCaseGiftFromCatalog(${i})">${ic('gift',14,'#4D7CFF')}</button></div></div>
           </div>
           <div class="row" style="align-items:flex-end">
@@ -15520,20 +16512,29 @@ function openAdmCaseEditor(cid){
     window._editCase.prizes.push({prizeType:'REGULAR_GIFT',giftSlug:'reg_bear',title:'Мишка',rarity:'COMMON',starsValue:_mktStars('reg_bear',15,d),premDays:0,weight:100,dropDisabled:false,imageUrl:'/api/gift-art/reg_bear'});
     draw();
   };
-  window._applyPreset = (idx, slug)=>{
-    const g=GIFT_PRESETS.find(x=>x.slug===slug); if(!g)return;
-    const p=window._editCase.prizes[idx];
-    p.giftSlug=g.slug; p.title=g.title; p.rarity=g.rarity;
-    p.prizeType = g.slug.startsWith('reg_') ? 'REGULAR_GIFT' : 'NFT_GIFT';
-    p.starsValue=_mktStars(g.slug, g.stars, window._editCase.priceDiscountPct ?? defDisc);
-    p.imageUrl='/api/gift-art/'+g.slug;
+  window._applyPreset = (idx, slug, customTitle='')=>{
+    const parsed = parseGiftSlugJs(slug);
+    const g = GIFT_PRESETS.find(x=>x.slug===parsed.base); if(!g)return;
+    const p = window._editCase.prizes[idx];
+    let autoTitle = g.title;
+    if (parsed.modelId || parsed.bgId){
+      const mObj = getNftModelsJs(parsed.base, 0).find(m=>m.id===parsed.modelId);
+      const bObj = NFT_BACKDROPS.find(b=>b.id===parsed.bgId);
+      autoTitle = g.title + (mObj ? ` • ${mObj.title}` : '') + (bObj ? ` (${bObj.title})` : '');
+    }
+    p.giftSlug = slug;
+    p.title = customTitle || autoTitle;
+    p.rarity = g.rarity;
+    p.prizeType = parsed.base.startsWith('reg_') ? 'REGULAR_GIFT' : 'NFT_GIFT';
+    p.starsValue = _mktStars(slug, g.stars, window._editCase.priceDiscountPct ?? defDisc);
+    p.imageUrl = '/api/gift-art/' + slug;
     draw();
   };
   window._pickCaseGiftFromCatalog = (idx)=>{
     const d = window._editCase ? (window._editCase.priceDiscountPct ?? defDisc) : defDisc;
     openGiftsCatalogModal({
       disc: d,
-      onPick: (slug)=>{ window._applyPreset(idx, slug); },
+      onPick: (slug, customTitle)=>{ window._applyPreset(idx, slug, customTitle); },
       onCancel: ()=>{ draw(); },
     });
   };
@@ -15543,7 +16544,18 @@ function openAdmCaseEditor(cid){
 async function delAdmCase(cid){ if(!confirm('Удалить кейс?'))return; await api('/api/mini-admin/cases/'+cid,{method:'DELETE'}); await loadCasesData(); render(); }
 
 function renderAdminGamesSub(stage){
-  stage.innerHTML = adminSubShell('Управление играми', (S.games||[]).map(g=>`<div class="gcard col" style="gap:8px">
+  const manualRange = !!(S.settings && S.settings.gamesManualRange);
+  const topCard = `<div class="gcard col" style="gap:8px;border-color:rgba(77,124,255,.35)">
+    <label class="between" style="gap:10px;cursor:pointer">
+      <div class="col" style="gap:2px">
+        <b>Ручной диапазон ставок</b>
+        <span class="muted" style="font-size:11.5px">${manualRange ? 'Включён: вы можете задавать свои мин. и макс. ставки для каждой игры.' : 'Выключен: во всех играх по умолчанию минимальная ставка 2 ⭐.'}</span>
+      </div>
+      ${renderToggleHtml('onchange="toggleGamesManualRange(this.checked)"', manualRange)}
+    </label>
+    ${manualRange ? `<div class="between" style="gap:8px;padding-top:6px;border-top:1px dashed var(--border)"><span class="muted" style="font-size:11px">Быстро вернуть 2 ⭐ во всех играх:</span><button class="btn btn-ghost btn-sm" onclick="resetGamesMinBetTo2()">Сбросить мин. на 2 ⭐</button></div>` : ''}
+  </div>`;
+  stage.innerHTML = adminSubShell('Управление играми', topCard + (S.games||[]).map(g=>`<div class="gcard col" style="gap:8px">
     <div class="between" style="gap:8px">
       <div class="row" style="gap:8px;min-width:0">
         <img id="gmPrev_${esc(g.gameKey)}" src="${blobUrl(g.imageUrl)}" style="width:40px;height:40px;border-radius:10px;object-fit:cover;flex-shrink:0" alt=""/>
@@ -15561,7 +16573,7 @@ function renderAdminGamesSub(stage){
     </div>
     <div class="field-col">${renderFieldLabel('Изображение (URL или файл)')}<div class="row"><input id="gmImg_${esc(g.gameKey)}" class="inp" value="${esc(g.imageUrl)}"/><label class="ios-file-btn btn btn-ghost btn-sm">Фото<input id="gmImgFile_${esc(g.gameKey)}" class="ios-file-inp" type="file" accept="image/*"/></label></div></div>
     <div class="row">
-      <div class="field-col" style="flex:1">${renderFieldLabel('Мин. ставка')}<input id="gmMin_${esc(g.gameKey)}" type="number" min="0.25" step="0.25" class="inp" value="${g.minBet}"/></div>
+      <div class="field-col" style="flex:1">${renderFieldLabel(manualRange?'Мин. ставка':'Мин. ставка (фикс)')}<input id="gmMin_${esc(g.gameKey)}" type="number" min="0.25" step="0.25" class="inp" value="${manualRange?(g.rawMinBet!=null?g.rawMinBet:g.minBet):2}" ${manualRange?'':'disabled style="opacity:.6"'}/></div>
       <div class="field-col" style="flex:1">${renderFieldLabel('Макс. ставка')}<input id="gmMax_${esc(g.gameKey)}" type="number" min="0.25" step="0.25" class="inp" value="${g.maxBet}"/></div>
       <div class="field-col" style="flex:1">${renderFieldLabel('Edge %')}<input id="gmEdge_${esc(g.gameKey)}" type="number" step="0.5" class="inp" value="${g.houseEdgePct}"/></div>
     </div>
@@ -15576,6 +16588,24 @@ function renderAdminGamesSub(stage){
       if (pv) pv.src = b64;
     });
   });
+}
+async function toggleGamesManualRange(enabled){
+  try{
+    const r = await api('/api/mini-admin/settings/update', { method:'POST', body:JSON.stringify({ gamesManualRange: !!enabled }) });
+    if (r.settings) S.settings = r.settings;
+    await loadGamesData();
+    toast(enabled ? 'Ручной диапазон ставок включён' : 'Включена единая мин. ставка 2 ⭐');
+    render();
+  }catch(e){ toast(e.message, 'err'); render(); }
+}
+async function resetGamesMinBetTo2(){
+  try{
+    const r = await api('/api/mini-admin/settings/update', { method:'POST', body:JSON.stringify({ resetGamesMin2: true }) });
+    if (r.settings) S.settings = r.settings;
+    await loadGamesData();
+    toast('Минимальная ставка 2 ⭐ установлена во всех играх');
+    render();
+  }catch(e){ toast(e.message, 'err'); }
 }
 async function saveAdmGame(k){
   await api('/api/mini-admin/games/'+encodeURIComponent(k), { method:'POST', body:JSON.stringify({
@@ -16649,6 +17679,12 @@ bootstrapApp();
     "__GIFT_PRESETS_JSON__",
     json.dumps(
         sorted(TG_NFT_GIFTS + TG_REGULAR_GIFTS, key=lambda x: (float(x.get("stars") or 0), str(x.get("title") or ""))),
+        ensure_ascii=False,
+    ),
+).replace(
+    "__NFT_META_JSON__",
+    json.dumps(
+        {"backdrops": NFT_BACKDROPS, "families": NFT_MODEL_FAMILIES, "overrides": NFT_MODEL_NAME_OVERRIDES},
         ensure_ascii=False,
     ),
 )
